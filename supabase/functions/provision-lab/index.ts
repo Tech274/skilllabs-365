@@ -565,7 +565,12 @@ Deno.serve(async (req) => {
       "West Europe": "westeurope",
       "Southeast Asia": "southeastasia",
     };
-    const azureRegion = regionMap[template.region] || azure.defaultRegion || "eastus";
+    const azureRegion =
+      regionMap[template.region] ||
+      normalizeAzureRegion(template.region) ||
+      azure.defaultRegion ||
+      "eastus";
+
 
     // Generate unique VM name
     const vmName = `lab-${template.id.substring(0, 8)}-${Date.now().toString(36)}`;
