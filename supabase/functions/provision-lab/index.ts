@@ -43,7 +43,18 @@ async function getAzureToken(tenantId: string, clientId: string, clientSecret: s
   return data.access_token;
 }
 
+/** Ordered fallback VM sizes used when the requested SKU has no capacity in a region */
+const SIZE_FALLBACKS = [
+  "Standard_B2s",
+  "Standard_B2as_v2",
+  "Standard_B2ms",
+  "Standard_D2s_v3",
+  "Standard_D2as_v5",
+  "Standard_D2s_v5",
+];
+
 /** Create an Azure VM */
+
 async function createAzureVM(
   token: string,
   subscriptionId: string,
@@ -148,24 +159,56 @@ async function createAzureVM(
   };
   if (options.identity) vmPayload.identity = options.identity;
 
-  const vmRes = await fetch(
-    `https://management.azure.com/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.Compute/virtualMachines/${vmName}?api-version=${apiVersion}`,
-    {
-      method: "PUT",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(vmPayload),
-    }
-  );
+  // Try the requested size, then fall back to similar sizes when Azure reports
+  // SkuNotAvailable / capacity restrictions in this region.
+  const candidateSizes = [
+    options.vmSize,
+    ...SIZE_FALLBACKS.filter((s) => s !== options.vmSize),
+  ];
 
-  if (!vmRes.ok) {
-    const body = await vmRes.text();
-    throw new Error(`Failed to create VM [${vmRes.status}]: ${body}`);
+  let vmRes: Response | null = null;
+  let lastBody = "";
+  let usedSize = options.vmSize;
+
+  for (const size of candidateSizes) {
+    (vmPayload.properties as Record<string, unknown>).hardwareProfile = { vmSize: size };
+    const res = await fetch(
+      `https://management.azure.com/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.Compute/virtualMachines/${vmName}?api-version=${apiVersion}`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(vmPayload),
+      }
+    );
+
+    if (res.ok) {
+      vmRes = res;
+      usedSize = size;
+      break;
+    }
+
+    lastBody = await res.text();
+    const retryable = /SkuNotAvailable|Capacity Restrictions|NotAvailableForSubscription|AllocationFailed|ZonalAllocationFailed/i.test(lastBody);
+    if (!retryable) {
+      throw new Error(`Failed to create VM [${res.status}]: ${lastBody}`);
+    }
+    console.warn(`VM size ${size} unavailable in ${options.region}, trying next fallback`);
+  }
+
+  if (!vmRes) {
+    throw new Error(
+      `Failed to create VM [409]: no available VM size in region '${options.region}' (tried ${candidateSizes.join(", ")}). Last Azure error: ${lastBody}`,
+    );
   }
 
   const vmData = await vmRes.json();
+  if (usedSize !== options.vmSize) {
+    console.log(`Provisioned ${vmName} with fallback size ${usedSize} instead of ${options.vmSize}`);
+  }
+
 
   // 4. Get private IP from NIC
   const nicGetRes = await fetch(
