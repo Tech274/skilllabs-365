@@ -43,7 +43,18 @@ async function getAzureToken(tenantId: string, clientId: string, clientSecret: s
   return data.access_token;
 }
 
+/** Ordered fallback VM sizes used when the requested SKU has no capacity in a region */
+const SIZE_FALLBACKS = [
+  "Standard_B2s",
+  "Standard_B2as_v2",
+  "Standard_B2ms",
+  "Standard_D2s_v3",
+  "Standard_D2as_v5",
+  "Standard_D2s_v5",
+];
+
 /** Create an Azure VM */
+
 async function createAzureVM(
   token: string,
   subscriptionId: string,
