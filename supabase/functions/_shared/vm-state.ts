@@ -114,12 +114,49 @@ export function mapAzureError(raw: string): string {
   return `[${azureFailurePhaseLabel(azureFailurePhase(raw))}] ${mapAzureErrorMessage(raw)}`;
 }
 
+/**
+ * Pull the concrete quota facts out of an Azure quota error so the user sees
+ * the exact family, current limit, usage and required cores.
+ */
+export function parseAzureQuotaDetails(raw: string): {
+  family?: string;
+  location?: string;
+  limit?: number;
+  usage?: number;
+  required?: number;
+} {
+  const m = raw || "";
+  const family = m.match(/exceeding approved\s+([A-Za-z0-9_]+)\s+Cores quota/i)?.[1]
+    ?? m.match(/"resourceName"\s*:\s*"([A-Za-z0-9_]+)"/i)?.[1];
+  const location = m.match(/Location:\s*([A-Za-z0-9]+)/i)?.[1];
+  const limit = m.match(/Current Limit:\s*(\d+)/i)?.[1];
+  const usage = m.match(/Current Usage:\s*(\d+)/i)?.[1];
+  const required = m.match(/Additional Required:\s*(\d+)/i)?.[1]
+    ?? m.match(/\(Minimum\) New Limit Required:\s*(\d+)/i)?.[1];
+  return {
+    family,
+    location,
+    limit: limit ? Number(limit) : undefined,
+    usage: usage ? Number(usage) : undefined,
+    required: required ? Number(required) : undefined,
+  };
+}
+
 function mapAzureErrorMessage(raw: string): string {
   const m = raw || "";
 
   if (/exceeding approved.*Cores quota|QuotaExceeded|OperationNotAllowed.*quota/i.test(m)) {
-    return "Azure VM quota exceeded. All available compute cores are in use. Please stop or delete unused VMs, or ask an administrator to increase the quota.";
+    const q = parseAzureQuotaDetails(m);
+    const parts: string[] = [];
+    if (q.family) parts.push(`quota "${q.family}"`);
+    if (q.location) parts.push(`region ${q.location}`);
+    if (q.limit !== undefined) parts.push(`current limit ${q.limit} cores`);
+    if (q.usage !== undefined) parts.push(`current usage ${q.usage} cores`);
+    if (q.required !== undefined) parts.push(`this VM needs ${q.required} more cores`);
+    const detail = parts.length ? ` (${parts.join(", ")})` : "";
+    return `Azure VM quota exceeded${detail}. Stop or delete unused VMs, pick a VM size from a family that has quota, or ask an administrator to request a quota increase for${q.family ? ` ${q.family}` : " this family"}${q.location ? ` in ${q.location}` : ""}.`;
   }
+
   if (/SkuNotAvailable|NotAvailableForSubscription/i.test(m)) {
     return "The selected VM size is not available in this region for your subscription. Try a different region or VM size.";
   }
