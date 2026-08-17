@@ -27,6 +27,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 import { GuacDiagnostics, type BlockReason } from "@/components/GuacDiagnostics";
+import { GuacSessionTimeline, type GuacLaunchStep } from "@/components/GuacSessionTimeline";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 
