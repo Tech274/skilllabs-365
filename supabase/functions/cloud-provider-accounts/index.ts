@@ -144,6 +144,22 @@ Deno.serve(async (req) => {
       }
     }
 
+    if (action === "list_gallery_images") {
+      const id = String(body.id || "");
+      if (!id) return errorResponse("id is required", 400);
+      const { data: row } = await admin.from("cloud_provider_accounts").select("*").eq("id", id).maybeSingle();
+      if (!row) return errorResponse("Account not found", 404);
+      if (row.provider !== "azure") {
+        return errorResponse("Compute Image Gallery is only available for Azure accounts", 400);
+      }
+      try {
+        const runtime = azureRuntimeFromAccount(row as any);
+        return jsonResponse(await listAzureGalleryImages(runtime));
+      } catch (e) {
+        return errorResponse(e instanceof Error ? e.message : "Failed to list gallery images", 400);
+      }
+    }
+
     if (action === "delete") {
       const id = String(body.id || "");
       if (!id) return errorResponse("id is required", 400);
