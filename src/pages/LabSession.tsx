@@ -552,6 +552,7 @@ export default function LabSession() {
                   {connectionLabel[connectionState]}
                 </span>
               </div>
+              <SessionHealthBadge snapshot={displayHealth} hideWhenNone={false} />
               <div className="h-4 w-px bg-border" />
               <div className="flex items-center gap-1.5">
                 <Clock className={cn("h-3.5 w-3.5", isTimeLow ? "text-warning" : "text-muted-foreground")} />
