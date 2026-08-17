@@ -151,5 +151,25 @@ function mapAzureErrorMessage(raw: string): string {
   if (/OperationNotAllowed/i.test(m)) {
     return "This operation is not currently allowed by Azure. Please try again later or contact your administrator.";
   }
-  return "Lab provisioning failed. Please try again, or contact your administrator if the issue persists.";
+
+  // Phase-specific fallbacks so a failure is never reported as "unknown".
+  switch (azureFailurePhase(m)) {
+    case "subnet":
+      return "The lab subnet could not be resolved or used. An administrator should verify the Subnet ID on the linked resource provider (Admin → Resource Providers).";
+    case "virtual-network":
+      return "The lab virtual network could not be resolved or created. An administrator should verify the VNet name and CIDR in Settings → Networking.";
+    case "resource-group":
+      return "The Azure resource group could not be resolved or created in this region. An administrator should verify the resource group and region.";
+    case "gateway":
+      return "The remote desktop gateway could not prepare this session. An administrator should verify the gateway URL and credentials in Settings → Gateway.";
+    case "credentials":
+      return "Azure rejected the VM credentials. An administrator should verify the VM admin username/password or Key Vault secret.";
+    case "image":
+      return "The requested OS image is unavailable for this subscription or region. An administrator should pick a different image.";
+    case "network":
+      return "The lab network interface could not be created. Please retry, or contact your administrator if it persists.";
+    default:
+      return "Lab provisioning failed while creating the virtual machine. Please try again, or contact your administrator if the issue persists.";
+  }
 }
+
