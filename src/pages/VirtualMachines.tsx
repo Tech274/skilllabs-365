@@ -12,6 +12,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { readFunctionError } from "@/lib/function-error";
 import { toast } from "@/hooks/use-toast";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -38,6 +39,27 @@ interface VMRow {
   expires_at: string | null;
   userName?: string;
   labName?: string;
+}
+
+/** Human-readable reason why the Connect action is unavailable for a VM. */
+function connectBlockedReason(vm: VMRow): string {
+  if (!vm.lab_template_id) return "No lab template is linked to this VM, so there is no session to open.";
+  switch (vm.status) {
+    case "provisioning":
+    case "starting":
+      return "VM is still starting up — Connect becomes available once it reports running.";
+    case "stopped":
+    case "deallocated":
+      return "VM is stopped/deallocated. Start it again before connecting.";
+    case "expired":
+      return "This lab has expired — its session can no longer be opened.";
+    case "terminated":
+      return "VM has been terminated and cannot be connected to.";
+    case "failed":
+      return "VM provisioning failed — check the provisioning timeline for the error.";
+    default:
+      return `VM must be running or idle to connect (currently ${vm.status}).`;
+  }
 }
 
 export default function VirtualMachines() {
@@ -348,20 +370,31 @@ export default function VirtualMachines() {
                       <td className="px-5 py-3">
                         <div className="flex gap-1">
                           {vm.lab_template_id && ['running', 'idle'].includes(vm.status) ? (
-                            <Link
-                              to={`/labs/session/${vm.lab_template_id}?vm_id=${vm.id}`}
-                              className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/20 transition-colors"
-                              title="Connect to this VM"
-                            >
-                              <PlugZap className="h-3.5 w-3.5" /> Connect
-                            </Link>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Link
+                                  to={`/labs/session/${vm.lab_template_id}?vm_id=${vm.id}`}
+                                  className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/20 transition-colors"
+                                >
+                                  <PlugZap className="h-3.5 w-3.5" /> Connect
+                                </Link>
+                              </TooltipTrigger>
+                              <TooltipContent>Open the Guacamole session for this VM</TooltipContent>
+                            </Tooltip>
                           ) : (
-                            <span
-                              className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted-foreground/60 cursor-not-allowed"
-                              title={vm.lab_template_id ? "VM must be running to connect" : "No lab template linked to this VM"}
-                            >
-                              <PlugZap className="h-3.5 w-3.5" /> Connect
-                            </span>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span
+                                  aria-disabled="true"
+                                  className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted-foreground/60 cursor-not-allowed"
+                                >
+                                  <PlugZap className="h-3.5 w-3.5" /> Connect
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent className="max-w-[240px]">
+                                {connectBlockedReason(vm)}
+                              </TooltipContent>
+                            </Tooltip>
                           )}
                           <button
                             className="p-1.5 rounded hover:bg-warning/10 text-warning transition-colors disabled:opacity-40"

@@ -369,7 +369,9 @@ export async function listAzureGalleryImages(runtime: AzureRuntime): Promise<{
       sku: string | null;
       latestVersionId: string | null;
       latestVersion: string | null;
-      versions: { id: string; name: string }[];
+      latestVersionPublishedDate: string | null;
+      description: string | null;
+      versions: { id: string; name: string; publishedDate: string | null; regions: string[] }[];
     }[];
   }[];
 }> {
@@ -392,11 +394,17 @@ export async function listAzureGalleryImages(runtime: AzureRuntime): Promise<{
     if (defRes.ok) {
       const defs = (await defRes.json()).value ?? [];
       for (const d of defs) {
-        let versions: { id: string; name: string }[] = [];
+        let versions: { id: string; name: string; publishedDate: string | null; regions: string[] }[] = [];
         const verRes = await fetch(`https://management.azure.com${d.id}/versions?api-version=${COMPUTE_API}`, { headers });
         if (verRes.ok) {
           // deno-lint-ignore no-explicit-any -- ARM response shape
-          versions = ((await verRes.json()).value ?? []).map((v: any) => ({ id: v.id, name: v.name }));
+          versions = ((await verRes.json()).value ?? []).map((v: any) => ({
+            id: v.id,
+            name: v.name,
+            publishedDate: v.properties?.publishingProfile?.publishedDate ?? null,
+            // deno-lint-ignore no-explicit-any -- ARM response shape
+            regions: (v.properties?.publishingProfile?.targetRegions ?? []).map((r: any) => r.name).filter(Boolean),
+          }));
           versions.sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
         }
         images.push({
@@ -409,6 +417,8 @@ export async function listAzureGalleryImages(runtime: AzureRuntime): Promise<{
           sku: d.properties?.identifier?.sku ?? null,
           latestVersionId: versions[0]?.id ?? null,
           latestVersion: versions[0]?.name ?? null,
+          latestVersionPublishedDate: versions[0]?.publishedDate ?? null,
+          description: d.properties?.description ?? null,
           versions,
         });
       }

@@ -34,6 +34,7 @@ import {
   BarChart,
   Bar,
 } from "recharts";
+import { Tooltip as UITooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Progress } from "@/components/ui/progress";
 import { AiInsightCard } from "@/components/AiInsightCard";
 import { ProvisioningProgress } from "@/components/ProvisioningProgress";
@@ -483,14 +484,33 @@ const Index = () => {
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground">{vm.idle_minutes > 0 ? `${vm.idle_minutes}m` : '—'}</td>
                       <td className="px-5 py-3">
                         {vm.lab_template_id && ['running', 'idle'].includes(vm.status) ? (
-                          <Link
-                            to={`/labs/session/${vm.lab_template_id}?vm_id=${vm.id}`}
-                            className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/20 transition-colors"
-                          >
-                            <Monitor className="h-3.5 w-3.5" /> Connect
-                          </Link>
+                          <UITooltip>
+                            <TooltipTrigger asChild>
+                              <Link
+                                to={`/labs/session/${vm.lab_template_id}?vm_id=${vm.id}`}
+                                className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/20 transition-colors"
+                              >
+                                <Monitor className="h-3.5 w-3.5" /> Connect
+                              </Link>
+                            </TooltipTrigger>
+                            <TooltipContent>Open the lab session for this VM</TooltipContent>
+                          </UITooltip>
                         ) : (
-                          <span className="text-[11px] text-muted-foreground/60">—</span>
+                          <UITooltip>
+                            <TooltipTrigger asChild>
+                              <span
+                                aria-disabled="true"
+                                className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted-foreground/60 cursor-not-allowed"
+                              >
+                                <Monitor className="h-3.5 w-3.5" /> Connect
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-[240px]">
+                              {!vm.lab_template_id
+                                ? "No lab template is linked to this VM, so there is no session to open."
+                                : `VM must be running or idle to connect (currently ${vm.status}).`}
+                            </TooltipContent>
+                          </UITooltip>
                         )}
                       </td>
                     </tr>
