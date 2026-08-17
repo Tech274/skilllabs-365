@@ -609,6 +609,70 @@ export default function LabManagement() {
                   </p>
                 )}
 
+                {/* Version pinning: the chosen version never changes on refresh — we only warn. */}
+                {form.gallery_image_id && !galleryLoading && galleryImages.length > 0 && (() => {
+                  const stillAvailable = galleryImages.some(g => g.id === form.gallery_image_id);
+                  const ref = pinnedImage ?? galleryImages.find(g => g.id === form.gallery_image_id) ?? null;
+                  const latest = ref
+                    ? galleryImages.find(g => g.galleryName === ref.galleryName && g.imageName === ref.imageName)
+                    : undefined;
+                  if (stillAvailable) {
+                    return (
+                      <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <Lock className="h-3 w-3 text-primary" />
+                        Version pinned{ref?.version ? ` to v${ref.version}` : ""} — refreshing the gallery will not change it.
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="rounded-md border border-warning/40 bg-warning/5 p-3 space-y-2">
+                      <p className="flex items-start gap-1.5 text-xs text-warning">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          The pinned image version{ref?.version ? ` (v${ref.version})` : ""} is no longer available in this
+                          gallery. Provisioning will fail until you pick an available version.
+                        </span>
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {latest && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs"
+                            onClick={() => {
+                              setPinnedImage({ ...latest });
+                              setForm(f => ({
+                                ...f,
+                                gallery_image_id: latest.id,
+                                gallery_image_label: latest.label,
+                                os_image: `${latest.label}${latest.version ? ` (${latest.version})` : ''}`,
+                              }));
+                              toast({ title: "Pinned to latest", description: `${latest.label}${latest.version ? ` v${latest.version}` : ""}` });
+                            }}
+                          >
+                            Pin latest{latest.version ? ` (v${latest.version})` : ""}
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 text-xs"
+                          onClick={() => {
+                            setPinnedImage(null);
+                            setForm(f => ({ ...f, gallery_image_id: '', gallery_image_label: '' }));
+                          }}
+                        >
+                          Use marketplace image
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+
+
                 {form.gallery_image_id && (() => {
                   const sel = galleryImages.find(g => g.id === form.gallery_image_id) ?? pinnedImage;
                   return (
