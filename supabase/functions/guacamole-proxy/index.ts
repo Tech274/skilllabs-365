@@ -112,6 +112,40 @@ async function deleteScopedGuacUser(guacBaseUrl: string, adminToken: string, dat
   if (!res.ok && res.status !== 404) console.error(`Failed to delete user ${username}: ${await res.text()}`);
 }
 
+/**
+ * Rotate a scoped user's password as an administrator.
+ * The `/users/{name}/password` endpoint is self-service only (it validates
+ * oldPassword and returns PERMISSION_DENIED for admin tokens), so we update the
+ * full user object instead. If the user no longer exists, it is recreated and
+ * re-granted READ on the connection.
+ */
+async function rotateScopedGuacPassword(
+  guacBaseUrl: string, adminToken: string, dataSource: string,
+  username: string, newPassword: string, connectionId: string,
+): Promise<void> {
+  const getRes = await fetch(
+    `${guacBaseUrl}/api/session/data/${dataSource}/users/${encodeURIComponent(username)}?token=${adminToken}`,
+  );
+  if (getRes.ok) {
+    const existing = await getRes.json();
+    const putRes = await fetch(
+      `${guacBaseUrl}/api/session/data/${dataSource}/users/${encodeURIComponent(username)}?token=${adminToken}`,
+      {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...existing, username, password: newPassword }),
+      },
+    );
+    if (putRes.ok) return;
+    console.warn(`Admin password update failed [${putRes.status}]: ${await putRes.text()} — recreating scoped user`);
+    await deleteScopedGuacUser(guacBaseUrl, adminToken, dataSource, username);
+  } else {
+    await getRes.text();
+  }
+
+  await createScopedGuacUser(guacBaseUrl, adminToken, dataSource, username, newPassword, connectionId);
+}
+
+
 async function getDataSource(guacBaseUrl: string, token: string): Promise<string> {
   const listRes = await fetch(`${guacBaseUrl}/api/session/data?token=${token}`);
   if (listRes.ok) {
