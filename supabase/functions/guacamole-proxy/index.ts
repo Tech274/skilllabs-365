@@ -569,10 +569,13 @@ Deno.serve(async (req) => {
     }
   } catch (error: unknown) {
     console.error("guacamole-proxy error:", error);
-    const message = error instanceof Error ? error.message : "Unknown error";
-    return new Response(JSON.stringify({ error: message }), {
+    const raw = error instanceof Error ? error.message : "Unknown error";
+    const phase = azureFailurePhase(raw);
+    const message = raw.startsWith("[") ? raw : `[${azureFailurePhaseLabel(phase)}] ${raw}`;
+    return new Response(JSON.stringify({ error: message, phase }), {
       status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
+
   } finally {
     // Always revoke the admin token after the request completes
     if (guacBaseUrl && adminToken) await deleteGuacToken(guacBaseUrl, adminToken);
