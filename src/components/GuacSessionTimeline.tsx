@@ -47,17 +47,21 @@ const VM_STATUS_STYLE: Record<string, string> = {
 interface Props {
   vmId?: string | null;
   sessionId?: string | null;
+  labTemplateId?: string | null;
   steps: GuacLaunchStep[];
   className?: string;
   /** Called after the VM snapshot is refreshed, so the parent can retry. */
   onRetry?: () => void;
   retrying?: boolean;
+  /** Show the "Export JSON / PDF" troubleshooting report actions. */
+  showExport?: boolean;
 }
 
-export function GuacSessionTimeline({ vmId, sessionId, steps, className, onRetry, retrying }: Props) {
+export function GuacSessionTimeline({ vmId, sessionId, labTemplateId, steps, className, onRetry, retrying, showExport = true }: Props) {
   const [vm, setVm] = useState<VmSnapshot | null>(null);
   const [events, setEvents] = useState<SessionEventRow[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const health = useSessionHealth(vmId);
 
   const refreshVm = useCallback(async () => {
     if (!vmId) return;
