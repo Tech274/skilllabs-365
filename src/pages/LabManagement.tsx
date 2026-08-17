@@ -1,6 +1,6 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { motion } from "framer-motion";
-import { Plus, Pencil, Trash2, Monitor, Terminal, Copy, MoreVertical, Play, Loader2, UserPlus, X, Sparkles, Image as ImageIcon, RefreshCw, Search } from "lucide-react";
+import { Plus, Pencil, Trash2, Monitor, Terminal, Copy, MoreVertical, Play, Loader2, UserPlus, X, Sparkles, Image as ImageIcon, RefreshCw, Search, Lock, AlertTriangle } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -119,6 +119,12 @@ export default function LabManagement() {
   const [galleryFetchedAt, setGalleryFetchedAt] = useState<number | null>(null);
   const [gallerySearch, setGallerySearch] = useState("");
   const [galleryFilters, setGalleryFilters] = useState({ publisher: ALL, offer: ALL, sku: ALL, version: ALL });
+  /**
+   * Pinned image definition snapshot. Once an image version is chosen it stays fixed for the
+   * whole edit — refreshing the gallery never rewrites the selection, it only tells us whether
+   * the pinned version still exists upstream.
+   */
+  const [pinnedImage, setPinnedImage] = useState<GalleryImageOption | null>(null);
 
   const loadGalleryImages = async (accountId: string, force = false) => {
     if (!accountId) {
@@ -164,6 +170,12 @@ export default function LabManagement() {
       const at = Date.now();
       galleryCache.set(accountId, { images: options, at });
       setGalleryImages(options);
+      // Keep the pinned snapshot's metadata fresh, but never change which version is selected.
+      setPinnedImage(prev => {
+        if (!prev) return prev;
+        const same = options.find(o => o.id === prev.id);
+        return same ? { ...same } : prev;
+      });
       setGalleryFetchedAt(at);
       if (force) {
         toast({ title: "Gallery refreshed", description: `${options.length} image definition${options.length === 1 ? "" : "s"} loaded from Azure.` });
@@ -206,7 +218,7 @@ export default function LabManagement() {
   useEffect(() => { fetchLabs(); fetchProviderAccounts(); }, []);
 
   const openCreate = () => {
-    setEditingLab(null); setForm(emptyForm); setGalleryImages([]); setGalleryError(null); setGalleryFetchedAt(null);
+    setEditingLab(null); setForm(emptyForm); setGalleryImages([]); setGalleryError(null); setGalleryFetchedAt(null); setPinnedImage(null);
     setGallerySearch(""); setGalleryFilters({ publisher: ALL, offer: ALL, sku: ALL, version: ALL });
     setDialogOpen(true);
   };
@@ -223,6 +235,7 @@ export default function LabManagement() {
       gallery_image_id: anyLab.gallery_image_id ?? '',
       gallery_image_label: anyLab.gallery_image_label ?? '',
     });
+    setPinnedImage(null);
     if (lab.provider_account_id) loadGalleryImages(lab.provider_account_id);
     setDialogOpen(true);
   };
@@ -461,6 +474,7 @@ export default function LabManagement() {
                   value={form.provider_account_id}
                   onValueChange={v => {
                     setForm({ ...form, provider_account_id: v, gallery_image_id: '', gallery_image_label: '' });
+                    setPinnedImage(null);
                     loadGalleryImages(v);
                   }}
                 >
@@ -554,9 +568,11 @@ export default function LabManagement() {
                   onValueChange={v => {
                     if (v === "__marketplace__") {
                       setForm({ ...form, gallery_image_id: '', gallery_image_label: '' });
+                      setPinnedImage(null);
                       return;
                     }
                     const picked = galleryImages.find(g => g.id === v);
+                    setPinnedImage(picked ? { ...picked } : null);
                     setForm({
                       ...form,
                       gallery_image_id: v,
@@ -593,8 +609,72 @@ export default function LabManagement() {
                   </p>
                 )}
 
+                {/* Version pinning: the chosen version never changes on refresh — we only warn. */}
+                {form.gallery_image_id && !galleryLoading && galleryImages.length > 0 && (() => {
+                  const stillAvailable = galleryImages.some(g => g.id === form.gallery_image_id);
+                  const ref = pinnedImage ?? galleryImages.find(g => g.id === form.gallery_image_id) ?? null;
+                  const latest = ref
+                    ? galleryImages.find(g => g.galleryName === ref.galleryName && g.imageName === ref.imageName)
+                    : undefined;
+                  if (stillAvailable) {
+                    return (
+                      <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <Lock className="h-3 w-3 text-primary" />
+                        Version pinned{ref?.version ? ` to v${ref.version}` : ""} — refreshing the gallery will not change it.
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="rounded-md border border-warning/40 bg-warning/5 p-3 space-y-2">
+                      <p className="flex items-start gap-1.5 text-xs text-warning">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          The pinned image version{ref?.version ? ` (v${ref.version})` : ""} is no longer available in this
+                          gallery. Provisioning will fail until you pick an available version.
+                        </span>
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {latest && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs"
+                            onClick={() => {
+                              setPinnedImage({ ...latest });
+                              setForm(f => ({
+                                ...f,
+                                gallery_image_id: latest.id,
+                                gallery_image_label: latest.label,
+                                os_image: `${latest.label}${latest.version ? ` (${latest.version})` : ''}`,
+                              }));
+                              toast({ title: "Pinned to latest", description: `${latest.label}${latest.version ? ` v${latest.version}` : ""}` });
+                            }}
+                          >
+                            Pin latest{latest.version ? ` (v${latest.version})` : ""}
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 text-xs"
+                          onClick={() => {
+                            setPinnedImage(null);
+                            setForm(f => ({ ...f, gallery_image_id: '', gallery_image_label: '' }));
+                          }}
+                        >
+                          Use marketplace image
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+
+
                 {form.gallery_image_id && (() => {
-                  const sel = galleryImages.find(g => g.id === form.gallery_image_id);
+                  const sel = galleryImages.find(g => g.id === form.gallery_image_id) ?? pinnedImage;
                   return (
                     <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
                       {sel ? (

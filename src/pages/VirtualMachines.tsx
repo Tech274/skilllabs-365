@@ -13,6 +13,7 @@ import { readFunctionError } from "@/lib/function-error";
 import { toast } from "@/hooks/use-toast";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { VmSessionHealthBadge } from "@/components/SessionHealthBadge";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -365,7 +366,12 @@ export default function VirtualMachines() {
                       <td className="px-5 py-3 text-muted-foreground">{vm.region}</td>
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground">{vm.private_ip || "—"}</td>
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground">{vm.vm_size}</td>
-                      <td className="px-5 py-3"><StatusBadge status={vm.status as VMStatus} /></td>
+                      <td className="px-5 py-3">
+                        <div className="flex flex-col items-start gap-1">
+                          <StatusBadge status={vm.status as VMStatus} />
+                          <VmSessionHealthBadge vmId={vm.id} />
+                        </div>
+                      </td>
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground">{vm.idle_minutes > 0 ? `${vm.idle_minutes}m` : '—'}</td>
                       <td className="px-5 py-3">
                         <div className="flex gap-1">

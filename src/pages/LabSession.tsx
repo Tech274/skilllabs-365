@@ -28,6 +28,7 @@ import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 import { GuacDiagnostics, type BlockReason } from "@/components/GuacDiagnostics";
 import { GuacSessionTimeline, type GuacLaunchStep } from "@/components/GuacSessionTimeline";
+import { SessionHealthBadge, useSessionHealth, type SessionHealthSnapshot } from "@/components/SessionHealthBadge";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 
@@ -144,6 +145,19 @@ export default function LabSession() {
 
   // Check for vm_id param to create a real Guacamole session
   const vmId = searchParams.get("vm_id");
+  // The route param is the lab template this session belongs to.
+  const labTemplateId = sessionId ?? null;
+
+  // Live session health (connected / reconnecting / idle / ended)
+  const health = useSessionHealth(vmId);
+  const displayHealth: SessionHealthSnapshot =
+    connectionState === "connecting"
+      ? { ...health, health: "reconnecting" }
+      : connectionState === "error" || connectionState === "disconnected"
+        ? { ...health, health: health.health === "none" ? "ended" : health.health }
+        : health.health === "none"
+          ? { ...health, health: "connected" }
+          : health;
 
   const createGuacSession = useCallback(async (targetVmId: string) => {
     pushStep("Requesting Guacamole session", "running");
@@ -538,6 +552,7 @@ export default function LabSession() {
                   {connectionLabel[connectionState]}
                 </span>
               </div>
+              <SessionHealthBadge snapshot={displayHealth} hideWhenNone={false} />
               <div className="h-4 w-px bg-border" />
               <div className="flex items-center gap-1.5">
                 <Clock className={cn("h-3.5 w-3.5", isTimeLow ? "text-warning" : "text-muted-foreground")} />
@@ -671,6 +686,7 @@ export default function LabSession() {
               <GuacSessionTimeline
                 vmId={vmId}
                 sessionId={dbSessionId}
+                labTemplateId={labTemplateId}
                 steps={launchSteps}
                 retrying={retrying}
                 onRetry={handleReconnect}
@@ -744,6 +760,7 @@ export default function LabSession() {
                   <GuacSessionTimeline
                     vmId={vmId}
                     sessionId={dbSessionId}
+                    labTemplateId={labTemplateId}
                     steps={launchSteps}
                     retrying={retrying}
                     onRetry={handleReconnect}
@@ -776,6 +793,7 @@ export default function LabSession() {
                     <GuacSessionTimeline
                       vmId={vmId}
                       sessionId={dbSessionId}
+                      labTemplateId={labTemplateId}
                       steps={launchSteps}
                       retrying={retrying}
                       onRetry={() => { setIframeLoadFailed(false); handleReconnect(); }}

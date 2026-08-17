@@ -4,6 +4,8 @@ import { cn } from "@/lib/utils";
 import { CheckCircle2, CircleDashed, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { SessionHealthBadge, useSessionHealth } from "@/components/SessionHealthBadge";
+import { SessionReportExport } from "@/components/SessionReportExport";
 
 export type GuacStepStatus = "running" | "success" | "failed";
 
@@ -47,17 +49,21 @@ const VM_STATUS_STYLE: Record<string, string> = {
 interface Props {
   vmId?: string | null;
   sessionId?: string | null;
+  labTemplateId?: string | null;
   steps: GuacLaunchStep[];
   className?: string;
   /** Called after the VM snapshot is refreshed, so the parent can retry. */
   onRetry?: () => void;
   retrying?: boolean;
+  /** Show the "Export JSON / PDF" troubleshooting report actions. */
+  showExport?: boolean;
 }
 
-export function GuacSessionTimeline({ vmId, sessionId, steps, className, onRetry, retrying }: Props) {
+export function GuacSessionTimeline({ vmId, sessionId, labTemplateId, steps, className, onRetry, retrying, showExport = true }: Props) {
   const [vm, setVm] = useState<VmSnapshot | null>(null);
   const [events, setEvents] = useState<SessionEventRow[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const health = useSessionHealth(vmId);
 
   const refreshVm = useCallback(async () => {
     if (!vmId) return;
@@ -106,13 +112,23 @@ export function GuacSessionTimeline({ vmId, sessionId, steps, className, onRetry
 
   return (
     <div className={cn("space-y-3 rounded-lg border border-border/60 bg-card/50 p-4 text-left", className)}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Session launch activity</p>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <SessionHealthBadge snapshot={health} hideWhenNone={false} />
           {vm && (
             <Badge variant="outline" className={cn("text-[10px] capitalize", VM_STATUS_STYLE[vm.status] ?? "")}>
               VM: {vm.status}
             </Badge>
+          )}
+          {showExport && (
+            <SessionReportExport
+              vmId={vmId}
+              sessionId={sessionId}
+              labTemplateId={labTemplateId}
+              steps={steps}
+              health={health}
+            />
           )}
           <Button
             type="button"
