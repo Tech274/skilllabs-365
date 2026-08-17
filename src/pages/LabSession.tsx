@@ -354,30 +354,73 @@ export default function LabSession() {
   };
 
   const handleReconnect = async () => {
+    if (retrying) return;
+    setRetrying(true);
+    attemptRef.current += 1;
     setConnectionState("connecting");
+    if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
+
+    // Surface the latest VM state alongside the retry so the reason is obvious.
+    if (vmId) {
+      pushStep("Checking VM status", "running");
+      const { data: vmRow, error: vmErr } = await supabase
+        .from("virtual_machines")
+        .select("status, private_ip")
+        .eq("id", vmId)
+        .maybeSingle();
+      if (vmErr) {
+        pushStep("Checking VM status", "failed", vmErr.message);
+      } else if (!vmRow) {
+        pushStep("Checking VM status", "failed", "VM record not found — it may have been terminated.");
+      } else {
+        pushStep("Checking VM status", "success", `Status: ${vmRow.status}${vmRow.private_ip ? ` · ${vmRow.private_ip}` : ""}`);
+        if (!["running", "idle", "starting"].includes(vmRow.status)) {
+          setConnectionState("error");
+          setRetrying(false);
+          toast({
+            title: "VM is not ready",
+            description: `The VM is currently "${vmRow.status}". Wait for it to reach running before reconnecting.`,
+            variant: "destructive",
+          });
+          return;
+        }
+      }
+    }
+
     try {
       if (dbSessionId) {
         // Re-issue a scoped Guacamole token without recreating the connection
+        pushStep("Re-issuing gateway token", "running");
         const { data, error } = await supabase.functions.invoke("guacamole-proxy", {
           body: { action: "reconnect", session_id: dbSessionId },
         });
         if (error) throw error;
         if (data?.error) throw new Error(data.error);
+        pushStep("Re-issuing gateway token", "success");
         setGuacIframeUrl(data.iframe_url);
         setConnectionState("connected");
         setIframeLoadFailed(false);
+        pushStep("Loading remote display", "running");
+        iframeTimerRef.current = setTimeout(() => {
+          pushStep("Loading remote display", "failed", "Gateway did not respond within 15s.");
+          setIframeLoadFailed(true);
+        }, 15000);
       } else if (vmId) {
         await createGuacSession(vmId);
       } else {
         setTimeout(() => setConnectionState("connected"), 2000);
       }
-      toast({ title: "Reconnecting", description: "Re-establishing your lab session..." });
+      toast({ title: "Reconnecting", description: `Re-establishing your lab session (attempt ${attemptRef.current})...` });
     } catch (err) {
       console.error("Reconnect failed:", err);
+      pushStep("Re-issuing gateway token", "failed", err instanceof Error ? err.message : "Unknown error");
       setConnectionState("error");
       toast({ title: "Reconnect failed", description: err instanceof Error ? err.message : "Unknown error", variant: "destructive" });
+    } finally {
+      setRetrying(false);
     }
   };
+
 
   const handleClipboardSync = () => {
     toast({ title: "Clipboard synced", description: "Clipboard content sent to remote session." });
