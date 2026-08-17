@@ -749,6 +749,8 @@ export type Database = {
           description: string | null
           duration: number
           file_transfer_enabled: boolean
+          gallery_image_id: string | null
+          gallery_image_label: string | null
           id: string
           idle_timeout: number
           name: string
@@ -768,6 +770,8 @@ export type Database = {
           description?: string | null
           duration?: number
           file_transfer_enabled?: boolean
+          gallery_image_id?: string | null
+          gallery_image_label?: string | null
           id?: string
           idle_timeout?: number
           name: string
@@ -787,6 +791,8 @@ export type Database = {
           description?: string | null
           duration?: number
           file_transfer_enabled?: boolean
+          gallery_image_id?: string | null
+          gallery_image_label?: string | null
           id?: string
           idle_timeout?: number
           name?: string
