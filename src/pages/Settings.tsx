@@ -61,6 +61,34 @@ export default function Settings() {
   const [evaluating, setEvaluating] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  /** Validates the browser-facing gateway URL; returns an error message or null. */
+  const validateGatewayUrl = (raw: string): string | null => {
+    const value = raw.trim();
+    if (!value) return null;
+    let parsed: URL;
+    try {
+      parsed = new URL(value);
+    } catch {
+      return "Enter a full URL including https:// (e.g. https://gateway.example.com/guacamole).";
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return "Only http:// and https:// URLs are supported.";
+    }
+    const host = parsed.hostname;
+    const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+    // An IPv4 address glued in front of a domain (3.6.228.159.example.com) never resolves.
+    if (!isIp && /^\d{1,3}(\.\d{1,3}){3}\./.test(host)) {
+      return `"${host}" is not a valid hostname — it mixes an IP address with a domain. Use either the IP (https://${host.split(".").slice(0, 4).join(".")}) or a real DNS name.`;
+    }
+    if (!isIp && !host.includes(".")) {
+      return "Hostname must be a fully qualified domain or an IP address.";
+    }
+    return null;
+  };
+
+  const gatewayUrlError = validateGatewayUrl(gateway.public_base_url);
+
+
   useEffect(() => {
     Promise.all([
       supabase.from("platform_settings").select("key, value").eq("key", "budget_cap").maybeSingle(),
