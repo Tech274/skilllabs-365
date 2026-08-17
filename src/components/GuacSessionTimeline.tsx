@@ -4,6 +4,8 @@ import { cn } from "@/lib/utils";
 import { CheckCircle2, CircleDashed, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { SessionHealthBadge, useSessionHealth } from "@/components/SessionHealthBadge";
+import { SessionReportExport } from "@/components/SessionReportExport";
 
 export type GuacStepStatus = "running" | "success" | "failed";
 
