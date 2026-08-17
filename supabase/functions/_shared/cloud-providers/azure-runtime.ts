@@ -348,6 +348,83 @@ export async function listAzureNetworks(runtime: AzureRuntime): Promise<{
   };
 }
 
+/**
+ * List Azure Compute Gallery (Shared Image Gallery) images available to the
+ * account's subscription, with their latest version resource id. Lab templates
+ * can pin one of these ARM ids so VMs boot from a custom image.
+ */
+export async function listAzureGalleryImages(runtime: AzureRuntime): Promise<{
+  galleries: {
+    id: string;
+    name: string;
+    location: string;
+    resourceGroup: string;
+    images: {
+      id: string;
+      name: string;
+      osType: string;
+      osState: string | null;
+      publisher: string | null;
+      offer: string | null;
+      sku: string | null;
+      latestVersionId: string | null;
+      latestVersion: string | null;
+      versions: { id: string; name: string }[];
+    }[];
+  }[];
+}> {
+  const COMPUTE_API = "2023-07-03";
+  const token = await armToken(runtime);
+  const headers = { authorization: `Bearer ${token}` };
+  const base = `https://management.azure.com/subscriptions/${runtime.subscriptionId}`;
+
+  const galRes = await fetch(`${base}/providers/Microsoft.Compute/galleries?api-version=${COMPUTE_API}`, { headers });
+  if (!galRes.ok) {
+    throw new Error(`Failed to list compute galleries (${galRes.status}): ${(await galRes.text()).slice(0, 300)}`);
+  }
+  const galleries = (await galRes.json()).value ?? [];
+
+  const result = [];
+  for (const g of galleries) {
+    const rgMatch = /\/resourceGroups\/([^/]+)\//i.exec(g.id ?? "");
+    const images = [];
+    const defRes = await fetch(`https://management.azure.com${g.id}/images?api-version=${COMPUTE_API}`, { headers });
+    if (defRes.ok) {
+      const defs = (await defRes.json()).value ?? [];
+      for (const d of defs) {
+        let versions: { id: string; name: string }[] = [];
+        const verRes = await fetch(`https://management.azure.com${d.id}/versions?api-version=${COMPUTE_API}`, { headers });
+        if (verRes.ok) {
+          // deno-lint-ignore no-explicit-any -- ARM response shape
+          versions = ((await verRes.json()).value ?? []).map((v: any) => ({ id: v.id, name: v.name }));
+          versions.sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
+        }
+        images.push({
+          id: d.id,
+          name: d.name,
+          osType: d.properties?.osType ?? "Unknown",
+          osState: d.properties?.osState ?? null,
+          publisher: d.properties?.identifier?.publisher ?? null,
+          offer: d.properties?.identifier?.offer ?? null,
+          sku: d.properties?.identifier?.sku ?? null,
+          latestVersionId: versions[0]?.id ?? null,
+          latestVersion: versions[0]?.name ?? null,
+          versions,
+        });
+      }
+    }
+    result.push({
+      id: g.id,
+      name: g.name,
+      location: g.location,
+      resourceGroup: rgMatch?.[1] ?? "",
+      images,
+    });
+  }
+  return { galleries: result };
+}
+
+
 /** Random, compliant Azure VM admin password (used for managed-identity mode). */
 export function generateVmPassword(): string {
   const sets = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789", "!@#$%^*_-+="];
