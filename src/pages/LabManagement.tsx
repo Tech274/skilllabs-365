@@ -490,12 +490,63 @@ export default function LabManagement() {
                     size="sm"
                     className="h-7 gap-1.5 text-xs"
                     disabled={!form.provider_account_id || galleryLoading}
-                    onClick={() => loadGalleryImages(form.provider_account_id)}
+                    onClick={() => loadGalleryImages(form.provider_account_id, true)}
                   >
                     {galleryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
                     Refresh images
                   </Button>
                 </div>
+
+                {form.provider_account_id && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                        <Input
+                          value={gallerySearch}
+                          onChange={e => setGallerySearch(e.target.value)}
+                          placeholder="Search images by name, publisher, offer, SKU…"
+                          className="h-8 pl-8 text-xs"
+                        />
+                      </div>
+                      {galleryFiltersActive && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 text-xs"
+                          onClick={() => { setGallerySearch(""); setGalleryFilters({ publisher: ALL, offer: ALL, sku: ALL, version: ALL }); }}
+                        >
+                          Clear
+                        </Button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {(["publisher", "offer", "sku", "version"] as const).map(key => (
+                        <Select
+                          key={key}
+                          value={galleryFilters[key]}
+                          onValueChange={v => setGalleryFilters(prev => ({ ...prev, [key]: v }))}
+                        >
+                          <SelectTrigger className="h-8 text-xs capitalize">
+                            <SelectValue placeholder={key} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={ALL} className="capitalize">Any {key}</SelectItem>
+                            {uniqueValues(key).map(v => (
+                              <SelectItem key={v} value={v}>{key === "version" ? `v${v}` : v}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ))}
+                    </div>
+                    <p className="text-[10px] text-muted-foreground">
+                      {filteredGalleryImages.length} of {galleryImages.length} image definitions
+                      {galleryFetchedAt ? ` · last refreshed ${new Date(galleryFetchedAt).toLocaleTimeString()}` : ""}
+                    </p>
+                  </div>
+                )}
+
                 <Select
                   value={form.gallery_image_id || "__marketplace__"}
                   onValueChange={v => {
@@ -517,7 +568,7 @@ export default function LabManagement() {
                   <SelectTrigger><SelectValue placeholder="Default marketplace image" /></SelectTrigger>
                   <SelectContent className="max-w-[520px]">
                     <SelectItem value="__marketplace__">Default marketplace image (Windows Server / Ubuntu)</SelectItem>
-                    {galleryImages.map(img => (
+                    {filteredGalleryImages.map(img => (
                       <SelectItem key={img.id} value={img.id}>
                         <span className="flex flex-col items-start gap-0.5 py-0.5">
                           <span className="text-sm">{img.label}</span>
@@ -531,11 +582,15 @@ export default function LabManagement() {
                   </SelectContent>
                 </Select>
                 {galleryError && <p className="text-xs text-destructive">{galleryError}</p>}
+                {!galleryError && galleryImages.length > 0 && filteredGalleryImages.length === 0 && (
+                  <p className="text-xs text-muted-foreground">No images match the current search and filters.</p>
+                )}
                 {!galleryError && form.provider_account_id && !galleryLoading && galleryImages.length === 0 && (
                   <p className="text-xs text-muted-foreground">
                     No Compute Gallery images found on this subscription — the default marketplace image will be used.
                   </p>
                 )}
+
                 {form.gallery_image_id && (() => {
                   const sel = galleryImages.find(g => g.id === form.gallery_image_id);
                   return (
