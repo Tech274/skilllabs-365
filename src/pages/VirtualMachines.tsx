@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import type { VMStatus } from "@/lib/types";
 import { motion, AnimatePresence } from "framer-motion";
 import { supabase } from "@/integrations/supabase/client";
+import { readFunctionError } from "@/lib/function-error";
 import { toast } from "@/hooks/use-toast";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -81,8 +82,7 @@ export default function VirtualMachines() {
       const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
         body: { action: "stop-vm", vm_id: vmId },
       });
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
+      if (error || data?.error) throw new Error(await readFunctionError(error, data));
       toast({ title: "VM Stopped", description: `VM ${vmId.slice(0, 8)}… is being deallocated.` });
     } catch (err: any) {
       toast({ title: "Failed to stop VM", description: err.message, variant: "destructive" });
@@ -97,8 +97,7 @@ export default function VirtualMachines() {
       const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
         body: { action: "delete-vm", vm_id: vmId },
       });
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
+      if (error || data?.error) throw new Error(await readFunctionError(error, data));
       toast({ title: "VM Deleted", description: `VM ${vmId.slice(0, 8)}… has been terminated.`, variant: "destructive" });
     } catch (err: any) {
       toast({ title: "Failed to delete VM", description: err.message, variant: "destructive" });
