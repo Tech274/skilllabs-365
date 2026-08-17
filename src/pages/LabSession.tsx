@@ -671,6 +671,7 @@ export default function LabSession() {
               <GuacSessionTimeline
                 vmId={vmId}
                 sessionId={dbSessionId}
+                labTemplateId={labTemplateId}
                 steps={launchSteps}
                 retrying={retrying}
                 onRetry={handleReconnect}
@@ -744,6 +745,7 @@ export default function LabSession() {
                   <GuacSessionTimeline
                     vmId={vmId}
                     sessionId={dbSessionId}
+                    labTemplateId={labTemplateId}
                     steps={launchSteps}
                     retrying={retrying}
                     onRetry={handleReconnect}
@@ -776,6 +778,7 @@ export default function LabSession() {
                     <GuacSessionTimeline
                       vmId={vmId}
                       sessionId={dbSessionId}
+                      labTemplateId={labTemplateId}
                       steps={launchSteps}
                       retrying={retrying}
                       onRetry={() => { setIframeLoadFailed(false); handleReconnect(); }}
