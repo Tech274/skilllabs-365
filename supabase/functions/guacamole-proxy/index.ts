@@ -272,6 +272,14 @@ Deno.serve(async (req) => {
         .select("*, lab_templates(name, protocol, clipboard_enabled, file_transfer_enabled)")
         .eq("id", vm_id).maybeSingle();
       if (vmError || !vm) throw new Error(`VM not found: ${vmError?.message || vm_id}`);
+      timeline.attach({
+        labels: {
+          lab_name: (vm.lab_templates as { name?: string } | null)?.name ?? null,
+          owner: user.email ?? vm.user_id,
+          region: vm.region ?? null,
+          vm_name: vm.azure_vm_id ?? null,
+        },
+      });
       if (!vm.private_ip) throw new Error("VM has no private IP assigned");
 
       if (vm.user_id !== user.id && !(await isAdmin())) {

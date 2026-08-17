@@ -283,7 +283,15 @@ Deno.serve(async (req) => {
       if (action === "delete-vm") {
         if (vmName && az) {
           const del = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
-          if (!del.ok) return errorResponse(`Azure refused to delete "${vmName}": ${del.error}`, 502);
+          // A lab that failed mid-provision may have no usable Azure resource;
+          // it must never stay stuck — terminate the record regardless.
+          const failedMidProvision = vm.status === "failed" || vm.status === "provisioning";
+          if (!del.ok && !failedMidProvision) {
+            return errorResponse(`Azure refused to delete "${vmName}": ${del.error}`, 502);
+          }
+          if (!del.ok) {
+            console.warn(`Force-terminating ${vmName} (status ${vm.status}) after Azure error: ${del.error}`);
+          }
         }
         await supabase.from("virtual_machines").update({ status: "terminated" }).eq("id", targetVmId);
         return jsonResponse({ success: true, action: "deleted", vm_id: targetVmId });

@@ -14,6 +14,12 @@ export interface TimelineContext {
   vmId?: string | null;
   sessionId?: string | null;
   labTemplateId?: string | null;
+  /**
+   * Human-readable identity of the launch (lab name, owner, region, ...).
+   * Merged into every event detail and every log line so a failed launch can be
+   * traced without joining tables.
+   */
+  labels?: Record<string, unknown>;
 }
 
 /** Correlation id: caller-provided (`x-correlation-id`) or freshly minted. */
@@ -61,7 +67,16 @@ export class ProvisioningTimeline {
 
   /** Attach ids discovered mid-flight (vm row, session row, template). */
   attach(patch: Partial<TimelineContext>): void {
-    this.ctx = { ...this.ctx, ...patch };
+    this.ctx = {
+      ...this.ctx,
+      ...patch,
+      labels: { ...(this.ctx.labels ?? {}), ...(patch.labels ?? {}) },
+    };
+  }
+
+  /** Current launch labels (lab name, owner, region, ...) for error messages. */
+  get labels(): Record<string, unknown> {
+    return { ...(this.ctx.labels ?? {}) };
   }
 
   private async write(
@@ -72,6 +87,11 @@ export class ProvisioningTimeline {
     detail?: unknown,
     durationMs?: number,
   ): Promise<void> {
+    const labels = this.ctx.labels ?? {};
+    console.log(
+      `[${source}][${step}][${status}] ${message ?? ""} ` +
+      JSON.stringify({ correlation_id: this.ctx.correlationId, vm_id: this.ctx.vmId ?? null, ...labels }),
+    );
     try {
       await this.supabase.from("provisioning_events").insert({
         correlation_id: this.ctx.correlationId,
@@ -83,7 +103,7 @@ export class ProvisioningTimeline {
         step,
         status,
         message: message ?? null,
-        detail: sanitizeDetail(detail),
+        detail: sanitizeDetail({ ...(this.ctx.labels ?? {}), ...((detail && typeof detail === "object") ? detail as Record<string, unknown> : {}) }),
         duration_ms: durationMs ?? null,
       });
     } catch (e) {
