@@ -661,23 +661,34 @@ export default function LabSession() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-background"
+              className="absolute inset-0 z-40 flex flex-col items-center justify-center overflow-auto bg-background px-6 py-8"
             >
               <div className="rounded-full bg-destructive/10 p-4 mb-4">
                 <AlertTriangle className="h-8 w-8 text-destructive" />
               </div>
               <h2 className="text-lg font-semibold text-foreground mb-2">Connection Failed</h2>
               <p className="text-sm text-muted-foreground mb-6">Unable to establish connection to the remote session.</p>
+              <GuacSessionTimeline
+                vmId={vmId}
+                sessionId={dbSessionId}
+                steps={launchSteps}
+                retrying={retrying}
+                onRetry={handleReconnect}
+                className="mb-6 w-full max-w-md"
+              />
               {vmId && <ProvisioningTimeline vmId={vmId} className="mb-6 w-full max-w-md text-left" />}
               <div className="flex gap-3">
                 <Button variant="outline" onClick={() => navigate("/labs")}>
                   Back to Labs
                 </Button>
-                <Button onClick={handleReconnect}>
-                  <RefreshCw className="h-4 w-4 mr-2" />
+                <Button onClick={handleReconnect} disabled={retrying}>
+                  {retrying
+                    ? <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    : <RefreshCw className="h-4 w-4 mr-2" />}
                   Retry Connection
                 </Button>
               </div>
+
             </motion.div>
           )}
         </AnimatePresence>
