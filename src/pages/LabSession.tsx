@@ -27,6 +27,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 import { GuacDiagnostics, type BlockReason } from "@/components/GuacDiagnostics";
+import { GuacSessionTimeline, type GuacLaunchStep } from "@/components/GuacSessionTimeline";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 
@@ -107,12 +108,36 @@ export default function LabSession() {
   const [autoNewTab, setAutoNewTab] = useState(false);
   const [prefUserId, setPrefUserId] = useState<string | null>(null);
   const [restoredSession, setRestoredSession] = useState(false);
+  const [launchSteps, setLaunchSteps] = useState<GuacLaunchStep[]>([]);
+  const [retrying, setRetrying] = useState(false);
+  const attemptRef = useRef(1);
   const autoOpenedRef = useRef(false);
   const [idleWarningMinutes, setIdleWarningMinutes] = useState(0);
   const iframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
   const idleUpdateIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const idleWarningIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const pushStep = useCallback((label: string, status: GuacLaunchStep["status"], message?: string | null) => {
+    setLaunchSteps((prev) => {
+      const attempt = attemptRef.current;
+      const idx = prev.findIndex((s) => s.label === label && s.attempt === attempt);
+      const next: GuacLaunchStep = {
+        id: `${label}-${attempt}`,
+        label,
+        status,
+        message: message ?? null,
+        attempt,
+        at: new Date().toISOString(),
+      };
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = next;
+        return copy;
+      }
+      return [...prev, next];
+    });
+  }, []);
 
   // Guacamole URL from search params (legacy) or from edge function
   const guacamoleUrl = guacIframeUrl || searchParams.get("guac_url") || "";
@@ -121,6 +146,7 @@ export default function LabSession() {
   const vmId = searchParams.get("vm_id");
 
   const createGuacSession = useCallback(async (targetVmId: string) => {
+    pushStep("Requesting Guacamole session", "running");
     try {
       const { data, error } = await supabase.functions.invoke("guacamole-proxy", {
         body: { action: "create-session", vm_id: targetVmId },
@@ -130,6 +156,7 @@ export default function LabSession() {
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
 
+      pushStep("Requesting Guacamole session", "success", `Session ${data.session_id}`);
       setGuacIframeUrl(data.iframe_url);
       setDbSessionId(data.session_id);
       persistSession(targetVmId, {
@@ -145,14 +172,24 @@ export default function LabSession() {
       }));
       setConnectionState("connected");
       setIframeLoadFailed(false);
+      pushStep("Loading remote display", "running");
       // Start a 15s timeout — if iframe doesn't load, show error
-      iframeTimerRef.current = setTimeout(() => setIframeLoadFailed(true), 15000);
+      iframeTimerRef.current = setTimeout(() => {
+        pushStep("Loading remote display", "failed", "Gateway did not respond within 15s.");
+        setIframeLoadFailed(true);
+      }, 15000);
     } catch (err) {
       console.error("Failed to create Guacamole session:", err);
+      pushStep(
+        "Requesting Guacamole session",
+        "failed",
+        err instanceof Error ? err.message : "Unknown backend error",
+      );
       resetIdempotency(`guac-session:${targetVmId}`);
       setConnectionState("error");
     }
-  }, []);
+  }, [pushStep]);
+
 
   // Restore the per-user "open in new tab" preference
   useEffect(() => {
@@ -317,30 +354,73 @@ export default function LabSession() {
   };
 
   const handleReconnect = async () => {
+    if (retrying) return;
+    setRetrying(true);
+    attemptRef.current += 1;
     setConnectionState("connecting");
+    if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
+
+    // Surface the latest VM state alongside the retry so the reason is obvious.
+    if (vmId) {
+      pushStep("Checking VM status", "running");
+      const { data: vmRow, error: vmErr } = await supabase
+        .from("virtual_machines")
+        .select("status, private_ip")
+        .eq("id", vmId)
+        .maybeSingle();
+      if (vmErr) {
+        pushStep("Checking VM status", "failed", vmErr.message);
+      } else if (!vmRow) {
+        pushStep("Checking VM status", "failed", "VM record not found — it may have been terminated.");
+      } else {
+        pushStep("Checking VM status", "success", `Status: ${vmRow.status}${vmRow.private_ip ? ` · ${vmRow.private_ip}` : ""}`);
+        if (!["running", "idle", "starting"].includes(vmRow.status)) {
+          setConnectionState("error");
+          setRetrying(false);
+          toast({
+            title: "VM is not ready",
+            description: `The VM is currently "${vmRow.status}". Wait for it to reach running before reconnecting.`,
+            variant: "destructive",
+          });
+          return;
+        }
+      }
+    }
+
     try {
       if (dbSessionId) {
         // Re-issue a scoped Guacamole token without recreating the connection
+        pushStep("Re-issuing gateway token", "running");
         const { data, error } = await supabase.functions.invoke("guacamole-proxy", {
           body: { action: "reconnect", session_id: dbSessionId },
         });
         if (error) throw error;
         if (data?.error) throw new Error(data.error);
+        pushStep("Re-issuing gateway token", "success");
         setGuacIframeUrl(data.iframe_url);
         setConnectionState("connected");
         setIframeLoadFailed(false);
+        pushStep("Loading remote display", "running");
+        iframeTimerRef.current = setTimeout(() => {
+          pushStep("Loading remote display", "failed", "Gateway did not respond within 15s.");
+          setIframeLoadFailed(true);
+        }, 15000);
       } else if (vmId) {
         await createGuacSession(vmId);
       } else {
         setTimeout(() => setConnectionState("connected"), 2000);
       }
-      toast({ title: "Reconnecting", description: "Re-establishing your lab session..." });
+      toast({ title: "Reconnecting", description: `Re-establishing your lab session (attempt ${attemptRef.current})...` });
     } catch (err) {
       console.error("Reconnect failed:", err);
+      pushStep("Re-issuing gateway token", "failed", err instanceof Error ? err.message : "Unknown error");
       setConnectionState("error");
       toast({ title: "Reconnect failed", description: err instanceof Error ? err.message : "Unknown error", variant: "destructive" });
+    } finally {
+      setRetrying(false);
     }
   };
+
 
   const handleClipboardSync = () => {
     toast({ title: "Clipboard synced", description: "Clipboard content sent to remote session." });
@@ -581,23 +661,34 @@ export default function LabSession() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-background"
+              className="absolute inset-0 z-40 flex flex-col items-center justify-center overflow-auto bg-background px-6 py-8"
             >
               <div className="rounded-full bg-destructive/10 p-4 mb-4">
                 <AlertTriangle className="h-8 w-8 text-destructive" />
               </div>
               <h2 className="text-lg font-semibold text-foreground mb-2">Connection Failed</h2>
               <p className="text-sm text-muted-foreground mb-6">Unable to establish connection to the remote session.</p>
+              <GuacSessionTimeline
+                vmId={vmId}
+                sessionId={dbSessionId}
+                steps={launchSteps}
+                retrying={retrying}
+                onRetry={handleReconnect}
+                className="mb-6 w-full max-w-md"
+              />
               {vmId && <ProvisioningTimeline vmId={vmId} className="mb-6 w-full max-w-md text-left" />}
               <div className="flex gap-3">
                 <Button variant="outline" onClick={() => navigate("/labs")}>
                   Back to Labs
                 </Button>
-                <Button onClick={handleReconnect}>
-                  <RefreshCw className="h-4 w-4 mr-2" />
+                <Button onClick={handleReconnect} disabled={retrying}>
+                  {retrying
+                    ? <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    : <RefreshCw className="h-4 w-4 mr-2" />}
                   Retry Connection
                 </Button>
               </div>
+
             </motion.div>
           )}
         </AnimatePresence>
@@ -650,6 +741,14 @@ export default function LabSession() {
                     onRetry={handleReconnect}
                     onOpenNewTab={openInNewTab}
                   />
+                  <GuacSessionTimeline
+                    vmId={vmId}
+                    sessionId={dbSessionId}
+                    steps={launchSteps}
+                    retrying={retrying}
+                    onRetry={handleReconnect}
+                    className="w-full max-w-md"
+                  />
                   <div className="flex items-center gap-3">
                     <Switch id="auto-new-tab" checked={autoNewTab} onCheckedChange={updateAutoNewTab} />
                     <Label htmlFor="auto-new-tab" className="text-xs text-muted-foreground">
@@ -673,6 +772,14 @@ export default function LabSession() {
                       blockReason="unreachable"
                       onRetry={() => { setIframeLoadFailed(false); handleReconnect(); }}
                       onOpenNewTab={openInNewTab}
+                    />
+                    <GuacSessionTimeline
+                      vmId={vmId}
+                      sessionId={dbSessionId}
+                      steps={launchSteps}
+                      retrying={retrying}
+                      onRetry={() => { setIframeLoadFailed(false); handleReconnect(); }}
+                      className="w-full max-w-md"
                     />
                     <div className="flex items-center gap-3">
                       <Switch id="auto-new-tab-failed" checked={autoNewTab} onCheckedChange={updateAutoNewTab} />
@@ -698,14 +805,22 @@ export default function LabSession() {
                     try {
                       const doc = iframeRef.current?.contentDocument;
                       if (doc && (doc.body?.innerHTML === "" || doc.body?.childElementCount === 0)) {
+                        pushStep("Loading remote display", "failed", "Gateway returned a blank page.");
                         setIframeLoadFailed(true);
+                      } else {
+                        pushStep("Loading remote display", "success");
                       }
                     } catch {
                       // Cross-origin — iframe loaded successfully from remote server
+                      pushStep("Loading remote display", "success");
                       setIframeLoadFailed(false);
                     }
                   }}
-                  onError={() => setIframeLoadFailed(true)}
+                  onError={() => {
+                    pushStep("Loading remote display", "failed", "The gateway could not be reached.");
+                    setIframeLoadFailed(true);
+                  }}
+
                 />
               </>
               )

@@ -1,6 +1,6 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { motion } from "framer-motion";
-import { Plus, Pencil, Trash2, Monitor, Terminal, Copy, MoreVertical, Play, Loader2, UserPlus, X, Sparkles, Image as ImageIcon, RefreshCw } from "lucide-react";
+import { Plus, Pencil, Trash2, Monitor, Terminal, Copy, MoreVertical, Play, Loader2, UserPlus, X, Sparkles, Image as ImageIcon, RefreshCw, Search } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -62,6 +62,11 @@ const emptyForm: LabForm = {
   gallery_image_id: '', gallery_image_label: '',
 };
 
+const ALL = "__all__";
+const GALLERY_CACHE_TTL_MS = 10 * 60 * 1000;
+/** Gallery listings are slow ARM calls — cache per provider account for the session. */
+const galleryCache = new Map<string, { images: GalleryImageOption[]; at: number }>();
+
 const statusStyle: Record<string, string> = {
   published: 'bg-success/10 text-success',
   draft: 'bg-warning/10 text-warning',
@@ -111,9 +116,22 @@ export default function LabManagement() {
   const [galleryImages, setGalleryImages] = useState<GalleryImageOption[]>([]);
   const [galleryLoading, setGalleryLoading] = useState(false);
   const [galleryError, setGalleryError] = useState<string | null>(null);
+  const [galleryFetchedAt, setGalleryFetchedAt] = useState<number | null>(null);
+  const [gallerySearch, setGallerySearch] = useState("");
+  const [galleryFilters, setGalleryFilters] = useState({ publisher: ALL, offer: ALL, sku: ALL, version: ALL });
 
-  const loadGalleryImages = async (accountId: string) => {
-    if (!accountId) { setGalleryImages([]); setGalleryError(null); return; }
+  const loadGalleryImages = async (accountId: string, force = false) => {
+    if (!accountId) {
+      setGalleryImages([]); setGalleryError(null); setGalleryFetchedAt(null);
+      return;
+    }
+    const cached = galleryCache.get(accountId);
+    if (!force && cached && Date.now() - cached.at < GALLERY_CACHE_TTL_MS) {
+      setGalleryImages(cached.images);
+      setGalleryFetchedAt(cached.at);
+      setGalleryError(null);
+      return;
+    }
     setGalleryLoading(true);
     setGalleryError(null);
     try {
@@ -143,14 +161,30 @@ export default function LabManagement() {
           });
         }
       }
+      const at = Date.now();
+      galleryCache.set(accountId, { images: options, at });
       setGalleryImages(options);
+      setGalleryFetchedAt(at);
+      if (force) {
+        toast({ title: "Gallery refreshed", description: `${options.length} image definition${options.length === 1 ? "" : "s"} loaded from Azure.` });
+      }
     } catch (err: any) {
-      setGalleryImages([]);
-      setGalleryError(err.message || "Failed to load gallery images");
+      const message = err.message || "Failed to load gallery images";
+      // Keep any cached results visible so the editor stays usable after a failed refresh.
+      if (cached) {
+        setGalleryImages(cached.images);
+        setGalleryFetchedAt(cached.at);
+      } else {
+        setGalleryImages([]);
+        setGalleryFetchedAt(null);
+      }
+      setGalleryError(message);
+      toast({ title: "Gallery refresh failed", description: message, variant: "destructive" });
     } finally {
       setGalleryLoading(false);
     }
   };
+
 
   const fetchProviderAccounts = async () => {
     const { data } = await supabase.functions.invoke<{ accounts: ProviderAccount[] }>("cloud-provider-accounts", {
@@ -172,7 +206,9 @@ export default function LabManagement() {
   useEffect(() => { fetchLabs(); fetchProviderAccounts(); }, []);
 
   const openCreate = () => {
-    setEditingLab(null); setForm(emptyForm); setGalleryImages([]); setGalleryError(null); setDialogOpen(true);
+    setEditingLab(null); setForm(emptyForm); setGalleryImages([]); setGalleryError(null); setGalleryFetchedAt(null);
+    setGallerySearch(""); setGalleryFilters({ publisher: ALL, offer: ALL, sku: ALL, version: ALL });
+    setDialogOpen(true);
   };
 
   const openEdit = (lab: LabTemplate) => {
@@ -299,6 +335,24 @@ export default function LabManagement() {
     setAssignedInstructorIds(prev => prev.filter(id => id !== instructorId));
     toast({ title: "Removed", description: "Instructor removed from lab." });
   };
+
+  const uniqueValues = (key: "publisher" | "offer" | "sku" | "version") =>
+    Array.from(new Set(galleryImages.map(g => g[key]).filter((v): v is string => !!v))).sort();
+
+  const filteredGalleryImages = galleryImages.filter(img => {
+    const q = gallerySearch.trim().toLowerCase();
+    const haystack = [img.label, img.imageName, img.galleryName, img.publisher, img.offer, img.sku, img.version, img.osType]
+      .filter(Boolean).join(" ").toLowerCase();
+    if (q && !haystack.includes(q)) return false;
+    if (galleryFilters.publisher !== ALL && img.publisher !== galleryFilters.publisher) return false;
+    if (galleryFilters.offer !== ALL && img.offer !== galleryFilters.offer) return false;
+    if (galleryFilters.sku !== ALL && img.sku !== galleryFilters.sku) return false;
+    if (galleryFilters.version !== ALL && img.version !== galleryFilters.version) return false;
+    return true;
+  });
+
+  const galleryFiltersActive =
+    !!gallerySearch.trim() || Object.values(galleryFilters).some(v => v !== ALL);
 
   return (
     <DashboardLayout>
@@ -438,12 +492,63 @@ export default function LabManagement() {
                     size="sm"
                     className="h-7 gap-1.5 text-xs"
                     disabled={!form.provider_account_id || galleryLoading}
-                    onClick={() => loadGalleryImages(form.provider_account_id)}
+                    onClick={() => loadGalleryImages(form.provider_account_id, true)}
                   >
                     {galleryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
                     Refresh images
                   </Button>
                 </div>
+
+                {form.provider_account_id && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                        <Input
+                          value={gallerySearch}
+                          onChange={e => setGallerySearch(e.target.value)}
+                          placeholder="Search images by name, publisher, offer, SKU…"
+                          className="h-8 pl-8 text-xs"
+                        />
+                      </div>
+                      {galleryFiltersActive && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 text-xs"
+                          onClick={() => { setGallerySearch(""); setGalleryFilters({ publisher: ALL, offer: ALL, sku: ALL, version: ALL }); }}
+                        >
+                          Clear
+                        </Button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {(["publisher", "offer", "sku", "version"] as const).map(key => (
+                        <Select
+                          key={key}
+                          value={galleryFilters[key]}
+                          onValueChange={v => setGalleryFilters(prev => ({ ...prev, [key]: v }))}
+                        >
+                          <SelectTrigger className="h-8 text-xs capitalize">
+                            <SelectValue placeholder={key} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={ALL} className="capitalize">Any {key}</SelectItem>
+                            {uniqueValues(key).map(v => (
+                              <SelectItem key={v} value={v}>{key === "version" ? `v${v}` : v}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ))}
+                    </div>
+                    <p className="text-[10px] text-muted-foreground">
+                      {filteredGalleryImages.length} of {galleryImages.length} image definitions
+                      {galleryFetchedAt ? ` · last refreshed ${new Date(galleryFetchedAt).toLocaleTimeString()}` : ""}
+                    </p>
+                  </div>
+                )}
+
                 <Select
                   value={form.gallery_image_id || "__marketplace__"}
                   onValueChange={v => {
@@ -465,7 +570,7 @@ export default function LabManagement() {
                   <SelectTrigger><SelectValue placeholder="Default marketplace image" /></SelectTrigger>
                   <SelectContent className="max-w-[520px]">
                     <SelectItem value="__marketplace__">Default marketplace image (Windows Server / Ubuntu)</SelectItem>
-                    {galleryImages.map(img => (
+                    {filteredGalleryImages.map(img => (
                       <SelectItem key={img.id} value={img.id}>
                         <span className="flex flex-col items-start gap-0.5 py-0.5">
                           <span className="text-sm">{img.label}</span>
@@ -479,11 +584,15 @@ export default function LabManagement() {
                   </SelectContent>
                 </Select>
                 {galleryError && <p className="text-xs text-destructive">{galleryError}</p>}
+                {!galleryError && galleryImages.length > 0 && filteredGalleryImages.length === 0 && (
+                  <p className="text-xs text-muted-foreground">No images match the current search and filters.</p>
+                )}
                 {!galleryError && form.provider_account_id && !galleryLoading && galleryImages.length === 0 && (
                   <p className="text-xs text-muted-foreground">
                     No Compute Gallery images found on this subscription — the default marketplace image will be used.
                   </p>
                 )}
+
                 {form.gallery_image_id && (() => {
                   const sel = galleryImages.find(g => g.id === form.gallery_image_id);
                   return (
