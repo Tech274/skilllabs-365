@@ -34,6 +34,7 @@ import {
   BarChart,
   Bar,
 } from "recharts";
+import { Tooltip as UITooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Progress } from "@/components/ui/progress";
 import { AiInsightCard } from "@/components/AiInsightCard";
 import { ProvisioningProgress } from "@/components/ProvisioningProgress";
@@ -483,7 +484,7 @@ const Index = () => {
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground">{vm.idle_minutes > 0 ? `${vm.idle_minutes}m` : '—'}</td>
                       <td className="px-5 py-3">
                         {vm.lab_template_id && ['running', 'idle'].includes(vm.status) ? (
-                          <Tooltip>
+                          <UITooltip>
                             <TooltipTrigger asChild>
                               <Link
                                 to={`/labs/session/${vm.lab_template_id}?vm_id=${vm.id}`}
@@ -493,9 +494,9 @@ const Index = () => {
                               </Link>
                             </TooltipTrigger>
                             <TooltipContent>Open the lab session for this VM</TooltipContent>
-                          </Tooltip>
+                          </UITooltip>
                         ) : (
-                          <Tooltip>
+                          <UITooltip>
                             <TooltipTrigger asChild>
                               <span
                                 aria-disabled="true"
@@ -509,7 +510,7 @@ const Index = () => {
                                 ? "No lab template is linked to this VM, so there is no session to open."
                                 : `VM must be running or idle to connect (currently ${vm.status}).`}
                             </TooltipContent>
-                          </Tooltip>
+                          </UITooltip>
                         )}
                       </td>
                     </tr>
