@@ -111,9 +111,22 @@ export default function LabManagement() {
   const [galleryImages, setGalleryImages] = useState<GalleryImageOption[]>([]);
   const [galleryLoading, setGalleryLoading] = useState(false);
   const [galleryError, setGalleryError] = useState<string | null>(null);
+  const [galleryFetchedAt, setGalleryFetchedAt] = useState<number | null>(null);
+  const [gallerySearch, setGallerySearch] = useState("");
+  const [galleryFilters, setGalleryFilters] = useState({ publisher: ALL, offer: ALL, sku: ALL, version: ALL });
 
-  const loadGalleryImages = async (accountId: string) => {
-    if (!accountId) { setGalleryImages([]); setGalleryError(null); return; }
+  const loadGalleryImages = async (accountId: string, force = false) => {
+    if (!accountId) {
+      setGalleryImages([]); setGalleryError(null); setGalleryFetchedAt(null);
+      return;
+    }
+    const cached = galleryCache.get(accountId);
+    if (!force && cached && Date.now() - cached.at < GALLERY_CACHE_TTL_MS) {
+      setGalleryImages(cached.images);
+      setGalleryFetchedAt(cached.at);
+      setGalleryError(null);
+      return;
+    }
     setGalleryLoading(true);
     setGalleryError(null);
     try {
@@ -143,14 +156,30 @@ export default function LabManagement() {
           });
         }
       }
+      const at = Date.now();
+      galleryCache.set(accountId, { images: options, at });
       setGalleryImages(options);
+      setGalleryFetchedAt(at);
+      if (force) {
+        toast({ title: "Gallery refreshed", description: `${options.length} image definition${options.length === 1 ? "" : "s"} loaded from Azure.` });
+      }
     } catch (err: any) {
-      setGalleryImages([]);
-      setGalleryError(err.message || "Failed to load gallery images");
+      const message = err.message || "Failed to load gallery images";
+      // Keep any cached results visible so the editor stays usable after a failed refresh.
+      if (cached) {
+        setGalleryImages(cached.images);
+        setGalleryFetchedAt(cached.at);
+      } else {
+        setGalleryImages([]);
+        setGalleryFetchedAt(null);
+      }
+      setGalleryError(message);
+      toast({ title: "Gallery refresh failed", description: message, variant: "destructive" });
     } finally {
       setGalleryLoading(false);
     }
   };
+
 
   const fetchProviderAccounts = async () => {
     const { data } = await supabase.functions.invoke<{ accounts: ProviderAccount[] }>("cloud-provider-accounts", {
