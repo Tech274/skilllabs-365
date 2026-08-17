@@ -184,17 +184,33 @@ async function loadGatewaySettings(supabase: any): Promise<{ public_base_url?: s
   }
 }
 
+/** Rejects unusable public hostnames (e.g. an IPv4 glued in front of a domain). */
+function isUsablePublicBase(url: string): boolean {
+  try {
+    const host = new URL(url).hostname;
+    const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+    if (isIp) return true;
+    if (/^\d{1,3}(\.\d{1,3}){3}\./.test(host)) return false;
+    return host.includes(".") || host === "localhost";
+  } catch {
+    return false;
+  }
+}
+
 function publicBaseFor(internalBase: string, gw: { public_base_url?: string; force_https?: boolean }): string {
   const configured = (gw.public_base_url ?? "").trim();
   let base = internalBase;
-  if (configured) {
+  if (configured && isUsablePublicBase(configured)) {
     base = configured.replace(/\/+$/, "");
     // Keep the /guacamole context path if the operator omitted it but the internal base has it.
     if (internalBase.endsWith("/guacamole") && !base.endsWith("/guacamole")) base = `${base}/guacamole`;
+  } else if (configured) {
+    console.warn(`[guacamole-proxy] Ignoring invalid public gateway URL: ${configured}`);
   }
-  if (gw.force_https) base = base.replace(/^http:\/\//i, "https://");
+  if (gw.force_https && base !== internalBase) base = base.replace(/^http:\/\//i, "https://");
   return base;
 }
+
 
 
 
