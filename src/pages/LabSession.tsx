@@ -635,56 +635,52 @@ export default function LabSession() {
             className="h-full w-full"
           >
             {guacamoleUrl ? (
-              isMixedContent(guacamoleUrl) ? (
+              mixedContentBlocked ? (
                 /* Browser will always block an http:// iframe on an https:// page — offer a new tab instead */
-                <div className="h-full w-full flex flex-col items-center justify-center bg-background px-6">
-                  <div className="rounded-full bg-warning/10 p-4 mb-4">
+                <div className="h-full w-full flex flex-col items-center justify-center bg-background px-6 gap-4 overflow-auto py-8">
+                  <div className="rounded-full bg-warning/10 p-4">
                     <AlertTriangle className="h-8 w-8 text-warning" />
                   </div>
-                  <h2 className="text-lg font-semibold text-foreground mb-2">Session can't be embedded</h2>
-                  <p className="text-sm text-muted-foreground mb-1 max-w-md text-center">
-                    Your Guacamole gateway is served over HTTP while this page is HTTPS, so the browser blocks the
-                    embedded desktop. Open the session in a new tab, or enable SSL/TLS on the gateway to embed it here.
-                  </p>
-                  <p className="text-xs text-muted-foreground font-mono mb-6 break-all max-w-2xl text-center">
-                    {guacamoleUrl}
-                  </p>
-                  <div className="flex gap-3">
-                    <Button variant="outline" onClick={() => navigate("/labs")}>
-                      Back to Labs
-                    </Button>
-                    <Button onClick={() => window.open(guacamoleUrl, "_blank", "noopener,noreferrer")}>
-                      <Maximize2 className="h-4 w-4 mr-2" />
-                      Open Session in New Tab
-                    </Button>
+                  <h2 className="text-lg font-semibold text-foreground">Session can't be embedded</h2>
+                  <GuacDiagnostics
+                    gatewayUrl={guacamoleUrl}
+                    blockReason="mixed-content"
+                    onRetry={handleReconnect}
+                    onOpenNewTab={openInNewTab}
+                  />
+                  <div className="flex items-center gap-3">
+                    <Switch id="auto-new-tab" checked={autoNewTab} onCheckedChange={updateAutoNewTab} />
+                    <Label htmlFor="auto-new-tab" className="text-xs text-muted-foreground">
+                      Always open blocked sessions in a new tab automatically
+                    </Label>
                   </div>
+                  <Button variant="outline" size="sm" onClick={() => navigate("/labs")}>
+                    Back to Labs
+                  </Button>
                 </div>
               ) : (
               <>
                 {iframeLoadFailed && (
-                  <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-background">
-                    <div className="rounded-full bg-destructive/10 p-4 mb-4">
+                  <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-background px-6 gap-4 overflow-auto py-8">
+                    <div className="rounded-full bg-destructive/10 p-4">
                       <AlertTriangle className="h-8 w-8 text-destructive" />
                     </div>
-                    <h2 className="text-lg font-semibold text-foreground mb-2">Failed to Load Session</h2>
-                    <p className="text-sm text-muted-foreground mb-1 max-w-md text-center">
-                      The remote desktop iframe could not be loaded. This may be caused by network issues, 
-                      mixed content restrictions, or the Guacamole server being unreachable.
-                    </p>
-                    <p className="text-xs text-muted-foreground font-mono mb-6 break-all max-w-2xl text-center">{guacamoleUrl}</p>
-                    <div className="flex gap-3">
-                      <Button variant="outline" onClick={() => navigate("/labs")}>
-                        Back to Labs
-                      </Button>
-                      <Button variant="outline" onClick={() => window.open(guacamoleUrl, "_blank", "noopener,noreferrer")}>
-                        <Maximize2 className="h-4 w-4 mr-2" />
-                        Open in New Tab
-                      </Button>
-                      <Button onClick={() => { setIframeLoadFailed(false); handleReconnect(); }}>
-                        <RefreshCw className="h-4 w-4 mr-2" />
-                        Retry Connection
-                      </Button>
+                    <h2 className="text-lg font-semibold text-foreground">Failed to Load Session</h2>
+                    <GuacDiagnostics
+                      gatewayUrl={guacamoleUrl}
+                      blockReason="unreachable"
+                      onRetry={() => { setIframeLoadFailed(false); handleReconnect(); }}
+                      onOpenNewTab={openInNewTab}
+                    />
+                    <div className="flex items-center gap-3">
+                      <Switch id="auto-new-tab-failed" checked={autoNewTab} onCheckedChange={updateAutoNewTab} />
+                      <Label htmlFor="auto-new-tab-failed" className="text-xs text-muted-foreground">
+                        Always open blocked sessions in a new tab automatically
+                      </Label>
                     </div>
+                    <Button variant="outline" size="sm" onClick={() => navigate("/labs")}>
+                      Back to Labs
+                    </Button>
                   </div>
                 )}
                 <iframe
