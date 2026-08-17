@@ -76,7 +76,7 @@ export function azureRuntimeFromAccount(account: ProviderAccount): AzureRuntime 
     keyVaultUri: str(cfg.key_vault_uri).replace(/\/$/, ""),
     keyVaultSecretName: str(cfg.key_vault_secret_name) || "lab-vm-admin-password",
     managedIdentityId: str(cfg.managed_identity_id),
-    defaultRegion: account.default_region ?? null,
+    defaultRegion: normalizeAzureRegion(account.default_region),
   };
 
   const missing: string[] = [];
