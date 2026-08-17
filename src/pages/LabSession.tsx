@@ -28,6 +28,7 @@ import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 import { GuacDiagnostics, type BlockReason } from "@/components/GuacDiagnostics";
 import { GuacSessionTimeline, type GuacLaunchStep } from "@/components/GuacSessionTimeline";
+import { SessionHealthBadge, useSessionHealth, type SessionHealthSnapshot } from "@/components/SessionHealthBadge";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 
