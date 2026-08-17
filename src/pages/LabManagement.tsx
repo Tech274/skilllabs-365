@@ -87,6 +87,42 @@ export default function LabManagement() {
   // Every template must point at a Resource Provider account — provisioning is blocked otherwise.
   const [providerAccounts, setProviderAccounts] = useState<ProviderAccount[]>([]);
 
+  // Compute Image Gallery images available on the selected Azure account.
+  const [galleryImages, setGalleryImages] = useState<GalleryImageOption[]>([]);
+  const [galleryLoading, setGalleryLoading] = useState(false);
+  const [galleryError, setGalleryError] = useState<string | null>(null);
+
+  const loadGalleryImages = async (accountId: string) => {
+    if (!accountId) { setGalleryImages([]); setGalleryError(null); return; }
+    setGalleryLoading(true);
+    setGalleryError(null);
+    try {
+      const { data, error } = await supabase.functions.invoke("cloud-provider-accounts", {
+        body: { action: "list_gallery_images", id: accountId },
+      });
+      if (error || (data as any)?.error) throw new Error(await readFunctionError(error, data));
+      const options: GalleryImageOption[] = [];
+      for (const gallery of ((data as any)?.galleries ?? []) as any[]) {
+        for (const img of gallery.images ?? []) {
+          if (!img.latestVersionId) continue;
+          options.push({
+            id: img.latestVersionId,
+            label: `${gallery.name} / ${img.name}`,
+            osType: img.osType,
+            version: img.latestVersion,
+            location: gallery.location,
+          });
+        }
+      }
+      setGalleryImages(options);
+    } catch (err: any) {
+      setGalleryImages([]);
+      setGalleryError(err.message || "Failed to load gallery images");
+    } finally {
+      setGalleryLoading(false);
+    }
+  };
+
   const fetchProviderAccounts = async () => {
     const { data } = await supabase.functions.invoke<{ accounts: ProviderAccount[] }>("cloud-provider-accounts", {
       body: { action: "list" },
