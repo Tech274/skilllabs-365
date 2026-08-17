@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { correlationHeaders, correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
 import { claimIdempotency, completeIdempotency, idempotencyKeyFrom, releaseIdempotency } from "../_shared/idempotency.ts";
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
+import { azureFailurePhase, azureFailurePhaseLabel } from "../_shared/vm-state.ts";
 
 const SOURCE = "guacamole-proxy";
 
@@ -569,10 +570,13 @@ Deno.serve(async (req) => {
     }
   } catch (error: unknown) {
     console.error("guacamole-proxy error:", error);
-    const message = error instanceof Error ? error.message : "Unknown error";
-    return new Response(JSON.stringify({ error: message }), {
+    const raw = error instanceof Error ? error.message : "Unknown error";
+    const phase = azureFailurePhase(raw);
+    const message = raw.startsWith("[") ? raw : `[${azureFailurePhaseLabel(phase)}] ${raw}`;
+    return new Response(JSON.stringify({ error: message, phase }), {
       status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
+
   } finally {
     // Always revoke the admin token after the request completes
     if (guacBaseUrl && adminToken) await deleteGuacToken(guacBaseUrl, adminToken);

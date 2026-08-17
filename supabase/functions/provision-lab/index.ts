@@ -1,7 +1,7 @@
 import { recordAudit } from "../_shared/admin-audit.ts";
 import { corsHeadersFor } from "../_shared/auth.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { mapAzureError } from "../_shared/vm-state.ts";
+import { mapAzureError, azureFailurePhase } from "../_shared/vm-state.ts";
 import { verifyAzureSubscription, detectConfigIssue } from "../_shared/azure-preflight.ts";
 import { notifyConfigIssue } from "../_shared/config-alerts.ts";
 import { correlationHeaders, correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
@@ -778,7 +778,9 @@ Deno.serve(async (req) => {
   } catch (error: unknown) {
     console.error(`provision-lab error [${correlationId}]:`, error);
     const rawMessage = error instanceof Error ? error.message : "Unknown error";
+    const failurePhase = azureFailurePhase(rawMessage);
     const userMessage = mapAzureError(rawMessage);
+
     const issue = detectConfigIssue(rawMessage, {
       subscriptionId: providerCtx.subscriptionId,
       resourceGroup: providerCtx.resourceGroup,
@@ -795,11 +797,12 @@ Deno.serve(async (req) => {
         actorId: providerCtx.userId ?? null, action: "lab.launch", entityType: "lab_template",
         entityId: providerCtx.templateId ?? null, entityLabel: providerCtx.templateName ?? null,
         outcome: "failed", correlationId, message: userMessage,
-        changes: { azure_error: rawMessage.slice(0, 500), code: issue?.code ?? null },
+        changes: { azure_error: rawMessage.slice(0, 500), code: issue?.code ?? null, phase: failurePhase },
       });
     }
 
-    if (timeline) await timeline.failed(SOURCE, "provisioning", userMessage, { azure_error: rawMessage, code: issue?.code });
+    if (timeline) await timeline.failed(SOURCE, "provisioning", userMessage, { azure_error: rawMessage, code: issue?.code, phase: failurePhase });
+
 
     if (admin && issue?.setting) {
       await notifyConfigIssue(admin, {
@@ -824,6 +827,8 @@ Deno.serve(async (req) => {
     return new Response(
       JSON.stringify({
         error: detailedMessage,
+        phase: failurePhase,
+
         lab_name: providerCtx.labName ?? null,
         owner: providerCtx.owner ?? null,
         region: providerCtx.region ?? null,
