@@ -516,16 +516,32 @@ export default function LabSession() {
             className="h-full w-full"
           >
             {guacamoleUrl ? (
-              <>
-                {isMixedContent(guacamoleUrl) && (
-                  <div className="flex items-center gap-2 px-4 py-2 bg-warning/10 border-b border-warning/30 text-warning text-xs">
-                    <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0" />
-                    <span>
-                      <strong>Mixed content blocked:</strong> The Guacamole server is using HTTP but this page is HTTPS. 
-                      The browser will block the iframe. Please enable SSL/TLS on your Guacamole server to fix this.
-                    </span>
+              isMixedContent(guacamoleUrl) ? (
+                /* Browser will always block an http:// iframe on an https:// page — offer a new tab instead */
+                <div className="h-full w-full flex flex-col items-center justify-center bg-background px-6">
+                  <div className="rounded-full bg-warning/10 p-4 mb-4">
+                    <AlertTriangle className="h-8 w-8 text-warning" />
                   </div>
-                )}
+                  <h2 className="text-lg font-semibold text-foreground mb-2">Session can't be embedded</h2>
+                  <p className="text-sm text-muted-foreground mb-1 max-w-md text-center">
+                    Your Guacamole gateway is served over HTTP while this page is HTTPS, so the browser blocks the
+                    embedded desktop. Open the session in a new tab, or enable SSL/TLS on the gateway to embed it here.
+                  </p>
+                  <p className="text-xs text-muted-foreground font-mono mb-6 break-all max-w-2xl text-center">
+                    {guacamoleUrl}
+                  </p>
+                  <div className="flex gap-3">
+                    <Button variant="outline" onClick={() => navigate("/labs")}>
+                      Back to Labs
+                    </Button>
+                    <Button onClick={() => window.open(guacamoleUrl, "_blank", "noopener,noreferrer")}>
+                      <Maximize2 className="h-4 w-4 mr-2" />
+                      Open Session in New Tab
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+              <>
                 {iframeLoadFailed && (
                   <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-background">
                     <div className="rounded-full bg-destructive/10 p-4 mb-4">
@@ -536,10 +552,14 @@ export default function LabSession() {
                       The remote desktop iframe could not be loaded. This may be caused by network issues, 
                       mixed content restrictions, or the Guacamole server being unreachable.
                     </p>
-                    <p className="text-xs text-muted-foreground font-mono mb-6">{guacamoleUrl}</p>
+                    <p className="text-xs text-muted-foreground font-mono mb-6 break-all max-w-2xl text-center">{guacamoleUrl}</p>
                     <div className="flex gap-3">
                       <Button variant="outline" onClick={() => navigate("/labs")}>
                         Back to Labs
+                      </Button>
+                      <Button variant="outline" onClick={() => window.open(guacamoleUrl, "_blank", "noopener,noreferrer")}>
+                        <Maximize2 className="h-4 w-4 mr-2" />
+                        Open in New Tab
                       </Button>
                       <Button onClick={() => { setIframeLoadFailed(false); handleReconnect(); }}>
                         <RefreshCw className="h-4 w-4 mr-2" />
@@ -571,7 +591,9 @@ export default function LabSession() {
                   onError={() => setIframeLoadFailed(true)}
                 />
               </>
+              )
             ) : (
+
               /* Demo placeholder when no Guacamole URL */
               <div className="h-full w-full flex flex-col items-center justify-center bg-background">
                 <div className="max-w-md text-center space-y-6">
