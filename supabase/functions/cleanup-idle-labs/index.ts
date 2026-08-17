@@ -273,8 +273,8 @@ Deno.serve(async (req) => {
 
       if (action === "stop-vm") {
         if (vmName && az) {
-          const ok = await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
-          if (!ok) return errorResponse(`Azure refused to deallocate "${vmName}". Check the VM still exists in resource group ${az.resourceGroup}.`, 502);
+          const stop = await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
+          if (!stop.ok) return errorResponse(`Azure refused to stop "${vmName}": ${stop.error}`, 502);
         }
         await supabase.from("virtual_machines").update({ status: "deallocated" }).eq("id", targetVmId);
         return jsonResponse({ success: true, action: "stopped", vm_id: targetVmId });
@@ -282,8 +282,8 @@ Deno.serve(async (req) => {
 
       if (action === "delete-vm") {
         if (vmName && az) {
-          const ok = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
-          if (!ok) return errorResponse(`Azure refused to delete "${vmName}". Check the VM still exists in resource group ${az.resourceGroup}.`, 502);
+          const del = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
+          if (!del.ok) return errorResponse(`Azure refused to delete "${vmName}": ${del.error}`, 502);
         }
         await supabase.from("virtual_machines").update({ status: "terminated" }).eq("id", targetVmId);
         return jsonResponse({ success: true, action: "deleted", vm_id: targetVmId });
@@ -475,7 +475,7 @@ Deno.serve(async (req) => {
             const vmName = extractVmName(vm.azure_vm_id);
             const az = await azureFor(vm.provider_account_id);
             const deallocated = await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
-            if (deallocated) {
+            if (deallocated.ok) {
               await supabase.from("virtual_machines").update({ status: "deallocated" }).eq("id", session.vm_id);
               results.push(`Idle session ${session.id}: deallocated VM ${vmName}`);
             }
@@ -493,7 +493,7 @@ Deno.serve(async (req) => {
         const vmName = extractVmName(vm.azure_vm_id);
         const az = await azureFor(vm.provider_account_id);
         const deallocated = await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
-        if (deallocated) {
+        if (deallocated.ok) {
           await supabase.from("virtual_machines").update({ status: "deallocated" }).eq("id", vm.id);
           results.push(`Orphan VM ${vmName}: deallocated`);
         }
@@ -515,7 +515,7 @@ Deno.serve(async (req) => {
         const vmName = extractVmName(vm.azure_vm_id);
         const az = await azureFor(vm.provider_account_id);
         const deleted = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
-        if (deleted) {
+        if (deleted.ok) {
           await supabase.from("virtual_machines").update({ status: "terminated" }).eq("id", vm.id);
           results.push(`Expired VM ${vmName}: deleted`);
         }
