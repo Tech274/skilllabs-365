@@ -348,20 +348,31 @@ export default function VirtualMachines() {
                       <td className="px-5 py-3">
                         <div className="flex gap-1">
                           {vm.lab_template_id && ['running', 'idle'].includes(vm.status) ? (
-                            <Link
-                              to={`/labs/session/${vm.lab_template_id}?vm_id=${vm.id}`}
-                              className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/20 transition-colors"
-                              title="Connect to this VM"
-                            >
-                              <PlugZap className="h-3.5 w-3.5" /> Connect
-                            </Link>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Link
+                                  to={`/labs/session/${vm.lab_template_id}?vm_id=${vm.id}`}
+                                  className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/20 transition-colors"
+                                >
+                                  <PlugZap className="h-3.5 w-3.5" /> Connect
+                                </Link>
+                              </TooltipTrigger>
+                              <TooltipContent>Open the Guacamole session for this VM</TooltipContent>
+                            </Tooltip>
                           ) : (
-                            <span
-                              className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted-foreground/60 cursor-not-allowed"
-                              title={vm.lab_template_id ? "VM must be running to connect" : "No lab template linked to this VM"}
-                            >
-                              <PlugZap className="h-3.5 w-3.5" /> Connect
-                            </span>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span
+                                  aria-disabled="true"
+                                  className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted-foreground/60 cursor-not-allowed"
+                                >
+                                  <PlugZap className="h-3.5 w-3.5" /> Connect
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent className="max-w-[240px]">
+                                {connectBlockedReason(vm)}
+                              </TooltipContent>
+                            </Tooltip>
                           )}
                           <button
                             className="p-1.5 rounded hover:bg-warning/10 text-warning transition-colors disabled:opacity-40"
