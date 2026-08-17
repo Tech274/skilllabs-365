@@ -334,6 +334,24 @@ export default function LabManagement() {
     toast({ title: "Removed", description: "Instructor removed from lab." });
   };
 
+  const uniqueValues = (key: "publisher" | "offer" | "sku" | "version") =>
+    Array.from(new Set(galleryImages.map(g => g[key]).filter((v): v is string => !!v))).sort();
+
+  const filteredGalleryImages = galleryImages.filter(img => {
+    const q = gallerySearch.trim().toLowerCase();
+    const haystack = [img.label, img.imageName, img.galleryName, img.publisher, img.offer, img.sku, img.version, img.osType]
+      .filter(Boolean).join(" ").toLowerCase();
+    if (q && !haystack.includes(q)) return false;
+    if (galleryFilters.publisher !== ALL && img.publisher !== galleryFilters.publisher) return false;
+    if (galleryFilters.offer !== ALL && img.offer !== galleryFilters.offer) return false;
+    if (galleryFilters.sku !== ALL && img.sku !== galleryFilters.sku) return false;
+    if (galleryFilters.version !== ALL && img.version !== galleryFilters.version) return false;
+    return true;
+  });
+
+  const galleryFiltersActive =
+    !!gallerySearch.trim() || Object.values(galleryFilters).some(v => v !== ALL);
+
   return (
     <DashboardLayout>
       <div className="space-y-6">
