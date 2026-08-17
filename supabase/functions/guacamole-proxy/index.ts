@@ -112,6 +112,40 @@ async function deleteScopedGuacUser(guacBaseUrl: string, adminToken: string, dat
   if (!res.ok && res.status !== 404) console.error(`Failed to delete user ${username}: ${await res.text()}`);
 }
 
+/**
+ * Rotate a scoped user's password as an administrator.
+ * The `/users/{name}/password` endpoint is self-service only (it validates
+ * oldPassword and returns PERMISSION_DENIED for admin tokens), so we update the
+ * full user object instead. If the user no longer exists, it is recreated and
+ * re-granted READ on the connection.
+ */
+async function rotateScopedGuacPassword(
+  guacBaseUrl: string, adminToken: string, dataSource: string,
+  username: string, newPassword: string, connectionId: string,
+): Promise<void> {
+  const getRes = await fetch(
+    `${guacBaseUrl}/api/session/data/${dataSource}/users/${encodeURIComponent(username)}?token=${adminToken}`,
+  );
+  if (getRes.ok) {
+    const existing = await getRes.json();
+    const putRes = await fetch(
+      `${guacBaseUrl}/api/session/data/${dataSource}/users/${encodeURIComponent(username)}?token=${adminToken}`,
+      {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...existing, username, password: newPassword }),
+      },
+    );
+    if (putRes.ok) return;
+    console.warn(`Admin password update failed [${putRes.status}]: ${await putRes.text()} — recreating scoped user`);
+    await deleteScopedGuacUser(guacBaseUrl, adminToken, dataSource, username);
+  } else {
+    await getRes.text();
+  }
+
+  await createScopedGuacUser(guacBaseUrl, adminToken, dataSource, username, newPassword, connectionId);
+}
+
+
 async function getDataSource(guacBaseUrl: string, token: string): Promise<string> {
   const listRes = await fetch(`${guacBaseUrl}/api/session/data?token=${token}`);
   if (listRes.ok) {
@@ -287,11 +321,18 @@ Deno.serve(async (req) => {
 
       if (liveSession?.guac_connection_id && liveSession.guac_username) {
         const rotated = randomSuffix(32);
-        const pwRes = await fetch(`${guacBaseUrl}/api/session/data/${dataSource}/users/${encodeURIComponent(liveSession.guac_username)}/password?token=${adminToken}`, {
-          method: "PUT", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ newPassword: rotated, oldPassword: "" }),
-        });
-        if (pwRes.ok) {
+        let rotateOk = true;
+        try {
+          await rotateScopedGuacPassword(
+            guacBaseUrl, adminToken, dataSource,
+            liveSession.guac_username, rotated, liveSession.guac_connection_id,
+          );
+        } catch (e) {
+          rotateOk = false;
+          console.warn("Scoped password rotation failed, will create a fresh session:", e);
+        }
+        if (rotateOk) {
+
           const scoped = await getGuacToken(GUACAMOLE_URL, liveSession.guac_username, rotated);
           const reusedClientId = btoa(`${liveSession.guac_connection_id}\0c\0${dataSource}`);
           const reused = {
@@ -435,14 +476,11 @@ Deno.serve(async (req) => {
 
       // Rotate password and issue a fresh scoped token
       const newPassword = randomSuffix(32);
-      const updRes = await fetch(`${guacBaseUrl}/api/session/data/${dataSource}/users/${encodeURIComponent(sess.guac_username)}/password?token=${adminToken}`, {
-        method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ newPassword, oldPassword: "" }),
-      });
-      if (!updRes.ok) {
-        const txt = await updRes.text();
-        throw new Error(`Failed to rotate scoped user password [${updRes.status}]: ${txt}`);
-      }
+      await rotateScopedGuacPassword(
+        guacBaseUrl, adminToken, dataSource,
+        sess.guac_username, newPassword, sess.guac_connection_id,
+      );
+
       const scoped = await getGuacToken(GUACAMOLE_URL, sess.guac_username, newPassword);
       const clientId = btoa(`${sess.guac_connection_id}\0c\0${dataSource}`);
       const iframeUrl = `${publicBase}/#/client/${encodeURIComponent(clientId)}?token=${scoped.token}`;
