@@ -40,17 +40,27 @@ export class ProviderConfigError extends Error {
 
 const ADMIN_HINT = "Open Admin → Resource Providers and complete this Azure account.";
 
+/** Sentinels admins type into region fields that are not real Azure locations. */
+const NON_REGION_VALUES = new Set([
+  "allregions", "all", "any", "anyregion", "auto", "default", "none", "n/a", "na", "global",
+]);
+
 /**
  * Azure locations are lowercase, no whitespace (e.g. "eastus"). Admins sometimes
- * paste display forms ("East US") or multi-provider hints ("eastus / us-east-1"),
- * which ARM rejects with InvalidResourceLocation. Normalize defensively.
+ * paste display forms ("East US"), multi-provider hints ("eastus / us-east-1") or
+ * sentinels ("All Regions"), all of which ARM rejects with InvalidResourceLocation.
+ * Returns a usable Azure location, or null when the value is not one.
  */
 export function normalizeAzureRegion(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const first = value.split(/[/,|]/)[0] ?? "";
   const cleaned = first.trim().toLowerCase().replace(/[\s_-]+/g, "");
-  return cleaned || null;
+  if (!cleaned || NON_REGION_VALUES.has(cleaned)) return null;
+  // Real Azure locations are alphanumeric only (eastus, centralindia, westus2).
+  if (!/^[a-z][a-z0-9]{3,}$/.test(cleaned)) return null;
+  return cleaned;
 }
+
 
 
 /** Validate a registry account row and turn it into a usable Azure runtime. */
