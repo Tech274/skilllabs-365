@@ -20,6 +20,7 @@ export function isAllowedOrigin(origin: string): boolean {
   const host = url.hostname;
   if (url.protocol === "http:" && (host === "localhost" || host === "127.0.0.1")) return true;
   if (url.protocol !== "https:") return false;
+  if (host === "skillhub365.co.in" || host.endsWith(".skillhub365.co.in")) return true;
   return host === "lovable.app" || host.endsWith(".lovable.app") || host.endsWith(".lovableproject.com");
 }
 
