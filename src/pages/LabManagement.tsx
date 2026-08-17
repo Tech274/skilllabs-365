@@ -62,6 +62,11 @@ const emptyForm: LabForm = {
   gallery_image_id: '', gallery_image_label: '',
 };
 
+const ALL = "__all__";
+const GALLERY_CACHE_TTL_MS = 10 * 60 * 1000;
+/** Gallery listings are slow ARM calls — cache per provider account for the session. */
+const galleryCache = new Map<string, { images: GalleryImageOption[]; at: number }>();
+
 const statusStyle: Record<string, string> = {
   published: 'bg-success/10 text-success',
   draft: 'bg-warning/10 text-warning',
