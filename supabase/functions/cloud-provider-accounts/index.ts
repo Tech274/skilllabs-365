@@ -3,7 +3,7 @@
 import { corsHeadersFor, requireAdmin, errorResponse, jsonResponse } from "../_shared/auth.ts";
 import { serviceClient, maskCredentials, testAccount, CREDENTIAL_FIELDS } from "../_shared/cloud-providers/accounts.ts";
 import {
-  azureRuntimeFromAccount, listAzureNetworks, rotateVmAdminCredential,
+  azureRuntimeFromAccount, listAzureNetworks, listAzureGalleryImages, rotateVmAdminCredential,
   validateAzureCredentials, vmProvisioningGaps,
 } from "../_shared/cloud-providers/azure-runtime.ts";
 import { diffRecords, recordAudit } from "../_shared/admin-audit.ts";
