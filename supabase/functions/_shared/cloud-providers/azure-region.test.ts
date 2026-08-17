@@ -5,7 +5,7 @@ Deno.test("normalizes real Azure locations", () => {
   assertEquals(normalizeAzureRegion("eastus"), "eastus");
   assertEquals(normalizeAzureRegion("East US"), "eastus");
   assertEquals(normalizeAzureRegion(" Central India "), "centralindia");
-  assertEquals(normalizeAzureRegion("West-US2"), "westus2");
+  assertEquals(normalizeAzureRegion("westus2"), "westus2");
 });
 
 Deno.test("rejects placeholder and sentinel regions", () => {

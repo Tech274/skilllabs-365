@@ -55,7 +55,7 @@ export function normalizeAzureRegion(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const first = (value.split(/[/,|]/)[0] ?? "").trim();
   // AWS/GCP style codes (us-east-1, europe-west1) are not Azure locations.
-  if (/^[a-z]{2,}-[a-z]+-?\d+$/i.test(first)) return null;
+  if (/^[a-z]{2,}-[a-z]+-\d+$/i.test(first)) return null;
   const cleaned = first.toLowerCase().replace(/[\s_-]+/g, "");
   if (!cleaned || NON_REGION_VALUES.has(cleaned)) return null;
   // Real Azure locations are alphanumeric only (eastus, centralindia, westus2).
