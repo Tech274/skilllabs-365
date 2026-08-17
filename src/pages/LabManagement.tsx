@@ -119,6 +119,12 @@ export default function LabManagement() {
   const [galleryFetchedAt, setGalleryFetchedAt] = useState<number | null>(null);
   const [gallerySearch, setGallerySearch] = useState("");
   const [galleryFilters, setGalleryFilters] = useState({ publisher: ALL, offer: ALL, sku: ALL, version: ALL });
+  /**
+   * Pinned image definition snapshot. Once an image version is chosen it stays fixed for the
+   * whole edit — refreshing the gallery never rewrites the selection, it only tells us whether
+   * the pinned version still exists upstream.
+   */
+  const [pinnedImage, setPinnedImage] = useState<GalleryImageOption | null>(null);
 
   const loadGalleryImages = async (accountId: string, force = false) => {
     if (!accountId) {
@@ -164,6 +170,12 @@ export default function LabManagement() {
       const at = Date.now();
       galleryCache.set(accountId, { images: options, at });
       setGalleryImages(options);
+      // Keep the pinned snapshot's metadata fresh, but never change which version is selected.
+      setPinnedImage(prev => {
+        if (!prev) return prev;
+        const same = options.find(o => o.id === prev.id);
+        return same ? { ...same } : prev;
+      });
       setGalleryFetchedAt(at);
       if (force) {
         toast({ title: "Gallery refreshed", description: `${options.length} image definition${options.length === 1 ? "" : "s"} loaded from Azure.` });
@@ -206,7 +218,7 @@ export default function LabManagement() {
   useEffect(() => { fetchLabs(); fetchProviderAccounts(); }, []);
 
   const openCreate = () => {
-    setEditingLab(null); setForm(emptyForm); setGalleryImages([]); setGalleryError(null); setGalleryFetchedAt(null);
+    setEditingLab(null); setForm(emptyForm); setGalleryImages([]); setGalleryError(null); setGalleryFetchedAt(null); setPinnedImage(null);
     setGallerySearch(""); setGalleryFilters({ publisher: ALL, offer: ALL, sku: ALL, version: ALL });
     setDialogOpen(true);
   };
@@ -223,6 +235,7 @@ export default function LabManagement() {
       gallery_image_id: anyLab.gallery_image_id ?? '',
       gallery_image_label: anyLab.gallery_image_label ?? '',
     });
+    setPinnedImage(null);
     if (lab.provider_account_id) loadGalleryImages(lab.provider_account_id);
     setDialogOpen(true);
   };
@@ -461,6 +474,7 @@ export default function LabManagement() {
                   value={form.provider_account_id}
                   onValueChange={v => {
                     setForm({ ...form, provider_account_id: v, gallery_image_id: '', gallery_image_label: '' });
+                    setPinnedImage(null);
                     loadGalleryImages(v);
                   }}
                 >
@@ -554,9 +568,11 @@ export default function LabManagement() {
                   onValueChange={v => {
                     if (v === "__marketplace__") {
                       setForm({ ...form, gallery_image_id: '', gallery_image_label: '' });
+                      setPinnedImage(null);
                       return;
                     }
                     const picked = galleryImages.find(g => g.id === v);
+                    setPinnedImage(picked ? { ...picked } : null);
                     setForm({
                       ...form,
                       gallery_image_id: v,
@@ -594,7 +610,7 @@ export default function LabManagement() {
                 )}
 
                 {form.gallery_image_id && (() => {
-                  const sel = galleryImages.find(g => g.id === form.gallery_image_id);
+                  const sel = galleryImages.find(g => g.id === form.gallery_image_id) ?? pinnedImage;
                   return (
                     <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
                       {sel ? (
