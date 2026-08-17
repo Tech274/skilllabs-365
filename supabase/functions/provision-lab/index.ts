@@ -65,6 +65,8 @@ async function createAzureVM(
     region: string;
     vmSize: string;
     osImage: string;
+    /** Optional Compute Image Gallery image version ARM id (overrides the marketplace image). */
+    galleryImageId?: string | null;
     adminUsername: string;
     adminPassword: string;
     subnetId: string;
