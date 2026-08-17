@@ -107,12 +107,36 @@ export default function LabSession() {
   const [autoNewTab, setAutoNewTab] = useState(false);
   const [prefUserId, setPrefUserId] = useState<string | null>(null);
   const [restoredSession, setRestoredSession] = useState(false);
+  const [launchSteps, setLaunchSteps] = useState<GuacLaunchStep[]>([]);
+  const [retrying, setRetrying] = useState(false);
+  const attemptRef = useRef(1);
   const autoOpenedRef = useRef(false);
   const [idleWarningMinutes, setIdleWarningMinutes] = useState(0);
   const iframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
   const idleUpdateIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const idleWarningIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const pushStep = useCallback((label: string, status: GuacLaunchStep["status"], message?: string | null) => {
+    setLaunchSteps((prev) => {
+      const attempt = attemptRef.current;
+      const idx = prev.findIndex((s) => s.label === label && s.attempt === attempt);
+      const next: GuacLaunchStep = {
+        id: `${label}-${attempt}`,
+        label,
+        status,
+        message: message ?? null,
+        attempt,
+        at: new Date().toISOString(),
+      };
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = next;
+        return copy;
+      }
+      return [...prev, next];
+    });
+  }, []);
 
   // Guacamole URL from search params (legacy) or from edge function
   const guacamoleUrl = guacIframeUrl || searchParams.get("guac_url") || "";
@@ -121,6 +145,7 @@ export default function LabSession() {
   const vmId = searchParams.get("vm_id");
 
   const createGuacSession = useCallback(async (targetVmId: string) => {
+    pushStep("Requesting Guacamole session", "running");
     try {
       const { data, error } = await supabase.functions.invoke("guacamole-proxy", {
         body: { action: "create-session", vm_id: targetVmId },
@@ -130,6 +155,7 @@ export default function LabSession() {
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
 
+      pushStep("Requesting Guacamole session", "success", `Session ${data.session_id}`);
       setGuacIframeUrl(data.iframe_url);
       setDbSessionId(data.session_id);
       persistSession(targetVmId, {
@@ -145,14 +171,24 @@ export default function LabSession() {
       }));
       setConnectionState("connected");
       setIframeLoadFailed(false);
+      pushStep("Loading remote display", "running");
       // Start a 15s timeout — if iframe doesn't load, show error
-      iframeTimerRef.current = setTimeout(() => setIframeLoadFailed(true), 15000);
+      iframeTimerRef.current = setTimeout(() => {
+        pushStep("Loading remote display", "failed", "Gateway did not respond within 15s.");
+        setIframeLoadFailed(true);
+      }, 15000);
     } catch (err) {
       console.error("Failed to create Guacamole session:", err);
+      pushStep(
+        "Requesting Guacamole session",
+        "failed",
+        err instanceof Error ? err.message : "Unknown backend error",
+      );
       resetIdempotency(`guac-session:${targetVmId}`);
       setConnectionState("error");
     }
-  }, []);
+  }, [pushStep]);
+
 
   // Restore the per-user "open in new tab" preference
   useEffect(() => {
