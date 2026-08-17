@@ -463,11 +463,17 @@ export default function LabManagement() {
                   disabled={!form.provider_account_id}
                 >
                   <SelectTrigger><SelectValue placeholder="Default marketplace image" /></SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="max-w-[520px]">
                     <SelectItem value="__marketplace__">Default marketplace image (Windows Server / Ubuntu)</SelectItem>
                     {galleryImages.map(img => (
                       <SelectItem key={img.id} value={img.id}>
-                        {img.label} · {img.osType}{img.version ? ` · v${img.version}` : ""} · {img.location}
+                        <span className="flex flex-col items-start gap-0.5 py-0.5">
+                          <span className="text-sm">{img.label}</span>
+                          <span className="text-[10px] text-muted-foreground">
+                            {[img.publisher, img.offer, img.sku].filter(Boolean).join(" / ") || img.osType}
+                            {img.version ? ` · v${img.version}` : ""} · {img.location}
+                          </span>
+                        </span>
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -478,9 +484,48 @@ export default function LabManagement() {
                     No Compute Gallery images found on this subscription — the default marketplace image will be used.
                   </p>
                 )}
-                {form.gallery_image_id && (
-                  <p className="text-[10px] font-mono text-muted-foreground break-all">{form.gallery_image_id}</p>
-                )}
+                {form.gallery_image_id && (() => {
+                  const sel = galleryImages.find(g => g.id === form.gallery_image_id);
+                  return (
+                    <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
+                      {sel ? (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-medium text-foreground">{sel.imageName}</p>
+                            <span className="text-[10px] rounded bg-primary/10 text-primary px-1.5 py-0.5">
+                              {sel.osType}{sel.osState ? ` · ${sel.osState}` : ""}
+                            </span>
+                          </div>
+                          {sel.description && (
+                            <p className="text-[11px] text-muted-foreground">{sel.description}</p>
+                          )}
+                          <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+                            {[
+                              ["Gallery", sel.galleryName],
+                              ["Publisher", sel.publisher ?? "—"],
+                              ["Offer", sel.offer ?? "—"],
+                              ["SKU", sel.sku ?? "—"],
+                              ["Version", sel.version ? `v${sel.version}` : "—"],
+                              ["Versions available", String(sel.versionCount)],
+                              ["Region", sel.location],
+                              ["Last updated", sel.publishedDate ? new Date(sel.publishedDate).toLocaleString() : "—"],
+                            ].map(([k, v]) => (
+                              <div key={k} className="flex justify-between gap-2">
+                                <dt className="text-muted-foreground">{k}</dt>
+                                <dd className="text-foreground text-right truncate" title={v}>{v}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </>
+                      ) : (
+                        <p className="text-[11px] text-muted-foreground">
+                          Saved image selected. Use “Refresh images” to load its details from Azure.
+                        </p>
+                      )}
+                      <p className="text-[10px] font-mono text-muted-foreground break-all">{form.gallery_image_id}</p>
+                    </div>
+                  );
+                })()}
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
