@@ -3,7 +3,7 @@
 import { corsHeadersFor, requireAdmin, errorResponse, jsonResponse } from "../_shared/auth.ts";
 import { serviceClient, maskCredentials, testAccount, CREDENTIAL_FIELDS } from "../_shared/cloud-providers/accounts.ts";
 import {
-  azureRuntimeFromAccount, listAzureNetworks, rotateVmAdminCredential,
+  azureRuntimeFromAccount, listAzureNetworks, listAzureGalleryImages, rotateVmAdminCredential,
   validateAzureCredentials, vmProvisioningGaps,
 } from "../_shared/cloud-providers/azure-runtime.ts";
 import { diffRecords, recordAudit } from "../_shared/admin-audit.ts";
@@ -141,6 +141,22 @@ Deno.serve(async (req) => {
         return jsonResponse(networks);
       } catch (e) {
         return errorResponse(e instanceof Error ? e.message : "Failed to list subnets", 400);
+      }
+    }
+
+    if (action === "list_gallery_images") {
+      const id = String(body.id || "");
+      if (!id) return errorResponse("id is required", 400);
+      const { data: row } = await admin.from("cloud_provider_accounts").select("*").eq("id", id).maybeSingle();
+      if (!row) return errorResponse("Account not found", 404);
+      if (row.provider !== "azure") {
+        return errorResponse("Compute Image Gallery is only available for Azure accounts", 400);
+      }
+      try {
+        const runtime = azureRuntimeFromAccount(row as any);
+        return jsonResponse(await listAzureGalleryImages(runtime));
+      } catch (e) {
+        return errorResponse(e instanceof Error ? e.message : "Failed to list gallery images", 400);
       }
     }
 

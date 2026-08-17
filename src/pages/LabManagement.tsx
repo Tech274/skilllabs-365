@@ -1,6 +1,6 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { motion } from "framer-motion";
-import { Plus, Pencil, Trash2, Monitor, Terminal, Copy, MoreVertical, Play, Loader2, UserPlus, X, Sparkles } from "lucide-react";
+import { Plus, Pencil, Trash2, Monitor, Terminal, Copy, MoreVertical, Play, Loader2, UserPlus, X, Sparkles, Image as ImageIcon, RefreshCw } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -35,11 +35,22 @@ interface LabForm {
   region: string;
   status: string;
   provider_account_id: string;
+  gallery_image_id: string;
+  gallery_image_label: string;
+}
+
+interface GalleryImageOption {
+  id: string;
+  label: string;
+  osType: string;
+  version: string | null;
+  location: string;
 }
 
 const emptyForm: LabForm = {
   name: '', description: '', protocol: 'RDP', vm_size: 'Standard_B2s', os_image: 'Windows Server 2022',
   duration: 120, idle_timeout: 20, clipboard_enabled: true, file_transfer_enabled: false, region: 'All Regions', status: 'draft', provider_account_id: '',
+  gallery_image_id: '', gallery_image_label: '',
 };
 
 const statusStyle: Record<string, string> = {
@@ -87,6 +98,42 @@ export default function LabManagement() {
   // Every template must point at a Resource Provider account — provisioning is blocked otherwise.
   const [providerAccounts, setProviderAccounts] = useState<ProviderAccount[]>([]);
 
+  // Compute Image Gallery images available on the selected Azure account.
+  const [galleryImages, setGalleryImages] = useState<GalleryImageOption[]>([]);
+  const [galleryLoading, setGalleryLoading] = useState(false);
+  const [galleryError, setGalleryError] = useState<string | null>(null);
+
+  const loadGalleryImages = async (accountId: string) => {
+    if (!accountId) { setGalleryImages([]); setGalleryError(null); return; }
+    setGalleryLoading(true);
+    setGalleryError(null);
+    try {
+      const { data, error } = await supabase.functions.invoke("cloud-provider-accounts", {
+        body: { action: "list_gallery_images", id: accountId },
+      });
+      if (error || (data as any)?.error) throw new Error(await readFunctionError(error, data));
+      const options: GalleryImageOption[] = [];
+      for (const gallery of ((data as any)?.galleries ?? []) as any[]) {
+        for (const img of gallery.images ?? []) {
+          if (!img.latestVersionId) continue;
+          options.push({
+            id: img.latestVersionId,
+            label: `${gallery.name} / ${img.name}`,
+            osType: img.osType,
+            version: img.latestVersion,
+            location: gallery.location,
+          });
+        }
+      }
+      setGalleryImages(options);
+    } catch (err: any) {
+      setGalleryImages([]);
+      setGalleryError(err.message || "Failed to load gallery images");
+    } finally {
+      setGalleryLoading(false);
+    }
+  };
+
   const fetchProviderAccounts = async () => {
     const { data } = await supabase.functions.invoke<{ accounts: ProviderAccount[] }>("cloud-provider-accounts", {
       body: { action: "list" },
@@ -106,17 +153,23 @@ export default function LabManagement() {
 
   useEffect(() => { fetchLabs(); fetchProviderAccounts(); }, []);
 
-  const openCreate = () => { setEditingLab(null); setForm(emptyForm); setDialogOpen(true); };
+  const openCreate = () => {
+    setEditingLab(null); setForm(emptyForm); setGalleryImages([]); setGalleryError(null); setDialogOpen(true);
+  };
 
   const openEdit = (lab: LabTemplate) => {
     setEditingLab(lab);
+    const anyLab = lab as LabTemplate & { gallery_image_id?: string | null; gallery_image_label?: string | null };
     setForm({
       name: lab.name, description: lab.description || '', protocol: lab.protocol,
       vm_size: lab.vm_size, os_image: lab.os_image, duration: lab.duration,
       idle_timeout: lab.idle_timeout, clipboard_enabled: lab.clipboard_enabled,
       file_transfer_enabled: lab.file_transfer_enabled, region: lab.region, status: lab.status,
       provider_account_id: lab.provider_account_id ?? '',
+      gallery_image_id: anyLab.gallery_image_id ?? '',
+      gallery_image_label: anyLab.gallery_image_label ?? '',
     });
+    if (lab.provider_account_id) loadGalleryImages(lab.provider_account_id);
     setDialogOpen(true);
   };
 
@@ -166,6 +219,8 @@ export default function LabManagement() {
       vm_size: lab.vm_size, os_image: lab.os_image, duration: lab.duration,
       idle_timeout: lab.idle_timeout, clipboard_enabled: lab.clipboard_enabled,
       file_transfer_enabled: lab.file_transfer_enabled, region: lab.region, status: 'draft',
+      provider_account_id: lab.provider_account_id,
+      gallery_image_id: lab.gallery_image_id, gallery_image_label: lab.gallery_image_label,
     };
     const { error } = await supabase.from("lab_templates").insert(insert);
     if (error) { toast({ title: "Error", description: error.message, variant: "destructive" }); return; }
@@ -330,7 +385,13 @@ export default function LabManagement() {
               </div>
               <div className="space-y-2">
                 <Label>Resource Provider (Azure account)</Label>
-                <Select value={form.provider_account_id} onValueChange={v => setForm({ ...form, provider_account_id: v })}>
+                <Select
+                  value={form.provider_account_id}
+                  onValueChange={v => {
+                    setForm({ ...form, provider_account_id: v, gallery_image_id: '', gallery_image_label: '' });
+                    loadGalleryImages(v);
+                  }}
+                >
                   <SelectTrigger><SelectValue placeholder="Select a resource provider account" /></SelectTrigger>
                   <SelectContent>
                     {providerAccounts.map(a => (
@@ -344,6 +405,63 @@ export default function LabManagement() {
                   <p className="text-xs text-muted-foreground">
                     No active Azure accounts yet — add one under Admin → Resource Providers.
                   </p>
+                )}
+              </div>
+
+              {/* Compute Image Gallery */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label className="flex items-center gap-2">
+                    <ImageIcon className="h-3.5 w-3.5 text-primary" /> Compute Image Gallery
+                  </Label>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1.5 text-xs"
+                    disabled={!form.provider_account_id || galleryLoading}
+                    onClick={() => loadGalleryImages(form.provider_account_id)}
+                  >
+                    {galleryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                    Refresh images
+                  </Button>
+                </div>
+                <Select
+                  value={form.gallery_image_id || "__marketplace__"}
+                  onValueChange={v => {
+                    if (v === "__marketplace__") {
+                      setForm({ ...form, gallery_image_id: '', gallery_image_label: '' });
+                      return;
+                    }
+                    const picked = galleryImages.find(g => g.id === v);
+                    setForm({
+                      ...form,
+                      gallery_image_id: v,
+                      gallery_image_label: picked?.label ?? '',
+                      os_image: picked ? `${picked.label}${picked.version ? ` (${picked.version})` : ''}` : form.os_image,
+                      protocol: picked?.osType?.toLowerCase() === "windows" ? "RDP" : picked ? "SSH" : form.protocol,
+                    });
+                  }}
+                  disabled={!form.provider_account_id}
+                >
+                  <SelectTrigger><SelectValue placeholder="Default marketplace image" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__marketplace__">Default marketplace image (Windows Server / Ubuntu)</SelectItem>
+                    {galleryImages.map(img => (
+                      <SelectItem key={img.id} value={img.id}>
+                        {img.label} · {img.osType}{img.version ? ` · v${img.version}` : ""} · {img.location}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {galleryError && <p className="text-xs text-destructive">{galleryError}</p>}
+                {!galleryError && form.provider_account_id && !galleryLoading && galleryImages.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    No Compute Gallery images found on this subscription — the default marketplace image will be used.
+                  </p>
+                )}
+                {form.gallery_image_id && (
+                  <p className="text-[10px] font-mono text-muted-foreground break-all">{form.gallery_image_id}</p>
                 )}
               </div>
               <div className="grid grid-cols-2 gap-4">

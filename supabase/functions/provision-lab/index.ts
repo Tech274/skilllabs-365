@@ -65,6 +65,8 @@ async function createAzureVM(
     region: string;
     vmSize: string;
     osImage: string;
+    /** Optional Compute Image Gallery image version ARM id (overrides the marketplace image). */
+    galleryImageId?: string | null;
     adminUsername: string;
     adminPassword: string;
     subnetId: string;
@@ -112,9 +114,11 @@ async function createAzureVM(
   // Wait for NIC provisioning
   await new Promise((resolve) => setTimeout(resolve, 5000));
 
-  // 2. Determine OS image reference
+  // 2. Determine OS image reference (custom gallery image wins over marketplace)
   const isWindows = options.osImage.toLowerCase().includes("windows");
-  const imageReference = isWindows
+  const imageReference = options.galleryImageId
+    ? { id: options.galleryImageId }
+    : isWindows
     ? {
         publisher: "MicrosoftWindowsServer",
         offer: "WindowsServer",
@@ -694,6 +698,7 @@ Deno.serve(async (req) => {
         region: azureRegion,
         vmSize: template.vm_size,
         osImage: template.os_image,
+        galleryImageId: (template as { gallery_image_id?: string | null }).gallery_image_id ?? null,
         adminUsername: azure.adminUsername,
         adminPassword: vmAdminPassword,
         subnetId: azure.subnetId,
