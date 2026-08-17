@@ -153,17 +153,23 @@ export default function LabManagement() {
 
   useEffect(() => { fetchLabs(); fetchProviderAccounts(); }, []);
 
-  const openCreate = () => { setEditingLab(null); setForm(emptyForm); setDialogOpen(true); };
+  const openCreate = () => {
+    setEditingLab(null); setForm(emptyForm); setGalleryImages([]); setGalleryError(null); setDialogOpen(true);
+  };
 
   const openEdit = (lab: LabTemplate) => {
     setEditingLab(lab);
+    const anyLab = lab as LabTemplate & { gallery_image_id?: string | null; gallery_image_label?: string | null };
     setForm({
       name: lab.name, description: lab.description || '', protocol: lab.protocol,
       vm_size: lab.vm_size, os_image: lab.os_image, duration: lab.duration,
       idle_timeout: lab.idle_timeout, clipboard_enabled: lab.clipboard_enabled,
       file_transfer_enabled: lab.file_transfer_enabled, region: lab.region, status: lab.status,
       provider_account_id: lab.provider_account_id ?? '',
+      gallery_image_id: anyLab.gallery_image_id ?? '',
+      gallery_image_label: anyLab.gallery_image_label ?? '',
     });
+    if (lab.provider_account_id) loadGalleryImages(lab.provider_account_id);
     setDialogOpen(true);
   };
 
