@@ -321,11 +321,18 @@ Deno.serve(async (req) => {
 
       if (liveSession?.guac_connection_id && liveSession.guac_username) {
         const rotated = randomSuffix(32);
-        const pwRes = await fetch(`${guacBaseUrl}/api/session/data/${dataSource}/users/${encodeURIComponent(liveSession.guac_username)}/password?token=${adminToken}`, {
-          method: "PUT", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ newPassword: rotated, oldPassword: "" }),
-        });
-        if (pwRes.ok) {
+        let rotateOk = true;
+        try {
+          await rotateScopedGuacPassword(
+            guacBaseUrl, adminToken, dataSource,
+            liveSession.guac_username, rotated, liveSession.guac_connection_id,
+          );
+        } catch (e) {
+          rotateOk = false;
+          console.warn("Scoped password rotation failed, will create a fresh session:", e);
+        }
+        if (rotateOk) {
+
           const scoped = await getGuacToken(GUACAMOLE_URL, liveSession.guac_username, rotated);
           const reusedClientId = btoa(`${liveSession.guac_connection_id}\0c\0${dataSource}`);
           const reused = {
