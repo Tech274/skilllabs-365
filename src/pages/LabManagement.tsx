@@ -42,8 +42,17 @@ interface LabForm {
 interface GalleryImageOption {
   id: string;
   label: string;
+  galleryName: string;
+  imageName: string;
   osType: string;
+  osState: string | null;
+  publisher: string | null;
+  offer: string | null;
+  sku: string | null;
+  description: string | null;
   version: string | null;
+  publishedDate: string | null;
+  versionCount: number;
   location: string;
 }
 
