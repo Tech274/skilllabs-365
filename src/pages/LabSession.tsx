@@ -765,6 +765,14 @@ export default function LabSession() {
                       onRetry={() => { setIframeLoadFailed(false); handleReconnect(); }}
                       onOpenNewTab={openInNewTab}
                     />
+                    <GuacSessionTimeline
+                      vmId={vmId}
+                      sessionId={dbSessionId}
+                      steps={launchSteps}
+                      retrying={retrying}
+                      onRetry={() => { setIframeLoadFailed(false); handleReconnect(); }}
+                      className="w-full max-w-md"
+                    />
                     <div className="flex items-center gap-3">
                       <Switch id="auto-new-tab-failed" checked={autoNewTab} onCheckedChange={updateAutoNewTab} />
                       <Label htmlFor="auto-new-tab-failed" className="text-xs text-muted-foreground">
