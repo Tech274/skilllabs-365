@@ -462,7 +462,7 @@ const Index = () => {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-left">
-                    {['VM ID', 'User', 'Lab', 'Region', 'IP', 'Size', 'Status', 'Idle'].map((h) => (
+                    {['VM ID', 'User', 'Lab', 'Region', 'IP', 'Size', 'Status', 'Idle', 'Connect'].map((h) => (
                       <th key={h} className="px-5 py-3 text-xs font-medium text-muted-foreground uppercase tracking-wider">{h}</th>
                     ))}
                   </tr>
@@ -480,11 +480,23 @@ const Index = () => {
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground">{vm.vm_size}</td>
                       <td className="px-5 py-3"><StatusBadge status={vm.status as VMStatus} /></td>
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground">{vm.idle_minutes > 0 ? `${vm.idle_minutes}m` : '—'}</td>
+                      <td className="px-5 py-3">
+                        {vm.lab_template_id && ['running', 'idle'].includes(vm.status) ? (
+                          <Link
+                            to={`/labs/session/${vm.lab_template_id}?vm_id=${vm.id}`}
+                            className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/20 transition-colors"
+                          >
+                            <Monitor className="h-3.5 w-3.5" /> Connect
+                          </Link>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground/60">—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                   {vms.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="px-5 py-12 text-center">
+                      <td colSpan={9} className="px-5 py-12 text-center">
                         <Server className="h-8 w-8 text-muted-foreground/40 mx-auto mb-2" />
                         <p className="text-sm font-medium text-foreground">No Virtual Machines</p>
                         <p className="text-xs text-muted-foreground mt-1">Launch a lab to see VMs appear here in real-time.</p>
