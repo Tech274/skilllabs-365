@@ -128,8 +128,17 @@ export default function LabManagement() {
           options.push({
             id: img.latestVersionId,
             label: `${gallery.name} / ${img.name}`,
+            galleryName: gallery.name,
+            imageName: img.name,
             osType: img.osType,
+            osState: img.osState ?? null,
+            publisher: img.publisher ?? null,
+            offer: img.offer ?? null,
+            sku: img.sku ?? null,
+            description: img.description ?? null,
             version: img.latestVersion,
+            publishedDate: img.latestVersionPublishedDate ?? null,
+            versionCount: (img.versions ?? []).length,
             location: gallery.location,
           });
         }
