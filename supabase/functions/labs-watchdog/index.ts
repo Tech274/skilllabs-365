@@ -9,10 +9,12 @@ import { corsHeadersFor, requireAdmin, jsonResponse, errorResponse } from "../_s
 import { correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
 import { claimIdempotency, completeIdempotency, releaseIdempotency } from "../_shared/idempotency.ts";
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
+import { azureStatusToVmStatus } from "../_shared/vm-state.ts";
 
 const SOURCE = "labs-watchdog";
 const WATCHDOG_USER = "00000000-0000-0000-0000-000000000000";
 const STUCK_PROVISIONING_MINUTES = 20;
+const RECONCILE_AFTER_MINUTES = 2;
 const MAX_PER_RUN = 50;
 
 async function getAzureToken(tenantId: string, clientId: string, clientSecret: string): Promise<string> {
