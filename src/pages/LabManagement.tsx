@@ -206,7 +206,9 @@ export default function LabManagement() {
   useEffect(() => { fetchLabs(); fetchProviderAccounts(); }, []);
 
   const openCreate = () => {
-    setEditingLab(null); setForm(emptyForm); setGalleryImages([]); setGalleryError(null); setDialogOpen(true);
+    setEditingLab(null); setForm(emptyForm); setGalleryImages([]); setGalleryError(null); setGalleryFetchedAt(null);
+    setGallerySearch(""); setGalleryFilters({ publisher: ALL, offer: ALL, sku: ALL, version: ALL });
+    setDialogOpen(true);
   };
 
   const openEdit = (lab: LabTemplate) => {
