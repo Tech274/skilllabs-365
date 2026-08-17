@@ -9,10 +9,12 @@ import { corsHeadersFor, requireAdmin, jsonResponse, errorResponse } from "../_s
 import { correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
 import { claimIdempotency, completeIdempotency, releaseIdempotency } from "../_shared/idempotency.ts";
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
+import { azureStatusToVmStatus } from "../_shared/vm-state.ts";
 
 const SOURCE = "labs-watchdog";
 const WATCHDOG_USER = "00000000-0000-0000-0000-000000000000";
 const STUCK_PROVISIONING_MINUTES = 20;
+const RECONCILE_AFTER_MINUTES = 2;
 const MAX_PER_RUN = 50;
 
 async function getAzureToken(tenantId: string, clientId: string, clientSecret: string): Promise<string> {
@@ -171,6 +173,69 @@ Deno.serve(async (req) => {
       }
       return entry;
     };
+
+    // 2b. Reconcile rows still marked `provisioning` against Azure, so a VM that
+    // finished after the launching tab was closed never stays stale.
+    const { data: pendingVms } = await supabase
+      .from("virtual_machines")
+      .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id, region")
+      .eq("status", "provisioning")
+      .not("azure_vm_id", "is", null)
+      .lt("created_at", new Date(now.getTime() - RECONCILE_AFTER_MINUTES * 60_000).toISOString())
+      .limit(MAX_PER_RUN);
+
+    for (const vm of (pendingVms ?? []) as (WatchdogVm & { region?: string | null })[]) {
+      if (!vm.azure_vm_id) continue;
+      const vmName = extractVmName(vm.azure_vm_id);
+      try {
+        const az = await azureFor(vm.provider_account_id);
+        const ivRes = await fetch(
+          `https://management.azure.com/subscriptions/${az.subscriptionId}/resourceGroups/${az.resourceGroup}/providers/Microsoft.Compute/virtualMachines/${vmName}/instanceView?api-version=2024-03-01`,
+          { headers: { Authorization: `Bearer ${az.token}` } },
+        );
+        if (ivRes.status === 404) {
+          await supabase.from("virtual_machines").update({ status: "failed" }).eq("id", vm.id).eq("status", "provisioning");
+          actions.push(`vm ${vm.id.slice(0, 8)}: reconciled -> failed (not found in Azure)`);
+          continue;
+        }
+        if (!ivRes.ok) continue;
+        const mapped = azureStatusToVmStatus((await ivRes.json()).statuses || []);
+        if (!mapped || mapped === "provisioning") continue;
+
+        const patch: Record<string, unknown> = { status: mapped };
+        if (mapped === "running") {
+          const nicRes = await fetch(
+            `https://management.azure.com/subscriptions/${az.subscriptionId}/resourceGroups/${az.resourceGroup}/providers/Microsoft.Network/networkInterfaces/${vmName}-nic?api-version=2024-03-01`,
+            { headers: { Authorization: `Bearer ${az.token}` } },
+          );
+          if (nicRes.ok) {
+            const ip = (await nicRes.json())?.properties?.ipConfigurations?.[0]?.properties?.privateIPAddress;
+            if (ip) patch.private_ip = ip;
+          }
+        }
+        await supabase.from("virtual_machines").update(patch).eq("id", vm.id).eq("status", "provisioning");
+
+        // A VM that actually came up is no longer "stuck" — leave it running.
+        if (mapped === "running" && !(vm.expires_at && vm.expires_at < nowIso)) targets.delete(vm.id);
+
+        const timeline = new ProvisioningTimeline(supabase, {
+          correlationId,
+          userId: vm.user_id,
+          vmId: vm.id,
+          labTemplateId: vm.lab_template_id,
+          labels: { vm_name: vmName, region: vm.region ?? null },
+        });
+        await timeline.success(SOURCE, "reconcile-status", `Azure reports ${mapped}; record updated without a client poll`, {
+          previous_status: "provisioning",
+          new_status: mapped,
+        });
+        actions.push(`vm ${vm.id.slice(0, 8)}: reconciled -> ${mapped}`);
+      } catch (e) {
+        console.error(`watchdog: reconcile ${vm.id} failed:`, e instanceof Error ? e.message : e);
+      }
+    }
+
+
 
     for (const vm of targets.values()) {
       // Deterministic key: one cleanup per VM per expiry window, ever.
