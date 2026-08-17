@@ -778,7 +778,9 @@ Deno.serve(async (req) => {
   } catch (error: unknown) {
     console.error(`provision-lab error [${correlationId}]:`, error);
     const rawMessage = error instanceof Error ? error.message : "Unknown error";
+    const failurePhase = azureFailurePhase(rawMessage);
     const userMessage = mapAzureError(rawMessage);
+
     const issue = detectConfigIssue(rawMessage, {
       subscriptionId: providerCtx.subscriptionId,
       resourceGroup: providerCtx.resourceGroup,
