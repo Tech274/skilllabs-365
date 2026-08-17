@@ -741,6 +741,14 @@ export default function LabSession() {
                     onRetry={handleReconnect}
                     onOpenNewTab={openInNewTab}
                   />
+                  <GuacSessionTimeline
+                    vmId={vmId}
+                    sessionId={dbSessionId}
+                    steps={launchSteps}
+                    retrying={retrying}
+                    onRetry={handleReconnect}
+                    className="w-full max-w-md"
+                  />
                   <div className="flex items-center gap-3">
                     <Switch id="auto-new-tab" checked={autoNewTab} onCheckedChange={updateAutoNewTab} />
                     <Label htmlFor="auto-new-tab" className="text-xs text-muted-foreground">
