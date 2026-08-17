@@ -55,6 +55,7 @@ interface VMRow {
   vm_size: string;
   private_ip: string | null;
   idle_minutes: number;
+  lab_template_id: string | null;
   userName?: string;
   labName?: string;
 }
