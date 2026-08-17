@@ -219,6 +219,8 @@ export default function LabManagement() {
       vm_size: lab.vm_size, os_image: lab.os_image, duration: lab.duration,
       idle_timeout: lab.idle_timeout, clipboard_enabled: lab.clipboard_enabled,
       file_transfer_enabled: lab.file_transfer_enabled, region: lab.region, status: 'draft',
+      provider_account_id: lab.provider_account_id,
+      gallery_image_id: lab.gallery_image_id, gallery_image_label: lab.gallery_image_label,
     };
     const { error } = await supabase.from("lab_templates").insert(insert);
     if (error) { toast({ title: "Error", description: error.message, variant: "destructive" }); return; }
