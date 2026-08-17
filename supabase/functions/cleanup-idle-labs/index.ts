@@ -228,15 +228,16 @@ Deno.serve(async (req) => {
     if ((action === "stop-vm" || action === "delete-vm") && targetVmId) {
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("id, azure_vm_id, status, provider_account_id")
+        .select("id, azure_vm_id, status, provider_account_id, user_id")
         .eq("id", targetVmId)
         .maybeSingle();
 
       if (!vm) {
-        return new Response(JSON.stringify({ error: "VM not found" }), {
-          status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return errorResponse("VM not found", 404);
       }
+
+      const forbidden = await requireOwnerOrAdmin(auth, vm.user_id);
+      if (forbidden) return forbidden;
 
       await supabase
         .from("sessions")
@@ -244,28 +245,37 @@ Deno.serve(async (req) => {
         .eq("vm_id", targetVmId)
         .eq("status", "active");
 
+      const vmName = vm.azure_vm_id ? extractVmName(vm.azure_vm_id) : null;
+      // Azure failures must surface as readable errors instead of a generic
+      // "Edge Function error" in the UI.
+      let az: AzureCtx | null = null;
+      if (vmName) {
+        try {
+          az = await azureFor(vm.provider_account_id);
+        } catch (e) {
+          return errorResponse(
+            `Cloud credentials unavailable for this VM: ${e instanceof Error ? e.message : String(e)}. Check Admin → Resource Providers.`,
+            502,
+          );
+        }
+      }
+
       if (action === "stop-vm") {
-        if (vm.azure_vm_id) {
-          const vmName = extractVmName(vm.azure_vm_id);
-          const az = await azureFor(vm.provider_account_id);
-          await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
+        if (vmName && az) {
+          const ok = await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
+          if (!ok) return errorResponse(`Azure refused to deallocate "${vmName}". Check the VM still exists in resource group ${az.resourceGroup}.`, 502);
         }
         await supabase.from("virtual_machines").update({ status: "deallocated" }).eq("id", targetVmId);
-        return new Response(JSON.stringify({ success: true, action: "stopped", vm_id: targetVmId }), {
-          status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonResponse({ success: true, action: "stopped", vm_id: targetVmId });
       }
 
       if (action === "delete-vm") {
-        if (vm.azure_vm_id) {
-          const vmName = extractVmName(vm.azure_vm_id);
-          const az = await azureFor(vm.provider_account_id);
-          await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
+        if (vmName && az) {
+          const ok = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
+          if (!ok) return errorResponse(`Azure refused to delete "${vmName}". Check the VM still exists in resource group ${az.resourceGroup}.`, 502);
         }
         await supabase.from("virtual_machines").update({ status: "terminated" }).eq("id", targetVmId);
-        return new Response(JSON.stringify({ success: true, action: "deleted", vm_id: targetVmId }), {
-          status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonResponse({ success: true, action: "deleted", vm_id: targetVmId });
       }
     }
 
