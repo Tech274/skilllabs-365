@@ -127,9 +127,11 @@ Deno.serve(async (req) => {
     } catch { /* no body = scheduled run */ }
     const correlationId = correlationIdFrom(req);
 
-    // `cancel-provisioning` is the only student-callable action: it is scoped to
-    // the caller's own VM. Everything else stays admin / service-role only.
-    const auth = action === "cancel-provisioning"
+    // Owner-scoped actions (cancel / stop / delete a specific VM) only need a
+    // signed-in user — ownership is verified against the VM row below.
+    // Everything else (bulk cleanup, purge, guacamole reset) stays admin only.
+    const OWNER_SCOPED = new Set(["cancel-provisioning", "stop-vm", "delete-vm"]);
+    const auth = OWNER_SCOPED.has(action) && targetVmId
       ? await requireUser(req)
       : await requireAdmin(req);
     if (auth instanceof Response) return auth;
