@@ -383,7 +383,13 @@ export default function LabManagement() {
               </div>
               <div className="space-y-2">
                 <Label>Resource Provider (Azure account)</Label>
-                <Select value={form.provider_account_id} onValueChange={v => setForm({ ...form, provider_account_id: v })}>
+                <Select
+                  value={form.provider_account_id}
+                  onValueChange={v => {
+                    setForm({ ...form, provider_account_id: v, gallery_image_id: '', gallery_image_label: '' });
+                    loadGalleryImages(v);
+                  }}
+                >
                   <SelectTrigger><SelectValue placeholder="Select a resource provider account" /></SelectTrigger>
                   <SelectContent>
                     {providerAccounts.map(a => (
@@ -397,6 +403,63 @@ export default function LabManagement() {
                   <p className="text-xs text-muted-foreground">
                     No active Azure accounts yet — add one under Admin → Resource Providers.
                   </p>
+                )}
+              </div>
+
+              {/* Compute Image Gallery */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label className="flex items-center gap-2">
+                    <ImageIcon className="h-3.5 w-3.5 text-primary" /> Compute Image Gallery
+                  </Label>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1.5 text-xs"
+                    disabled={!form.provider_account_id || galleryLoading}
+                    onClick={() => loadGalleryImages(form.provider_account_id)}
+                  >
+                    {galleryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                    Refresh images
+                  </Button>
+                </div>
+                <Select
+                  value={form.gallery_image_id || "__marketplace__"}
+                  onValueChange={v => {
+                    if (v === "__marketplace__") {
+                      setForm({ ...form, gallery_image_id: '', gallery_image_label: '' });
+                      return;
+                    }
+                    const picked = galleryImages.find(g => g.id === v);
+                    setForm({
+                      ...form,
+                      gallery_image_id: v,
+                      gallery_image_label: picked?.label ?? '',
+                      os_image: picked ? `${picked.label}${picked.version ? ` (${picked.version})` : ''}` : form.os_image,
+                      protocol: picked?.osType?.toLowerCase() === "windows" ? "RDP" : picked ? "SSH" : form.protocol,
+                    });
+                  }}
+                  disabled={!form.provider_account_id}
+                >
+                  <SelectTrigger><SelectValue placeholder="Default marketplace image" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__marketplace__">Default marketplace image (Windows Server / Ubuntu)</SelectItem>
+                    {galleryImages.map(img => (
+                      <SelectItem key={img.id} value={img.id}>
+                        {img.label} · {img.osType}{img.version ? ` · v${img.version}` : ""} · {img.location}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {galleryError && <p className="text-xs text-destructive">{galleryError}</p>}
+                {!galleryError && form.provider_account_id && !galleryLoading && galleryImages.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    No Compute Gallery images found on this subscription — the default marketplace image will be used.
+                  </p>
+                )}
+                {form.gallery_image_id && (
+                  <p className="text-[10px] font-mono text-muted-foreground break-all">{form.gallery_image_id}</p>
                 )}
               </div>
               <div className="grid grid-cols-2 gap-4">
