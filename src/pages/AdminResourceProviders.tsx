@@ -449,8 +449,12 @@ export default function AdminResourceProviders() {
                 <Input
                   value={form.default_region}
                   onChange={(e) => setForm({ ...form, default_region: e.target.value })}
-                  placeholder="eastus / us-east-1"
+                  placeholder={form.provider === "azure" ? "eastus" : "us-east-1"}
                 />
+                <p className="text-[11px] text-muted-foreground">
+                  Use the provider's region code only (e.g. <span className="font-mono">eastus</span>), no display names or slashes.
+                </p>
+
               </div>
             </div>
 

@@ -9,7 +9,7 @@ import { claimIdempotency, completeIdempotency, findInFlightVm, idempotencyKeyFr
 import {
   assertVmProvisioningReady, ensureAzureResourceGroup, ensureAzureSubnet, ProviderConfigError, resolveAzureRuntime,
   validateAzureCredentials,
-  resolveVmAdminPassword, vmProvisioningGaps, type AzureRuntime,
+  resolveVmAdminPassword, vmProvisioningGaps, normalizeAzureRegion, type AzureRuntime,
 } from "../_shared/cloud-providers/azure-runtime.ts";
 import { loadAzureNetworkDefaults } from "../_shared/azure-network-settings.ts";
 import { checkConnectivity } from "../_shared/connectivity-check.ts";
@@ -565,7 +565,12 @@ Deno.serve(async (req) => {
       "West Europe": "westeurope",
       "Southeast Asia": "southeastasia",
     };
-    const azureRegion = regionMap[template.region] || azure.defaultRegion || "eastus";
+    const azureRegion =
+      regionMap[template.region] ||
+      normalizeAzureRegion(template.region) ||
+      azure.defaultRegion ||
+      "eastus";
+
 
     // Generate unique VM name
     const vmName = `lab-${template.id.substring(0, 8)}-${Date.now().toString(36)}`;

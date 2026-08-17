@@ -40,6 +40,19 @@ export class ProviderConfigError extends Error {
 
 const ADMIN_HINT = "Open Admin → Resource Providers and complete this Azure account.";
 
+/**
+ * Azure locations are lowercase, no whitespace (e.g. "eastus"). Admins sometimes
+ * paste display forms ("East US") or multi-provider hints ("eastus / us-east-1"),
+ * which ARM rejects with InvalidResourceLocation. Normalize defensively.
+ */
+export function normalizeAzureRegion(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const first = value.split(/[/,|]/)[0] ?? "";
+  const cleaned = first.trim().toLowerCase().replace(/[\s_-]+/g, "");
+  return cleaned || null;
+}
+
+
 /** Validate a registry account row and turn it into a usable Azure runtime. */
 export function azureRuntimeFromAccount(account: ProviderAccount): AzureRuntime {
   const creds = (account.credentials ?? {}) as Record<string, string>;
@@ -63,7 +76,7 @@ export function azureRuntimeFromAccount(account: ProviderAccount): AzureRuntime 
     keyVaultUri: str(cfg.key_vault_uri).replace(/\/$/, ""),
     keyVaultSecretName: str(cfg.key_vault_secret_name) || "lab-vm-admin-password",
     managedIdentityId: str(cfg.managed_identity_id),
-    defaultRegion: account.default_region ?? null,
+    defaultRegion: normalizeAzureRegion(account.default_region),
   };
 
   const missing: string[] = [];
