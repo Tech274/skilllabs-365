@@ -124,8 +124,13 @@ export default function Settings() {
   }, []);
 
   const handleSave = async () => {
+    if (gatewayUrlError) {
+      toast({ title: "Invalid gateway URL", description: gatewayUrlError, variant: "destructive" });
+      return;
+    }
     setSaving(true);
     try {
+
       const results = await Promise.all([
         supabase.from("platform_settings").upsert(
           { key: "budget_cap", value: { enabled: budgetEnabled, period: budgetPeriod, amount: budgetCap } as any, updated_at: new Date().toISOString() },
