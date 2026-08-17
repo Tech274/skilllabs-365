@@ -369,7 +369,9 @@ export async function listAzureGalleryImages(runtime: AzureRuntime): Promise<{
       sku: string | null;
       latestVersionId: string | null;
       latestVersion: string | null;
-      versions: { id: string; name: string }[];
+      latestVersionPublishedDate: string | null;
+      description: string | null;
+      versions: { id: string; name: string; publishedDate: string | null; regions: string[] }[];
     }[];
   }[];
 }> {
