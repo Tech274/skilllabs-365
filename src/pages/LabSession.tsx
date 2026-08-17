@@ -17,7 +17,6 @@ import {
   AlertTriangle,
   Loader2,
   Send,
-  ExternalLink,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -439,6 +438,9 @@ export default function LabSession() {
                 <Badge variant="outline" className="text-[10px] font-mono">
                   {session.protocol}
                 </Badge>
+                {restoredSession && (
+                  <Badge variant="secondary" className="text-[10px]">Restored</Badge>
+                )}
               </div>
             </div>
 
