@@ -17,6 +17,7 @@ import {
   AlertTriangle,
   Loader2,
   Send,
+  ExternalLink,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -26,8 +27,43 @@ import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
+import { GuacDiagnostics, type BlockReason } from "@/components/GuacDiagnostics";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
+
+const SESSION_STORE_PREFIX = "guac.session.";
+const NEW_TAB_PREF_PREFIX = "guac.autoNewTab.";
+
+interface PersistedSession {
+  sessionId: string;
+  vmId: string;
+  protocol?: string;
+  vmIp?: string;
+  savedAt: number;
+}
+
+function readPersistedSession(vmId: string): PersistedSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_STORE_PREFIX + vmId);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedSession;
+    // Ignore stale handles (older than 12h) — the lab will have been cleaned up.
+    if (!parsed?.sessionId || Date.now() - parsed.savedAt > 12 * 60 * 60 * 1000) return null;
+    return parsed;
+  } catch { return null; }
+}
+
+function persistSession(vmId: string, data: Omit<PersistedSession, "savedAt" | "vmId">) {
+  try {
+    localStorage.setItem(SESSION_STORE_PREFIX + vmId, JSON.stringify({ ...data, vmId, savedAt: Date.now() }));
+  } catch { /* storage unavailable */ }
+}
+
+function clearPersistedSession(vmId: string) {
+  try { localStorage.removeItem(SESSION_STORE_PREFIX + vmId); } catch { /* noop */ }
+}
 const isMixedContent = (url: string) => {
   try {
     return window.location.protocol === "https:" && new URL(url).protocol === "http:";
@@ -69,6 +105,10 @@ export default function LabSession() {
 
   const [dbSessionId, setDbSessionId] = useState<string | null>(null);
   const [iframeLoadFailed, setIframeLoadFailed] = useState(false);
+  const [autoNewTab, setAutoNewTab] = useState(false);
+  const [prefUserId, setPrefUserId] = useState<string | null>(null);
+  const [restoredSession, setRestoredSession] = useState(false);
+  const autoOpenedRef = useRef(false);
   const [idleWarningMinutes, setIdleWarningMinutes] = useState(0);
   const iframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
@@ -93,6 +133,11 @@ export default function LabSession() {
 
       setGuacIframeUrl(data.iframe_url);
       setDbSessionId(data.session_id);
+      persistSession(targetVmId, {
+        sessionId: data.session_id,
+        protocol: data.protocol,
+        vmIp: data.vm_ip,
+      });
 
       setSession((prev) => ({
         ...prev,
@@ -110,9 +155,58 @@ export default function LabSession() {
     }
   }, []);
 
-  // Init: create real session if vm_id is provided, otherwise demo mode
+  // Restore the per-user "open in new tab" preference
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getUser().then(({ data }) => {
+      const uid = data.user?.id ?? null;
+      if (!active) return;
+      setPrefUserId(uid);
+      if (uid) {
+        try { setAutoNewTab(localStorage.getItem(NEW_TAB_PREF_PREFIX + uid) === "true"); } catch { /* noop */ }
+      }
+    });
+    return () => { active = false; };
+  }, []);
+
+  const updateAutoNewTab = (value: boolean) => {
+    setAutoNewTab(value);
+    if (prefUserId) {
+      try { localStorage.setItem(NEW_TAB_PREF_PREFIX + prefUserId, String(value)); } catch { /* noop */ }
+    }
+  };
+
+  // Init: reconnect to a persisted session on refresh, else create a new one
   useEffect(() => {
     if (vmId) {
+      const persisted = readPersistedSession(vmId);
+      if (persisted) {
+        (async () => {
+          try {
+            const { data, error } = await supabase.functions.invoke("guacamole-proxy", {
+              body: { action: "reconnect", session_id: persisted.sessionId, reason: "page_refresh" },
+            });
+            if (error) throw error;
+            if (data?.error) throw new Error(data.error);
+            setGuacIframeUrl(data.iframe_url);
+            setDbSessionId(persisted.sessionId);
+            setSession((prev) => ({
+              ...prev,
+              protocol: (persisted.protocol as SessionInfo["protocol"]) || prev.protocol,
+              privateIp: persisted.vmIp || prev.privateIp,
+            }));
+            setConnectionState("connected");
+            setRestoredSession(true);
+            setIframeLoadFailed(false);
+            iframeTimerRef.current = setTimeout(() => setIframeLoadFailed(true), 15000);
+            toast({ title: "Session restored", description: "Reconnected to your existing lab session." });
+          } catch {
+            clearPersistedSession(vmId);
+            createGuacSession(vmId);
+          }
+        })();
+        return;
+      }
       createGuacSession(vmId);
     } else {
       // Demo mode — simulate connection
@@ -250,6 +344,7 @@ export default function LabSession() {
         console.error("Failed to trigger VM cleanup:", err);
       }
     }
+    if (vmId) clearPersistedSession(vmId);
     toast({ title: "Session ended", description: "Your lab session has been terminated and VM is being deallocated.", variant: "destructive" });
     navigate("/labs");
   };
