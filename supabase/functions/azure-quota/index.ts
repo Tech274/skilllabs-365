@@ -75,26 +75,33 @@ Deno.serve(async (req) => {
         const data = await res.json();
         const usages = data.value || [];
 
-        // Extract key VM family quotas
-        const families = ["standardBSFamily", "standardDSv2Family", "standardDSv3Family", "cores"];
+        // Key families kept for the dashboard cards, plus every family that has
+        // an approved (non-zero) limit so admins can pick a usable VM size.
+        const families = ["standardBSFamily", "standardBasv2Family", "standardDSv2Family", "standardDSv3Family", "cores"];
         const regionQuota: any[] = [];
+        const available: any[] = [];
 
         for (const usage of usages) {
           const name = usage.name?.value || "";
-          if (families.includes(name) || name === "cores") {
-            regionQuota.push({
-              name: usage.name?.localizedValue || name,
-              currentUsage: usage.currentValue || 0,
-              limit: usage.limit || 0,
-              unit: usage.unit || "Count",
-            });
-          }
+          const row = {
+            family: name,
+            name: usage.name?.localizedValue || name,
+            currentUsage: usage.currentValue || 0,
+            limit: usage.limit || 0,
+            unit: usage.unit || "Count",
+          };
+          if (families.includes(name)) regionQuota.push(row);
+          if ((usage.limit || 0) > 0 && /Family$/i.test(name)) available.push(row);
         }
 
+        available.sort((a, b) => (b.limit - b.currentUsage) - (a.limit - a.currentUsage));
         quotaData[region] = regionQuota;
+        availableFamilies[region] = available.slice(0, 15);
       } else {
         quotaData[region] = [];
+        availableFamilies[region] = [];
       }
+
     }
 
     // Also get DB VM counts by status
