@@ -244,6 +244,7 @@ Deno.serve(async (req) => {
   const providerCtx: {
     subscriptionId?: string; resourceGroup?: string; accountName?: string;
     userId?: string; templateId?: string; templateName?: string;
+    labName?: string; owner?: string; region?: string; adminUsername?: string; vmName?: string;
   } = {};
 
   try {
@@ -427,6 +428,20 @@ Deno.serve(async (req) => {
       throw new Error(`Lab template not found: ${templateError?.message || lab_template_id}`);
     }
 
+    // Trace labels: every timeline event + log line carries who launched what,
+    // where — so a failed launch is traceable without joining tables.
+    trace.attach({
+      labels: {
+        lab_name: template.name,
+        owner: user.email ?? userId,
+        owner_id: userId,
+        region: normalizeAzureRegion(template.region) || template.region,
+        vm_size: template.vm_size,
+      },
+    });
+    providerCtx.labName = template.name;
+    providerCtx.owner = user.email ?? userId;
+
     // --- Resource Provider ------------------------------------------------
     // Every lab template must resolve to an active Azure account in the
     // Resource Providers registry (explicit selection or the provider default).
@@ -512,6 +527,14 @@ Deno.serve(async (req) => {
     providerCtx.userId = userId;
     providerCtx.templateId = template.id;
     providerCtx.templateName = template.name;
+    providerCtx.adminUsername = azure.adminUsername;
+    trace.attach({
+      labels: {
+        resource_group: azure.resourceGroup,
+        admin_username: azure.adminUsername,
+        provider_account: azure.displayName,
+      },
+    });
     await trace.success(SOURCE, "resource-provider", `Using resource provider "${azure.displayName}"`, {
       account_id: azure.accountId,
       subscription_id: azure.subscriptionId,
@@ -617,6 +640,9 @@ Deno.serve(async (req) => {
 
     // Generate unique VM name
     const vmName = `lab-${template.id.substring(0, 8)}-${Date.now().toString(36)}`;
+    providerCtx.vmName = vmName;
+    providerCtx.region = azureRegion;
+    trace.attach({ labels: { vm_name: vmName, region: azureRegion } });
 
     // 1. Register VM in database as provisioning
     const { data: vmRecord, error: vmInsertError } = await supabase
@@ -786,9 +812,24 @@ Deno.serve(async (req) => {
       });
     }
 
+    const contextBits = [
+      providerCtx.labName ? `lab "${providerCtx.labName}"` : null,
+      providerCtx.owner ? `user ${providerCtx.owner}` : null,
+      providerCtx.region ? `region ${providerCtx.region}` : null,
+      providerCtx.resourceGroup ? `resource group ${providerCtx.resourceGroup}` : null,
+      providerCtx.adminUsername ? `admin user ${providerCtx.adminUsername}` : null,
+    ].filter(Boolean).join(", ");
+    const detailedMessage = contextBits ? `${userMessage} (${contextBits})` : userMessage;
+
     return new Response(
       JSON.stringify({
-        error: userMessage,
+        error: detailedMessage,
+        lab_name: providerCtx.labName ?? null,
+        owner: providerCtx.owner ?? null,
+        region: providerCtx.region ?? null,
+        resource_group: providerCtx.resourceGroup ?? null,
+        admin_username: providerCtx.adminUsername ?? null,
+        vm_name: providerCtx.vmName ?? null,
         azure_error: rawMessage,
         setting: issue?.setting,
         suggestion: issue?.suggestion,
