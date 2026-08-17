@@ -476,14 +476,11 @@ Deno.serve(async (req) => {
 
       // Rotate password and issue a fresh scoped token
       const newPassword = randomSuffix(32);
-      const updRes = await fetch(`${guacBaseUrl}/api/session/data/${dataSource}/users/${encodeURIComponent(sess.guac_username)}/password?token=${adminToken}`, {
-        method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ newPassword, oldPassword: "" }),
-      });
-      if (!updRes.ok) {
-        const txt = await updRes.text();
-        throw new Error(`Failed to rotate scoped user password [${updRes.status}]: ${txt}`);
-      }
+      await rotateScopedGuacPassword(
+        guacBaseUrl, adminToken, dataSource,
+        sess.guac_username, newPassword, sess.guac_connection_id,
+      );
+
       const scoped = await getGuacToken(GUACAMOLE_URL, sess.guac_username, newPassword);
       const clientId = btoa(`${sess.guac_connection_id}\0c\0${dataSource}`);
       const iframeUrl = `${publicBase}/#/client/${encodeURIComponent(clientId)}?token=${scoped.token}`;
