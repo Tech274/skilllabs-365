@@ -422,11 +422,16 @@ export default function Settings() {
                 <Input value={gateway.public_base_url}
                   onChange={(e) => setGateway(p => ({ ...p, public_base_url: e.target.value }))}
                   placeholder="https://gateway.example.com/guacamole" className="font-mono" />
+                {gatewayUrlError && (
+                  <p className="text-xs text-destructive">{gatewayUrlError}</p>
+                )}
                 <p className="text-xs text-muted-foreground">
                   Leave blank to use the gateway URL from backend secrets. Set this when Guacamole sits behind an HTTPS
-                  reverse proxy or a different public hostname.
+                  reverse proxy or a different public hostname. An IP address mixed into a domain name (e.g.
+                  <span className="font-mono"> 3.6.228.159.example.com</span>) will not resolve.
                 </p>
               </div>
+
               <div className="flex items-center justify-between border-t border-border pt-6">
                 <div>
                   <Label className="text-base font-semibold">Force HTTPS</Label>
