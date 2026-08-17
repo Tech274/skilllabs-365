@@ -135,6 +135,34 @@ function randomSuffix(len = 12): string {
   return Array.from(bytes, (b) => b.toString(36).padStart(2, "0")).join("").slice(0, len);
 }
 
+/**
+ * Admin-configurable public gateway (HTTPS endpoint or reverse proxy) used to
+ * build browser-facing URLs. Falls back to the internal Guacamole base URL.
+ */
+// deno-lint-ignore no-explicit-any
+async function loadGatewaySettings(supabase: any): Promise<{ public_base_url?: string; force_https?: boolean }> {
+  try {
+    const { data } = await supabase
+      .from("platform_settings").select("value").eq("key", "guacamole_gateway").maybeSingle();
+    return (data?.value ?? {}) as { public_base_url?: string; force_https?: boolean };
+  } catch {
+    return {};
+  }
+}
+
+function publicBaseFor(internalBase: string, gw: { public_base_url?: string; force_https?: boolean }): string {
+  const configured = (gw.public_base_url ?? "").trim();
+  let base = internalBase;
+  if (configured) {
+    base = configured.replace(/\/+$/, "");
+    // Keep the /guacamole context path if the operator omitted it but the internal base has it.
+    if (internalBase.endsWith("/guacamole") && !base.endsWith("/guacamole")) base = `${base}/guacamole`;
+  }
+  if (gw.force_https) base = base.replace(/^http:\/\//i, "https://");
+  return base;
+}
+
+
 
 /** Record a Guacamole session lifecycle event (start/reconnect/idle/stop). */
 // deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
@@ -195,6 +223,8 @@ Deno.serve(async (req) => {
     adminToken = auth.token;
     guacBaseUrl = auth.baseUrl;
     const dataSource = await getDataSource(guacBaseUrl, adminToken);
+    const gatewaySettings = await loadGatewaySettings(supabase);
+    const publicBase = publicBaseFor(guacBaseUrl, gatewaySettings);
 
     if (action === "create-session") {
       const { vm_id } = body;
@@ -266,7 +296,8 @@ Deno.serve(async (req) => {
           const reusedClientId = btoa(`${liveSession.guac_connection_id}\0c\0${dataSource}`);
           const reused = {
             session_id: liveSession.id,
-            iframe_url: `${guacBaseUrl}/#/client/${encodeURIComponent(reusedClientId)}?token=${scoped.token}`,
+            iframe_url: `${publicBase}/#/client/${encodeURIComponent(reusedClientId)}?token=${scoped.token}`,
+            gateway_base: publicBase,
             protocol: (labTemplateProtocol(vm) === "ssh" ? "SSH" : "RDP"),
             vm_ip: vm.private_ip,
             reused_existing: true,
@@ -344,7 +375,7 @@ Deno.serve(async (req) => {
       }
 
       const clientId = btoa(`${connectionId}\0c\0${dataSource}`);
-      const iframeUrl = `${guacBaseUrl}/#/client/${encodeURIComponent(clientId)}?token=${scopedToken}`;
+      const iframeUrl = `${publicBase}/#/client/${encodeURIComponent(clientId)}?token=${scopedToken}`;
 
       const { data: session, error: sessionError } = await supabase
         .from("sessions")
@@ -372,6 +403,7 @@ Deno.serve(async (req) => {
         iframe_url: iframeUrl,
         protocol: protocol.toUpperCase(),
         vm_ip: vm.private_ip,
+        gateway_base: publicBase,
         correlation_id: correlationId,
       };
       timeline.attach({ sessionId: session.id });
@@ -413,7 +445,7 @@ Deno.serve(async (req) => {
       }
       const scoped = await getGuacToken(GUACAMOLE_URL, sess.guac_username, newPassword);
       const clientId = btoa(`${sess.guac_connection_id}\0c\0${dataSource}`);
-      const iframeUrl = `${guacBaseUrl}/#/client/${encodeURIComponent(clientId)}?token=${scoped.token}`;
+      const iframeUrl = `${publicBase}/#/client/${encodeURIComponent(clientId)}?token=${scoped.token}`;
       const { data: prevSess } = await supabase
         .from("sessions").select("reconnects").eq("id", session_id).maybeSingle();
       await supabase.from("sessions")
@@ -423,7 +455,7 @@ Deno.serve(async (req) => {
         reason: String(body.reason ?? "user_reconnect"), correlation_id: correlationId,
       });
 
-      return new Response(JSON.stringify({ session_id, iframe_url: iframeUrl }), {
+      return new Response(JSON.stringify({ session_id, iframe_url: iframeUrl, gateway_base: publicBase }), {
         status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

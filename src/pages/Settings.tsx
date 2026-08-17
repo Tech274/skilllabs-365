@@ -1,6 +1,6 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { motion } from "framer-motion";
-import { Clock, Server, Bell, Shield, Save, DollarSign, Loader2, Network, Gauge, Plus, Trash2, PlayCircle } from "lucide-react";
+import { Clock, Server, Bell, Shield, Save, DollarSign, Loader2, Network, Gauge, Plus, Trash2, PlayCircle, Globe } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -54,6 +54,10 @@ export default function Settings() {
     daily_spend_limit_usd: 50,
     regions: [],
   });
+  const [gateway, setGateway] = useState({
+    public_base_url: "",
+    force_https: false,
+  });
   const [evaluating, setEvaluating] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -63,7 +67,8 @@ export default function Settings() {
       supabase.from("platform_settings").select("key, value").eq("key", "per_lab_cost_alert").maybeSingle(),
       supabase.from("platform_settings").select("key, value").eq("key", "azure_network_defaults").maybeSingle(),
       supabase.from("platform_settings").select("key, value").eq("key", "capacity_cost_alerts").maybeSingle(),
-    ]).then(([budgetData, labAlertData, networkData, capacityData]) => {
+      supabase.from("platform_settings").select("key, value").eq("key", "guacamole_gateway").maybeSingle(),
+    ]).then(([budgetData, labAlertData, networkData, capacityData, gatewayData]) => {
       if (budgetData.data?.value) {
         const v = budgetData.data.value as any;
         setBudgetEnabled(v.enabled ?? false);
@@ -82,6 +87,10 @@ export default function Settings() {
       if (capacityData.data?.value) {
         const v = capacityData.data.value as any;
         setCapacity((prev) => ({ ...prev, ...v, regions: Array.isArray(v.regions) ? v.regions : [] }));
+      }
+      if (gatewayData.data?.value) {
+        const v = gatewayData.data.value as any;
+        setGateway((prev) => ({ ...prev, ...v }));
       }
     });
   }, []);
@@ -104,6 +113,10 @@ export default function Settings() {
         ),
         supabase.from("platform_settings").upsert(
           { key: "capacity_cost_alerts", value: capacity as any, updated_at: new Date().toISOString() },
+          { onConflict: "key" }
+        ),
+        supabase.from("platform_settings").upsert(
+          { key: "guacamole_gateway", value: gateway as any, updated_at: new Date().toISOString() },
           { onConflict: "key" }
         ),
       ]);
@@ -153,6 +166,7 @@ export default function Settings() {
             <TabsTrigger value="vm" className="gap-1.5"><Server className="h-3.5 w-3.5" /> VM Limits</TabsTrigger>
             <TabsTrigger value="budget" className="gap-1.5"><DollarSign className="h-3.5 w-3.5" /> Budget</TabsTrigger>
             <TabsTrigger value="network" className="gap-1.5"><Network className="h-3.5 w-3.5" /> Network</TabsTrigger>
+            <TabsTrigger value="gateway" className="gap-1.5"><Globe className="h-3.5 w-3.5" /> Gateway</TabsTrigger>
             <TabsTrigger value="capacity" className="gap-1.5"><Gauge className="h-3.5 w-3.5" /> Capacity &amp; Cost</TabsTrigger>
             <TabsTrigger value="notifications" className="gap-1.5"><Bell className="h-3.5 w-3.5" /> Notifications</TabsTrigger>
             <TabsTrigger value="security" className="gap-1.5"><Shield className="h-3.5 w-3.5" /> Security</TabsTrigger>
@@ -388,6 +402,40 @@ export default function Settings() {
                     </p>
                   </div>
                 )}
+              </div>
+            </motion.div>
+          </TabsContent>
+
+          {/* Remote gateway (Guacamole) */}
+          <TabsContent value="gateway" className="mt-6">
+            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
+              className="rounded-xl border border-border bg-card p-6 space-y-6 max-w-2xl">
+              <div>
+                <Label className="text-base font-semibold">Remote Session Gateway</Label>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  The browser-facing URL used to embed lab sessions. Must be HTTPS for the session to render inside the
+                  app — an HTTP gateway is blocked as mixed content and falls back to opening in a new tab.
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label>Public Gateway URL</Label>
+                <Input value={gateway.public_base_url}
+                  onChange={(e) => setGateway(p => ({ ...p, public_base_url: e.target.value }))}
+                  placeholder="https://gateway.example.com/guacamole" className="font-mono" />
+                <p className="text-xs text-muted-foreground">
+                  Leave blank to use the gateway URL from backend secrets. Set this when Guacamole sits behind an HTTPS
+                  reverse proxy or a different public hostname.
+                </p>
+              </div>
+              <div className="flex items-center justify-between border-t border-border pt-6">
+                <div>
+                  <Label className="text-base font-semibold">Force HTTPS</Label>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Rewrite session URLs to https:// so they can be embedded. Enable only after TLS works on the gateway.
+                  </p>
+                </div>
+                <Switch checked={gateway.force_https}
+                  onCheckedChange={(v) => setGateway(p => ({ ...p, force_https: v }))} />
               </div>
             </motion.div>
           </TabsContent>

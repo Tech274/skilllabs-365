@@ -26,8 +26,43 @@ import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
+import { GuacDiagnostics, type BlockReason } from "@/components/GuacDiagnostics";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
+
+const SESSION_STORE_PREFIX = "guac.session.";
+const NEW_TAB_PREF_PREFIX = "guac.autoNewTab.";
+
+interface PersistedSession {
+  sessionId: string;
+  vmId: string;
+  protocol?: string;
+  vmIp?: string;
+  savedAt: number;
+}
+
+function readPersistedSession(vmId: string): PersistedSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_STORE_PREFIX + vmId);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedSession;
+    // Ignore stale handles (older than 12h) — the lab will have been cleaned up.
+    if (!parsed?.sessionId || Date.now() - parsed.savedAt > 12 * 60 * 60 * 1000) return null;
+    return parsed;
+  } catch { return null; }
+}
+
+function persistSession(vmId: string, data: Omit<PersistedSession, "savedAt" | "vmId">) {
+  try {
+    localStorage.setItem(SESSION_STORE_PREFIX + vmId, JSON.stringify({ ...data, vmId, savedAt: Date.now() }));
+  } catch { /* storage unavailable */ }
+}
+
+function clearPersistedSession(vmId: string) {
+  try { localStorage.removeItem(SESSION_STORE_PREFIX + vmId); } catch { /* noop */ }
+}
 const isMixedContent = (url: string) => {
   try {
     return window.location.protocol === "https:" && new URL(url).protocol === "http:";
@@ -69,6 +104,10 @@ export default function LabSession() {
 
   const [dbSessionId, setDbSessionId] = useState<string | null>(null);
   const [iframeLoadFailed, setIframeLoadFailed] = useState(false);
+  const [autoNewTab, setAutoNewTab] = useState(false);
+  const [prefUserId, setPrefUserId] = useState<string | null>(null);
+  const [restoredSession, setRestoredSession] = useState(false);
+  const autoOpenedRef = useRef(false);
   const [idleWarningMinutes, setIdleWarningMinutes] = useState(0);
   const iframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
@@ -93,6 +132,11 @@ export default function LabSession() {
 
       setGuacIframeUrl(data.iframe_url);
       setDbSessionId(data.session_id);
+      persistSession(targetVmId, {
+        sessionId: data.session_id,
+        protocol: data.protocol,
+        vmIp: data.vm_ip,
+      });
 
       setSession((prev) => ({
         ...prev,
@@ -110,9 +154,58 @@ export default function LabSession() {
     }
   }, []);
 
-  // Init: create real session if vm_id is provided, otherwise demo mode
+  // Restore the per-user "open in new tab" preference
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getUser().then(({ data }) => {
+      const uid = data.user?.id ?? null;
+      if (!active) return;
+      setPrefUserId(uid);
+      if (uid) {
+        try { setAutoNewTab(localStorage.getItem(NEW_TAB_PREF_PREFIX + uid) === "true"); } catch { /* noop */ }
+      }
+    });
+    return () => { active = false; };
+  }, []);
+
+  const updateAutoNewTab = (value: boolean) => {
+    setAutoNewTab(value);
+    if (prefUserId) {
+      try { localStorage.setItem(NEW_TAB_PREF_PREFIX + prefUserId, String(value)); } catch { /* noop */ }
+    }
+  };
+
+  // Init: reconnect to a persisted session on refresh, else create a new one
   useEffect(() => {
     if (vmId) {
+      const persisted = readPersistedSession(vmId);
+      if (persisted) {
+        (async () => {
+          try {
+            const { data, error } = await supabase.functions.invoke("guacamole-proxy", {
+              body: { action: "reconnect", session_id: persisted.sessionId, reason: "page_refresh" },
+            });
+            if (error) throw error;
+            if (data?.error) throw new Error(data.error);
+            setGuacIframeUrl(data.iframe_url);
+            setDbSessionId(persisted.sessionId);
+            setSession((prev) => ({
+              ...prev,
+              protocol: (persisted.protocol as SessionInfo["protocol"]) || prev.protocol,
+              privateIp: persisted.vmIp || prev.privateIp,
+            }));
+            setConnectionState("connected");
+            setRestoredSession(true);
+            setIframeLoadFailed(false);
+            iframeTimerRef.current = setTimeout(() => setIframeLoadFailed(true), 15000);
+            toast({ title: "Session restored", description: "Reconnected to your existing lab session." });
+          } catch {
+            clearPersistedSession(vmId);
+            createGuacSession(vmId);
+          }
+        })();
+        return;
+      }
       createGuacSession(vmId);
     } else {
       // Demo mode — simulate connection
@@ -189,6 +282,30 @@ export default function LabSession() {
     return () => clearInterval(interval);
   }, [session.expiresAt]);
 
+  const mixedContentBlocked = !!guacamoleUrl && isMixedContent(guacamoleUrl);
+  const blockReason: BlockReason = !guacamoleUrl
+    ? null
+    : mixedContentBlocked
+      ? "mixed-content"
+      : iframeLoadFailed
+        ? "unreachable"
+        : null;
+
+  const openInNewTab = useCallback(() => {
+    if (!guacamoleUrl) return;
+    window.open(guacamoleUrl, "_blank", "noopener,noreferrer");
+  }, [guacamoleUrl]);
+
+  // Automatically open blocked sessions in a new tab when the user opted in
+  useEffect(() => {
+    if (!autoNewTab || !blockReason || !guacamoleUrl || autoOpenedRef.current) return;
+    autoOpenedRef.current = true;
+    window.open(guacamoleUrl, "_blank", "noopener,noreferrer");
+    toast({ title: "Session opened in a new tab", description: "Your preference is remembered for future labs." });
+  }, [autoNewTab, blockReason, guacamoleUrl]);
+
+  useEffect(() => { autoOpenedRef.current = false; }, [guacamoleUrl]);
+
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen();
@@ -250,6 +367,7 @@ export default function LabSession() {
         console.error("Failed to trigger VM cleanup:", err);
       }
     }
+    if (vmId) clearPersistedSession(vmId);
     toast({ title: "Session ended", description: "Your lab session has been terminated and VM is being deallocated.", variant: "destructive" });
     navigate("/labs");
   };
@@ -320,6 +438,9 @@ export default function LabSession() {
                 <Badge variant="outline" className="text-[10px] font-mono">
                   {session.protocol}
                 </Badge>
+                {restoredSession && (
+                  <Badge variant="secondary" className="text-[10px]">Restored</Badge>
+                )}
               </div>
             </div>
 
@@ -516,56 +637,52 @@ export default function LabSession() {
             className="h-full w-full"
           >
             {guacamoleUrl ? (
-              isMixedContent(guacamoleUrl) ? (
+              mixedContentBlocked ? (
                 /* Browser will always block an http:// iframe on an https:// page — offer a new tab instead */
-                <div className="h-full w-full flex flex-col items-center justify-center bg-background px-6">
-                  <div className="rounded-full bg-warning/10 p-4 mb-4">
+                <div className="h-full w-full flex flex-col items-center justify-center bg-background px-6 gap-4 overflow-auto py-8">
+                  <div className="rounded-full bg-warning/10 p-4">
                     <AlertTriangle className="h-8 w-8 text-warning" />
                   </div>
-                  <h2 className="text-lg font-semibold text-foreground mb-2">Session can't be embedded</h2>
-                  <p className="text-sm text-muted-foreground mb-1 max-w-md text-center">
-                    Your Guacamole gateway is served over HTTP while this page is HTTPS, so the browser blocks the
-                    embedded desktop. Open the session in a new tab, or enable SSL/TLS on the gateway to embed it here.
-                  </p>
-                  <p className="text-xs text-muted-foreground font-mono mb-6 break-all max-w-2xl text-center">
-                    {guacamoleUrl}
-                  </p>
-                  <div className="flex gap-3">
-                    <Button variant="outline" onClick={() => navigate("/labs")}>
-                      Back to Labs
-                    </Button>
-                    <Button onClick={() => window.open(guacamoleUrl, "_blank", "noopener,noreferrer")}>
-                      <Maximize2 className="h-4 w-4 mr-2" />
-                      Open Session in New Tab
-                    </Button>
+                  <h2 className="text-lg font-semibold text-foreground">Session can't be embedded</h2>
+                  <GuacDiagnostics
+                    gatewayUrl={guacamoleUrl}
+                    blockReason="mixed-content"
+                    onRetry={handleReconnect}
+                    onOpenNewTab={openInNewTab}
+                  />
+                  <div className="flex items-center gap-3">
+                    <Switch id="auto-new-tab" checked={autoNewTab} onCheckedChange={updateAutoNewTab} />
+                    <Label htmlFor="auto-new-tab" className="text-xs text-muted-foreground">
+                      Always open blocked sessions in a new tab automatically
+                    </Label>
                   </div>
+                  <Button variant="outline" size="sm" onClick={() => navigate("/labs")}>
+                    Back to Labs
+                  </Button>
                 </div>
               ) : (
               <>
                 {iframeLoadFailed && (
-                  <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-background">
-                    <div className="rounded-full bg-destructive/10 p-4 mb-4">
+                  <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-background px-6 gap-4 overflow-auto py-8">
+                    <div className="rounded-full bg-destructive/10 p-4">
                       <AlertTriangle className="h-8 w-8 text-destructive" />
                     </div>
-                    <h2 className="text-lg font-semibold text-foreground mb-2">Failed to Load Session</h2>
-                    <p className="text-sm text-muted-foreground mb-1 max-w-md text-center">
-                      The remote desktop iframe could not be loaded. This may be caused by network issues, 
-                      mixed content restrictions, or the Guacamole server being unreachable.
-                    </p>
-                    <p className="text-xs text-muted-foreground font-mono mb-6 break-all max-w-2xl text-center">{guacamoleUrl}</p>
-                    <div className="flex gap-3">
-                      <Button variant="outline" onClick={() => navigate("/labs")}>
-                        Back to Labs
-                      </Button>
-                      <Button variant="outline" onClick={() => window.open(guacamoleUrl, "_blank", "noopener,noreferrer")}>
-                        <Maximize2 className="h-4 w-4 mr-2" />
-                        Open in New Tab
-                      </Button>
-                      <Button onClick={() => { setIframeLoadFailed(false); handleReconnect(); }}>
-                        <RefreshCw className="h-4 w-4 mr-2" />
-                        Retry Connection
-                      </Button>
+                    <h2 className="text-lg font-semibold text-foreground">Failed to Load Session</h2>
+                    <GuacDiagnostics
+                      gatewayUrl={guacamoleUrl}
+                      blockReason="unreachable"
+                      onRetry={() => { setIframeLoadFailed(false); handleReconnect(); }}
+                      onOpenNewTab={openInNewTab}
+                    />
+                    <div className="flex items-center gap-3">
+                      <Switch id="auto-new-tab-failed" checked={autoNewTab} onCheckedChange={updateAutoNewTab} />
+                      <Label htmlFor="auto-new-tab-failed" className="text-xs text-muted-foreground">
+                        Always open blocked sessions in a new tab automatically
+                      </Label>
                     </div>
+                    <Button variant="outline" size="sm" onClick={() => navigate("/labs")}>
+                      Back to Labs
+                    </Button>
                   </div>
                 )}
                 <iframe
