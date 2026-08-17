@@ -46,12 +46,13 @@ async function getAzureToken(tenantId: string, clientId: string, clientSecret: s
 /** Ordered fallback VM sizes used when the requested SKU has no capacity in a region */
 const SIZE_FALLBACKS = [
   "Standard_B2s",
-  "Standard_B2as_v2",
   "Standard_B2ms",
   "Standard_D2s_v3",
-  "Standard_D2as_v5",
   "Standard_D2s_v5",
+  "Standard_D2as_v5",
+  "Standard_B2as_v2",
 ];
+
 
 /** Create an Azure VM */
 
@@ -168,6 +169,8 @@ async function createAzureVM(
 
   let vmRes: Response | null = null;
   let lastBody = "";
+  let quotaBody = "";
+  const attempts: string[] = [];
   let usedSize = options.vmSize;
 
   for (const size of candidateSizes) {
@@ -191,18 +194,26 @@ async function createAzureVM(
     }
 
     lastBody = await res.text();
-    const retryable = /SkuNotAvailable|Capacity Restrictions|NotAvailableForSubscription|AllocationFailed|ZonalAllocationFailed/i.test(lastBody);
-    if (!retryable) {
+    const isQuota = /exceeding approved.*Cores quota|QuotaExceeded|OperationNotAllowed.*quota/i.test(lastBody);
+    const isCapacity = /SkuNotAvailable|Capacity Restrictions|NotAvailableForSubscription|AllocationFailed|ZonalAllocationFailed/i.test(lastBody);
+    if (isQuota && !quotaBody) quotaBody = lastBody;
+    attempts.push(`${size}: ${isQuota ? "no quota" : isCapacity ? "unavailable in region" : "error"}`);
+    if (!isQuota && !isCapacity) {
       throw new Error(`Failed to create VM [${res.status}]: ${lastBody}`);
     }
-    console.warn(`VM size ${size} unavailable in ${options.region}, trying next fallback`);
+    console.warn(
+      `VM size ${size} ${isQuota ? "has no quota" : "unavailable"} in ${options.region}, trying next fallback`,
+    );
   }
 
   if (!vmRes) {
+    // Prefer the quota error: it names the family and limit the admin must raise.
+    const detail = quotaBody || lastBody;
     throw new Error(
-      `Failed to create VM [409]: no available VM size in region '${options.region}' (tried ${candidateSizes.join(", ")}). Last Azure error: ${lastBody}`,
+      `Failed to create VM [409]: no usable VM size in region '${options.region}' (tried ${attempts.join("; ")}). Azure error: ${detail}`,
     );
   }
+
 
   const vmData = await vmRes.json();
   if (usedSize !== options.vmSize) {
