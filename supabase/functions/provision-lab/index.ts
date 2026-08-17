@@ -827,6 +827,8 @@ Deno.serve(async (req) => {
     return new Response(
       JSON.stringify({
         error: detailedMessage,
+        phase: failurePhase,
+
         lab_name: providerCtx.labName ?? null,
         owner: providerCtx.owner ?? null,
         region: providerCtx.region ?? null,
