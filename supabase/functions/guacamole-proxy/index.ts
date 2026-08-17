@@ -277,6 +277,27 @@ Deno.serve(async (req) => {
     const gatewaySettings = await loadGatewaySettings(supabase);
     const publicBase = publicBaseFor(guacBaseUrl, gatewaySettings);
 
+    // Log the resolved gateway for every session request so gateway/DNS/mixed-content errors are traceable.
+    const configuredPublicUrl = (gatewaySettings.public_base_url ?? "").trim();
+    const originOf = (u: string) => { try { return new URL(u).origin; } catch { return "invalid-url"; } };
+    const gatewayLog = {
+      action,
+      correlation_id: correlationId,
+      user: user.email ?? user.id,
+      internal_base: guacBaseUrl,
+      internal_origin: originOf(guacBaseUrl),
+      configured_public_base_url: configuredPublicUrl || null,
+      configured_public_origin: configuredPublicUrl ? originOf(configuredPublicUrl) : null,
+      configured_valid: configuredPublicUrl ? isUsablePublicBase(configuredPublicUrl) : null,
+      force_https: !!gatewaySettings.force_https,
+      resolved_public_base: publicBase,
+      resolved_public_origin: originOf(publicBase),
+      resolved_scheme: publicBase.startsWith("https://") ? "https" : "http",
+    };
+    console.log(`[guacamole-proxy][gateway] ${JSON.stringify(gatewayLog)}`);
+    timeline.attach({ labels: { gateway_origin: gatewayLog.resolved_public_origin, gateway_scheme: gatewayLog.resolved_scheme } });
+
+
     if (action === "create-session") {
       const { vm_id } = body;
       if (!vm_id) throw new Error("vm_id is required");
