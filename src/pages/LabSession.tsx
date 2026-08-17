@@ -805,14 +805,22 @@ export default function LabSession() {
                     try {
                       const doc = iframeRef.current?.contentDocument;
                       if (doc && (doc.body?.innerHTML === "" || doc.body?.childElementCount === 0)) {
+                        pushStep("Loading remote display", "failed", "Gateway returned a blank page.");
                         setIframeLoadFailed(true);
+                      } else {
+                        pushStep("Loading remote display", "success");
                       }
                     } catch {
                       // Cross-origin — iframe loaded successfully from remote server
+                      pushStep("Loading remote display", "success");
                       setIframeLoadFailed(false);
                     }
                   }}
-                  onError={() => setIframeLoadFailed(true)}
+                  onError={() => {
+                    pushStep("Loading remote display", "failed", "The gateway could not be reached.");
+                    setIframeLoadFailed(true);
+                  }}
+
                 />
               </>
               )
