@@ -135,6 +135,34 @@ function randomSuffix(len = 12): string {
   return Array.from(bytes, (b) => b.toString(36).padStart(2, "0")).join("").slice(0, len);
 }
 
+/**
+ * Admin-configurable public gateway (HTTPS endpoint or reverse proxy) used to
+ * build browser-facing URLs. Falls back to the internal Guacamole base URL.
+ */
+// deno-lint-ignore no-explicit-any
+async function loadGatewaySettings(supabase: any): Promise<{ public_base_url?: string; force_https?: boolean }> {
+  try {
+    const { data } = await supabase
+      .from("platform_settings").select("value").eq("key", "guacamole_gateway").maybeSingle();
+    return (data?.value ?? {}) as { public_base_url?: string; force_https?: boolean };
+  } catch {
+    return {};
+  }
+}
+
+function publicBaseFor(internalBase: string, gw: { public_base_url?: string; force_https?: boolean }): string {
+  const configured = (gw.public_base_url ?? "").trim();
+  let base = internalBase;
+  if (configured) {
+    base = configured.replace(/\/+$/, "");
+    // Keep the /guacamole context path if the operator omitted it but the internal base has it.
+    if (internalBase.endsWith("/guacamole") && !base.endsWith("/guacamole")) base = `${base}/guacamole`;
+  }
+  if (gw.force_https) base = base.replace(/^http:\/\//i, "https://");
+  return base;
+}
+
+
 
 /** Record a Guacamole session lifecycle event (start/reconnect/idle/stop). */
 // deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
