@@ -283,6 +283,30 @@ export default function LabSession() {
     return () => clearInterval(interval);
   }, [session.expiresAt]);
 
+  const mixedContentBlocked = !!guacamoleUrl && isMixedContent(guacamoleUrl);
+  const blockReason: BlockReason = !guacamoleUrl
+    ? null
+    : mixedContentBlocked
+      ? "mixed-content"
+      : iframeLoadFailed
+        ? "unreachable"
+        : null;
+
+  const openInNewTab = useCallback(() => {
+    if (!guacamoleUrl) return;
+    window.open(guacamoleUrl, "_blank", "noopener,noreferrer");
+  }, [guacamoleUrl]);
+
+  // Automatically open blocked sessions in a new tab when the user opted in
+  useEffect(() => {
+    if (!autoNewTab || !blockReason || !guacamoleUrl || autoOpenedRef.current) return;
+    autoOpenedRef.current = true;
+    window.open(guacamoleUrl, "_blank", "noopener,noreferrer");
+    toast({ title: "Session opened in a new tab", description: "Your preference is remembered for future labs." });
+  }, [autoNewTab, blockReason, guacamoleUrl]);
+
+  useEffect(() => { autoOpenedRef.current = false; }, [guacamoleUrl]);
+
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen();
