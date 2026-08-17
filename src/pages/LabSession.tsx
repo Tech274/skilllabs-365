@@ -144,6 +144,19 @@ export default function LabSession() {
 
   // Check for vm_id param to create a real Guacamole session
   const vmId = searchParams.get("vm_id");
+  // The route param is the lab template this session belongs to.
+  const labTemplateId = sessionId ?? null;
+
+  // Live session health (connected / reconnecting / idle / ended)
+  const health = useSessionHealth(vmId);
+  const displayHealth: SessionHealthSnapshot =
+    connectionState === "connecting"
+      ? { ...health, health: "reconnecting" }
+      : connectionState === "error" || connectionState === "disconnected"
+        ? { ...health, health: health.health === "none" ? "ended" : health.health }
+        : health.health === "none"
+          ? { ...health, health: "connected" }
+          : health;
 
   const createGuacSession = useCallback(async (targetVmId: string) => {
     pushStep("Requesting Guacamole session", "running");
