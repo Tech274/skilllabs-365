@@ -698,6 +698,7 @@ Deno.serve(async (req) => {
         region: azureRegion,
         vmSize: template.vm_size,
         osImage: template.os_image,
+        galleryImageId: (template as { gallery_image_id?: string | null }).gallery_image_id ?? null,
         adminUsername: azure.adminUsername,
         adminPassword: vmAdminPassword,
         subnetId: azure.subnetId,
