@@ -64,6 +64,7 @@ Deno.serve(async (req) => {
     // Fetch compute usage for East US (primary region)
     const regions = ["eastus", "centralindia"];
     const quotaData: Record<string, any> = {};
+    const availableFamilies: Record<string, any> = {};
 
     for (const region of regions) {
       const res = await fetch(
@@ -117,7 +118,7 @@ Deno.serve(async (req) => {
     }
 
     return new Response(
-      JSON.stringify({ quotas: quotaData, vm_status_counts: statusCounts }),
+      JSON.stringify({ quotas: quotaData, available_families: availableFamilies, vm_status_counts: statusCounts }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (error: unknown) {
