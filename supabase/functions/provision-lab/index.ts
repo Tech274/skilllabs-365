@@ -114,9 +114,11 @@ async function createAzureVM(
   // Wait for NIC provisioning
   await new Promise((resolve) => setTimeout(resolve, 5000));
 
-  // 2. Determine OS image reference
+  // 2. Determine OS image reference (custom gallery image wins over marketplace)
   const isWindows = options.osImage.toLowerCase().includes("windows");
-  const imageReference = isWindows
+  const imageReference = options.galleryImageId
+    ? { id: options.galleryImageId }
+    : isWindows
     ? {
         publisher: "MicrosoftWindowsServer",
         offer: "WindowsServer",
