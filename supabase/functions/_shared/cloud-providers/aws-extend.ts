@@ -128,7 +128,7 @@ export async function autoExtendAwsLabs(opts: {
           .maybeSingle()
         : { data: null };
 
-      const network = await ensureAwsNetwork(runtime, { region });
+      const network = await ensureAwsNetwork(runtime, region);
       const report = await validateLabNetwork({
         runtime,
         region,
