@@ -502,7 +502,10 @@ export default function LabSession() {
       } else {
         const address = vmRow.provider === "aws" ? vmRow.public_ip : vmRow.private_ip;
         pushStep("Checking VM status", "success", `Status: ${vmRow.status}${address ? ` · ${address}` : ""}`);
+        recordPhase(String(vmRow.status ?? "unknown"), address ? `address ${address}` : "no reachable address yet");
+        if (address) recordPhase("public IP ready", address);
         const ready = ["running", "ready", "active", "idle"].includes(String(vmRow.status ?? "").toLowerCase()) && !!address;
+
         if (!ready) {
           // Provisioning/starting is expected right after a launch — keep the
           // auto-retry loop armed instead of failing the whole page.
@@ -571,16 +574,19 @@ export default function LabSession() {
    * expires — a freshly started VM needs a minute before RDP/SSH answers.
    */
   useEffect(() => {
-    if (!autoRetryUntil) { setAutoRetryCountdown(null); return; }
+    if (!autoRetryUntil) { setAutoRetryCountdown(null); setNextRetryAt(null); return; }
     if (connectionState === "connected") {
       setAutoRetryUntil(null);
       setAutoRetryCountdown(null);
+      setNextRetryAt(null);
+      setRetryHint(null);
       return;
     }
-    if (retrying || connectionState === "connecting") { setAutoRetryCountdown(null); return; }
+    if (retrying) { setAutoRetryCountdown(null); return; }
     if (Date.now() >= autoRetryUntil) {
       setAutoRetryUntil(null);
       setAutoRetryCountdown(null);
+      setNextRetryAt(null);
       pushStep("Automatic reconnect", "failed", "Timed out — the lab never became reachable.");
       toast({
         title: "Auto-reconnect timed out",
@@ -590,8 +596,13 @@ export default function LabSession() {
       return;
     }
 
-    const delayMs = Math.min(30000, 5000 * (autoRetryAttempts + 1));
+    // Honour the gateway's Retry-After / backoff recommendation when present.
+    const baseMs = (retryHintRef.current?.seconds ?? 5) * 1000;
+    const multiplier = retryHintRef.current?.multiplier ?? 1;
+    const maxMs = (retryHintRef.current?.maxSeconds ?? 30) * 1000;
+    const delayMs = Math.min(maxMs, Math.round(baseMs * Math.pow(multiplier, autoRetryAttempts)) || 5000);
     setAutoRetryCountdown(Math.ceil(delayMs / 1000));
+    setNextRetryAt(Date.now() + delayMs);
     const tick = setInterval(() => {
       setAutoRetryCountdown((c) => (c === null ? null : Math.max(0, c - 1)));
     }, 1000);
@@ -603,6 +614,7 @@ export default function LabSession() {
 
     return () => { clearTimeout(timer); clearInterval(tick); };
   }, [autoRetryUntil, autoRetryAttempts, connectionState, retrying, pushStep]);
+
 
 
 
@@ -803,10 +815,35 @@ export default function LabSession() {
                 transition={{ duration: 2, repeat: Infinity, ease: "linear" }}
                 className="h-12 w-12 rounded-full border-2 border-primary/20 border-t-primary mb-6"
               />
-              <h2 className="text-lg font-semibold text-foreground mb-2">Connecting to Lab Session</h2>
-              <p className="text-sm text-muted-foreground mb-1">Establishing secure {session.protocol} connection...</p>
+              <h2 className="text-lg font-semibold text-foreground mb-2">
+                {retryHint ? "VM provisioning, retrying" : "Connecting to Lab Session"}
+              </h2>
+              <p className="text-sm text-muted-foreground mb-1">
+                {retryHint
+                  ? "The lab is still coming up. We'll reconnect automatically as soon as it's ready."
+                  : `Establishing secure ${session.protocol} connection...`}
+              </p>
+              {autoRetryUntil && (
+                <div className="mt-4 w-full max-w-md rounded-lg border border-primary/30 bg-primary/10 px-4 py-3 text-left">
+                  <p className="flex items-center gap-2 text-sm text-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                    Reconnect attempt {autoRetryAttempts + 1}
+                    {autoRetryCountdown !== null ? ` — next try in ${autoRetryCountdown}s` : " running…"}
+                  </p>
+                  {nextRetryAt && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Next retry at {new Date(nextRetryAt).toLocaleTimeString()} · giving up at{" "}
+                      {new Date(autoRetryUntil).toLocaleTimeString()}
+                    </p>
+                  )}
+                  {retryHint?.phase && (
+                    <p className="mt-1 text-xs text-muted-foreground">Backend phase: {retryHint.phase}</p>
+                  )}
+                </div>
+              )}
               {vmId && <ProvisioningTimeline vmId={vmId} className="mt-6 w-full max-w-md text-left" />}
               <p className="text-xs text-muted-foreground font-mono">{session.privateIp} · {session.region}</p>
+
               <div className="mt-8 space-y-2 text-xs text-muted-foreground">
                 <motion.div
                   initial={{ opacity: 0, x: -10 }}
@@ -1062,6 +1099,13 @@ export default function LabSession() {
                         onCaptureModeChange={updateCaptureMode}
                         recaptureAttempts={recaptureAttempts}
                         events={focusEvents}
+                        keyEvents={keyEvents}
+                        phaseTimeline={phaseTimeline}
+                        onCopyReport={copyDebugReport}
+                        onResetConnection={() => resetConnection(resetReason ?? "manual reset")}
+                        resetStatus={resetStatus}
+                        resetReason={resetReason}
+                        resetting={resettingConnection}
                         errors={[
                           ...(connectionError ? [connectionError] : []),
                           ...launchSteps.filter((s) => s.status === "failed" && s.message).map((s) => `${s.label}: ${s.message}`),
@@ -1072,6 +1116,7 @@ export default function LabSession() {
                       />
                     </div>
                   )}
+
                   <iframe
                     ref={iframeRef}
                     src={guacamoleUrl}
