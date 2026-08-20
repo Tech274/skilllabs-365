@@ -754,6 +754,18 @@ export default function LabSession() {
                   <p className="text-sm text-foreground break-words">{connectionError}</p>
                 </div>
               )}
+              {autoRetryUntil && (
+                <div className="mb-6 w-full max-w-md rounded-lg border border-primary/30 bg-primary/10 px-4 py-3 text-left">
+                  <p className="flex items-center gap-2 text-sm text-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                    Auto-reconnecting — attempt {autoRetryAttempts + 1}
+                    {autoRetryCountdown !== null ? ` in ${autoRetryCountdown}s` : "…"}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Giving up at {new Date(autoRetryUntil).toLocaleTimeString()}.
+                  </p>
+                </div>
+              )}
               <GuacSessionTimeline
                 vmId={vmId}
                 sessionId={dbSessionId}
@@ -763,12 +775,26 @@ export default function LabSession() {
                 onRetry={handleReconnect}
                 className="mb-6 w-full max-w-md"
               />
+              {vmId && <SessionAuditTrail vmId={vmId} className="mb-6 w-full max-w-md text-left" />}
               {vmId && <ProvisioningTimeline vmId={vmId} className="mb-6 w-full max-w-md text-left" />}
               {vmId && <AwsInstanceInsights vmId={vmId} className="mb-6 w-full max-w-md text-left" />}
               {vmId && <SessionCostReport vmId={vmId} sessionId={dbSessionId} className="mb-6 w-full max-w-md text-left" />}
-              <div className="flex gap-3">
+              <div className="flex flex-wrap justify-center gap-3">
                 <Button variant="outline" onClick={() => navigate("/labs")}>
                   Back to Labs
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    if (autoRetryUntil) {
+                      setAutoRetryUntil(null);
+                    } else {
+                      setAutoRetryAttempts(0);
+                      setAutoRetryUntil(Date.now() + AUTO_RETRY_WINDOW_MS);
+                    }
+                  }}
+                >
+                  {autoRetryUntil ? "Stop auto-reconnect" : "Auto-reconnect until ready"}
                 </Button>
                 <Button onClick={handleReconnect} disabled={retrying}>
                   {retrying
@@ -777,6 +803,7 @@ export default function LabSession() {
                   Retry Connection
                 </Button>
               </div>
+
 
             </motion.div>
           )}
