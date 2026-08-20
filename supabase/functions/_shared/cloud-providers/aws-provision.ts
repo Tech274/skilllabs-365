@@ -64,9 +64,10 @@ export async function provisionAwsLab(opts: {
   // Credentials first: this is where an expired AssumeRole surfaces, and the
   // helper refreshes automatically rather than failing mid-provision.
   const creds = await awsCredentials(runtime);
-  await trace.success(SOURCE, "resource-provider", `Using AWS provider "${runtime.displayName}" in ${region}`, {
+  await trace.success(SOURCE, "resource-provider", `Using AWS provider "${runtime.displayName}"`, {
     account_id: runtime.accountId,
-    region,
+    account_default_region: runtime.region,
+    template_region: template.region ?? null,
     credential_source: creds.source,
     credentials_expire_at: creds.expiresAt,
     role_arn: runtime.roleArn || null,
