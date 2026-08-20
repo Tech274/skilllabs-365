@@ -686,9 +686,28 @@ Deno.serve(async (req) => {
     const raw = error instanceof Error ? error.message : "Unknown error";
     const phase = azureFailurePhase(raw);
     const message = raw.startsWith("[") ? raw : `[${azureFailurePhaseLabel(phase)}] ${raw}`;
-    return new Response(JSON.stringify({ error: message, phase }), {
-      status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+
+    // Transient states (VM still provisioning / booting / no address yet /
+    // port not answering) are expected right after a launch or start: tell the
+    // client to schedule a reconnect instead of surfacing a hard failure.
+    const retryable = /provision|creating|pending|starting|booting|queued|not running|no reachable ip|no public ip|not reachable|connection refused|finished booting/i
+      .test(raw);
+    const retryAfterSeconds = retryable ? 15 : 0;
+    const body: Record<string, unknown> = { error: message, phase, retryable };
+    if (retryable) {
+      body.retry_after_seconds = retryAfterSeconds;
+      body.backoff = { initial_seconds: 15, max_seconds: 30, multiplier: 1.5, max_total_seconds: 300 };
+    }
+
+    return new Response(JSON.stringify(body), {
+      status: 400,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "application/json",
+        ...(retryable ? { "Retry-After": String(retryAfterSeconds) } : {}),
+      },
     });
+
 
   } finally {
     // Always revoke the admin token after the request completes
