@@ -34,10 +34,15 @@ import { SessionCostReport } from "@/components/SessionCostReport";
 import { SessionHealthBadge, useSessionHealth, type SessionHealthSnapshot } from "@/components/SessionHealthBadge";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import { SessionAuditTrail } from "@/components/SessionAuditTrail";
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
 
+/** How long the automatic reconnect loop keeps retrying after a Start. */
+const AUTO_RETRY_WINDOW_MS = 5 * 60 * 1000;
+
 const SESSION_STORE_PREFIX = "guac.session.";
+
 const NEW_TAB_PREF_PREFIX = "guac.autoNewTab.";
 
 interface PersistedSession {
@@ -115,8 +120,13 @@ export default function LabSession() {
   const [restoredSession, setRestoredSession] = useState(false);
   const [launchSteps, setLaunchSteps] = useState<GuacLaunchStep[]>([]);
   const [retrying, setRetrying] = useState(false);
+  const [autoRetryUntil, setAutoRetryUntil] = useState<number | null>(null);
+  const [autoRetryAttempts, setAutoRetryAttempts] = useState(0);
+  const [autoRetryCountdown, setAutoRetryCountdown] = useState<number | null>(null);
+  const reconnectRef = useRef<(() => Promise<void>) | null>(null);
   const attemptRef = useRef(1);
   const autoOpenedRef = useRef(false);
+
   const [idleWarningMinutes, setIdleWarningMinutes] = useState(0);
   const iframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
@@ -149,8 +159,15 @@ export default function LabSession() {
 
   // Check for vm_id param to create a real Guacamole session
   const vmId = searchParams.get("vm_id");
+  // Opened right after a Start: keep retrying the connection until it succeeds.
+  const awaitReady = searchParams.get("await_ready") === "1";
   // The route param is the lab template this session belongs to.
   const labTemplateId = sessionId ?? null;
+
+  useEffect(() => {
+    if (awaitReady) setAutoRetryUntil(Date.now() + AUTO_RETRY_WINDOW_MS);
+  }, [awaitReady]);
+
 
   // Live session health (connected / reconnecting / idle / ended)
   const health = useSessionHealth(vmId);
@@ -440,6 +457,49 @@ export default function LabSession() {
     }
   };
 
+  reconnectRef.current = handleReconnect;
+
+  /**
+   * Automatic reconnect loop: after a Start (or when the user arms it), keep
+   * retrying the remote session with backoff until it connects or the window
+   * expires — a freshly started VM needs a minute before RDP/SSH answers.
+   */
+  useEffect(() => {
+    if (!autoRetryUntil) { setAutoRetryCountdown(null); return; }
+    if (connectionState === "connected") {
+      setAutoRetryUntil(null);
+      setAutoRetryCountdown(null);
+      return;
+    }
+    if (retrying || connectionState === "connecting") { setAutoRetryCountdown(null); return; }
+    if (Date.now() >= autoRetryUntil) {
+      setAutoRetryUntil(null);
+      setAutoRetryCountdown(null);
+      pushStep("Automatic reconnect", "failed", "Timed out — the lab never became reachable.");
+      toast({
+        title: "Auto-reconnect timed out",
+        description: "The lab did not become reachable in time. Check the session audit trail below.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const delayMs = Math.min(30000, 5000 * (autoRetryAttempts + 1));
+    setAutoRetryCountdown(Math.ceil(delayMs / 1000));
+    const tick = setInterval(() => {
+      setAutoRetryCountdown((c) => (c === null ? null : Math.max(0, c - 1)));
+    }, 1000);
+    const timer = setTimeout(() => {
+      setAutoRetryAttempts((n) => n + 1);
+      pushStep("Automatic reconnect", "running", `Attempt ${autoRetryAttempts + 1}`);
+      reconnectRef.current?.();
+    }, delayMs);
+
+    return () => { clearTimeout(timer); clearInterval(tick); };
+  }, [autoRetryUntil, autoRetryAttempts, connectionState, retrying, pushStep]);
+
+
+
 
   const handleClipboardSync = () => {
     toast({ title: "Clipboard synced", description: "Clipboard content sent to remote session." });
@@ -694,6 +754,18 @@ export default function LabSession() {
                   <p className="text-sm text-foreground break-words">{connectionError}</p>
                 </div>
               )}
+              {autoRetryUntil && (
+                <div className="mb-6 w-full max-w-md rounded-lg border border-primary/30 bg-primary/10 px-4 py-3 text-left">
+                  <p className="flex items-center gap-2 text-sm text-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                    Auto-reconnecting — attempt {autoRetryAttempts + 1}
+                    {autoRetryCountdown !== null ? ` in ${autoRetryCountdown}s` : "…"}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Giving up at {new Date(autoRetryUntil).toLocaleTimeString()}.
+                  </p>
+                </div>
+              )}
               <GuacSessionTimeline
                 vmId={vmId}
                 sessionId={dbSessionId}
@@ -703,12 +775,26 @@ export default function LabSession() {
                 onRetry={handleReconnect}
                 className="mb-6 w-full max-w-md"
               />
+              {vmId && <SessionAuditTrail vmId={vmId} className="mb-6 w-full max-w-md text-left" />}
               {vmId && <ProvisioningTimeline vmId={vmId} className="mb-6 w-full max-w-md text-left" />}
               {vmId && <AwsInstanceInsights vmId={vmId} className="mb-6 w-full max-w-md text-left" />}
               {vmId && <SessionCostReport vmId={vmId} sessionId={dbSessionId} className="mb-6 w-full max-w-md text-left" />}
-              <div className="flex gap-3">
+              <div className="flex flex-wrap justify-center gap-3">
                 <Button variant="outline" onClick={() => navigate("/labs")}>
                   Back to Labs
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    if (autoRetryUntil) {
+                      setAutoRetryUntil(null);
+                    } else {
+                      setAutoRetryAttempts(0);
+                      setAutoRetryUntil(Date.now() + AUTO_RETRY_WINDOW_MS);
+                    }
+                  }}
+                >
+                  {autoRetryUntil ? "Stop auto-reconnect" : "Auto-reconnect until ready"}
                 </Button>
                 <Button onClick={handleReconnect} disabled={retrying}>
                   {retrying
@@ -717,6 +803,7 @@ export default function LabSession() {
                   Retry Connection
                 </Button>
               </div>
+
 
             </motion.div>
           )}

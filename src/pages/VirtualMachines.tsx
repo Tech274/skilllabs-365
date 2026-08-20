@@ -3,7 +3,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useState, useEffect, useCallback } from "react";
-import { Search, RotateCcw, StopCircle, Trash2, ExternalLink, Loader2, CheckSquare, Square, X, Server, PlugZap, Play } from "lucide-react";
+import { Search, RotateCcw, StopCircle, Trash2, ExternalLink, Loader2, CheckSquare, Square, X, Server, PlugZap, Play, CheckCircle2, Clock } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import type { VMStatus } from "@/lib/types";
@@ -86,13 +86,27 @@ function tagSummary(vm: VMRow): string {
 }
 
 
+/** The address Guacamole would dial: AWS needs a public IP, Azure uses the private one. */
+function reachableAddress(vm: VMRow): string | null {
+  return (vm.provider ?? "azure") === "aws" ? vm.public_ip : (vm.private_ip || vm.public_ip);
+}
+
+/** A VM is connectable only once it reports running/idle AND its address is captured. */
+function isAddressReady(vm: VMRow): boolean {
+  return !!reachableAddress(vm);
+}
+
+function canConnect(vm: VMRow): boolean {
+  return !!vm.lab_template_id && ["running", "idle"].includes(vm.status) && isAddressReady(vm);
+}
+
 /** Human-readable reason why the Connect action is unavailable for a VM. */
 function connectBlockedReason(vm: VMRow): string {
   if (!vm.lab_template_id) return "No lab template is linked to this VM, so there is no session to open.";
   switch (vm.status) {
     case "provisioning":
     case "starting":
-      return "VM is still starting up — Connect becomes available once it reports running.";
+      return "VM is still starting up — Connect becomes available once it reports running and its address is captured.";
     case "stopped":
     case "deallocated":
       return "VM is stopped/deallocated. Start it again before connecting.";
@@ -103,9 +117,15 @@ function connectBlockedReason(vm: VMRow): string {
     case "failed":
       return "VM provisioning failed — check the provisioning timeline for the error.";
     default:
+      if (["running", "idle"].includes(vm.status) && !isAddressReady(vm)) {
+        return (vm.provider ?? "azure") === "aws"
+          ? "Waiting for the public IP — an EC2 instance gets a new address after each start. Connect unlocks as soon as it is captured."
+          : "Waiting for the VM's private IP to be captured. Connect unlocks as soon as it is available.";
+      }
       return `VM must be running or idle to connect (currently ${vm.status}).`;
   }
 }
+
 
 export default function VirtualMachines() {
   const [search, setSearch] = useState('');
@@ -209,9 +229,15 @@ export default function VirtualMachines() {
     const ok = await startOne(vm);
     toast(
       ok
-        ? { title: "VM Starting", description: `VM ${vmId.slice(0, 8)}… is powering on.` }
+        ? {
+            title: "VM Starting",
+            description: vm.lab_template_id
+              ? `VM ${vmId.slice(0, 8)}… is powering on. Use “Connect when ready” to auto-retry the session until it comes up.`
+              : `VM ${vmId.slice(0, 8)}… is powering on.`,
+          }
         : { title: "Failed to start VM", description: "See the start progress panel for details.", variant: "destructive" },
     );
+
     setActionLoading(null);
     fetchVMs();
   };
@@ -650,11 +676,34 @@ export default function VirtualMachines() {
                       <td className="px-5 py-3 text-muted-foreground">{vm.labName}</td>
                       <td className="px-5 py-3 text-muted-foreground">{vm.region}</td>
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground">
-                        <div className="flex flex-col">
-                          <span>{vm.public_ip || vm.private_ip || "—"}</span>
+                        <div className="flex flex-col gap-1">
+                          <span>{reachableAddress(vm) || vm.public_ip || vm.private_ip || "—"}</span>
                           {vm.public_ip && vm.private_ip && <span className="text-[10px] opacity-70">{vm.private_ip} internal</span>}
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              {isAddressReady(vm) ? (
+                                <span className="inline-flex w-fit cursor-help items-center gap-1 rounded-full border border-success/30 bg-success/10 px-1.5 py-0.5 text-[10px] font-sans font-medium text-success">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  {(vm.provider ?? "azure") === "aws" ? "Public IP ready" : "Address ready"}
+                                </span>
+                              ) : (
+                                <span className="inline-flex w-fit cursor-help items-center gap-1 rounded-full border border-warning/30 bg-warning/10 px-1.5 py-0.5 text-[10px] font-sans font-medium text-warning">
+                                  <Clock className="h-3 w-3" />
+                                  {(vm.provider ?? "azure") === "aws" ? "Awaiting public IP" : "Awaiting address"}
+                                </span>
+                              )}
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-[240px] text-xs">
+                              {isAddressReady(vm)
+                                ? `Guacamole will dial ${reachableAddress(vm)}.`
+                                : (vm.provider ?? "azure") === "aws"
+                                  ? "EC2 assigns a new public IP on every start — Connect stays disabled until it is captured."
+                                  : "No reachable IP recorded for this VM yet."}
+                            </TooltipContent>
+                          </Tooltip>
                         </div>
                       </td>
+
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground">
                         <div className="flex flex-col">
                           <span>{vm.vm_size}</span>
@@ -683,7 +732,7 @@ export default function VirtualMachines() {
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground">{vm.idle_minutes > 0 ? `${vm.idle_minutes}m` : '—'}</td>
                       <td className="px-5 py-3">
                         <div className="flex gap-1">
-                          {vm.lab_template_id && ['running', 'idle'].includes(vm.status) ? (
+                          {canConnect(vm) ? (
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <Link
@@ -694,6 +743,20 @@ export default function VirtualMachines() {
                                 </Link>
                               </TooltipTrigger>
                               <TooltipContent>Open the Guacamole session for this VM</TooltipContent>
+                            </Tooltip>
+                          ) : vm.lab_template_id && ['provisioning', 'starting', 'running', 'idle'].includes(vm.status) ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Link
+                                  to={`/labs/session/${vm.lab_template_id}?vm_id=${vm.id}&await_ready=1`}
+                                  className="inline-flex items-center gap-1 rounded border border-warning/30 bg-warning/10 px-2 py-1 text-[11px] font-medium text-warning hover:bg-warning/20 transition-colors"
+                                >
+                                  <Clock className="h-3.5 w-3.5" /> Connect when ready
+                                </Link>
+                              </TooltipTrigger>
+                              <TooltipContent className="max-w-[240px]">
+                                {`${connectBlockedReason(vm)} Opening this keeps retrying automatically until the session comes up.`}
+                              </TooltipContent>
                             </Tooltip>
                           ) : (
                             <Tooltip>
@@ -710,6 +773,7 @@ export default function VirtualMachines() {
                               </TooltipContent>
                             </Tooltip>
                           )}
+
                           {['stopped', 'deallocated', 'expired'].includes(vm.status) && (
                             <Tooltip>
                               <TooltipTrigger asChild>

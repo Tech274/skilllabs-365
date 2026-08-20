@@ -4,6 +4,7 @@ import { correlationHeaders, correlationIdFrom, ProvisioningTimeline } from "../
 import { claimIdempotency, completeIdempotency, idempotencyKeyFrom, releaseIdempotency } from "../_shared/idempotency.ts";
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
 import { azureFailurePhase, azureFailurePhaseLabel } from "../_shared/vm-state.ts";
+import { checkConnectivity } from "../_shared/connectivity-check.ts";
 
 const SOURCE = "guacamole-proxy";
 
@@ -229,6 +230,31 @@ async function logSessionEvent(supabase: any, sessionId: string, eventType: stri
   }
 }
 
+/** RFC1918 / link-local addresses are unreachable from the edge runtime. */
+function isPrivateAddress(host: string): boolean {
+  return /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
+}
+
+/**
+ * Retire every active session pointing at a VM that can no longer be reached,
+ * and leave an auditable trail (disconnect reason + session event) so the RDP
+ * screen can explain exactly why the previous session was not reused.
+ */
+// deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
+async function retireStaleSessions(supabase: any, vmId: string, reason: string, detail: Record<string, unknown>) {
+  const endedAt = new Date().toISOString();
+  const { data: stale } = await supabase
+    .from("sessions").select("id").eq("vm_id", vmId).eq("status", "active");
+  await supabase.from("sessions")
+    .update({ status: "ended", ended_at: endedAt, disconnect_reason: reason })
+    .eq("vm_id", vmId).eq("status", "active");
+  for (const s of stale ?? []) {
+    await logSessionEvent(supabase, s.id, "session_end", { reason, ended_at: endedAt, ...detail });
+  }
+  return (stale ?? []).length;
+}
+
+
 Deno.serve(async (req) => {
   const corsHeaders = corsHeadersFor(req);
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -325,17 +351,50 @@ Deno.serve(async (req) => {
       if (!targetHost || !poweredOn) {
         // The VM was stopped/deallocated (or has not booted): any session still
         // marked active points at a dead address, so retire it before failing.
-        await supabase.from("sessions")
-          .update({ status: "ended", ended_at: new Date().toISOString(), disconnect_reason: "vm_not_reachable" })
-          .eq("vm_id", vm_id).eq("status", "active");
-        throw new Error(
-          !poweredOn
-            ? `This lab is currently ${vm.status ?? "not running"}. Start the VM from the Virtual Machines page, wait until it reports running, then connect again.`
-            : vm.provider === "aws"
-              ? "This AWS instance has no public IP right now (it was likely just restarted). Wait for it to report running, then reconnect."
-              : "This VM has no reachable IP address yet. Wait for provisioning to finish and reconnect.",
+        const retired = await retireStaleSessions(
+          supabase,
+          vm_id,
+          !poweredOn ? "vm_not_running" : "vm_address_missing",
+          { vm_status: vm.status ?? null, provider: vm.provider ?? "azure", correlation_id: correlationId },
         );
+        const why = !poweredOn
+          ? `This lab is currently ${vm.status ?? "not running"}. Start the VM from the Virtual Machines page, wait until it reports running, then connect again.`
+          : vm.provider === "aws"
+            ? "This AWS instance has no public IP right now (it was likely just restarted). Wait for it to report running, then reconnect."
+            : "This VM has no reachable IP address yet. Wait for provisioning to finish and reconnect.";
+        await timeline.failed(SOURCE, "guacamole-connect", why, {
+          vm_status: vm.status ?? null, retired_sessions: retired, target_host: targetHost,
+        });
+        throw new Error(why);
       }
+
+      // Reachability precheck: confirm the target port actually answers before
+      // building a Guacamole connection, so a dead address fails with an exact
+      // reason instead of an opaque "server closed the connection" overlay.
+      const wantsSsh = labTemplateProtocol(vm) === "ssh";
+      const probePort = wantsSsh ? 22 : 3389;
+      if (isPrivateAddress(targetHost)) {
+        await timeline.skipped(SOURCE, "reachability-precheck",
+          `Skipped — ${targetHost}:${probePort} is a private address only reachable from inside the lab network`,
+          { host: targetHost, port: probePort });
+      } else {
+        const probe = await checkConnectivity(targetHost, wantsSsh ? "linux" : "windows", 5000);
+        if (probe.reachable) {
+          await timeline.success(SOURCE, "reachability-precheck",
+            `${targetHost}:${probePort} answered in ${probe.latency_ms}ms`, { ...probe });
+        } else {
+          const retired = await retireStaleSessions(supabase, vm_id, "target_unreachable", {
+            host: targetHost, port: probePort, error: probe.error ?? null, correlation_id: correlationId,
+          });
+          const why =
+            `The lab address ${targetHost}:${probePort} (${wantsSsh ? "SSH" : "RDP"}) is not reachable from the gateway: ` +
+            `${probe.error ?? "connection refused"}. Check that the VM finished booting and that its security group / NSG ` +
+            `allows inbound ${probePort} from the Guacamole gateway.`;
+          await timeline.failed(SOURCE, "reachability-precheck", why, { ...probe, retired_sessions: retired });
+          throw new Error(why);
+        }
+      }
+
 
       if (vm.user_id !== user.id && !(await isAdmin())) {
         return new Response(JSON.stringify({ error: "Forbidden" }), {
