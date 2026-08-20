@@ -86,13 +86,27 @@ function tagSummary(vm: VMRow): string {
 }
 
 
+/** The address Guacamole would dial: AWS needs a public IP, Azure uses the private one. */
+function reachableAddress(vm: VMRow): string | null {
+  return (vm.provider ?? "azure") === "aws" ? vm.public_ip : (vm.private_ip || vm.public_ip);
+}
+
+/** A VM is connectable only once it reports running/idle AND its address is captured. */
+function isAddressReady(vm: VMRow): boolean {
+  return !!reachableAddress(vm);
+}
+
+function canConnect(vm: VMRow): boolean {
+  return !!vm.lab_template_id && ["running", "idle"].includes(vm.status) && isAddressReady(vm);
+}
+
 /** Human-readable reason why the Connect action is unavailable for a VM. */
 function connectBlockedReason(vm: VMRow): string {
   if (!vm.lab_template_id) return "No lab template is linked to this VM, so there is no session to open.";
   switch (vm.status) {
     case "provisioning":
     case "starting":
-      return "VM is still starting up — Connect becomes available once it reports running.";
+      return "VM is still starting up — Connect becomes available once it reports running and its address is captured.";
     case "stopped":
     case "deallocated":
       return "VM is stopped/deallocated. Start it again before connecting.";
@@ -103,9 +117,15 @@ function connectBlockedReason(vm: VMRow): string {
     case "failed":
       return "VM provisioning failed — check the provisioning timeline for the error.";
     default:
+      if (["running", "idle"].includes(vm.status) && !isAddressReady(vm)) {
+        return (vm.provider ?? "azure") === "aws"
+          ? "Waiting for the public IP — an EC2 instance gets a new address after each start. Connect unlocks as soon as it is captured."
+          : "Waiting for the VM's private IP to be captured. Connect unlocks as soon as it is available.";
+      }
       return `VM must be running or idle to connect (currently ${vm.status}).`;
   }
 }
+
 
 export default function VirtualMachines() {
   const [search, setSearch] = useState('');
