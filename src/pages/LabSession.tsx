@@ -34,10 +34,15 @@ import { SessionCostReport } from "@/components/SessionCostReport";
 import { SessionHealthBadge, useSessionHealth, type SessionHealthSnapshot } from "@/components/SessionHealthBadge";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import { SessionAuditTrail } from "@/components/SessionAuditTrail";
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
 
+/** How long the automatic reconnect loop keeps retrying after a Start. */
+const AUTO_RETRY_WINDOW_MS = 5 * 60 * 1000;
+
 const SESSION_STORE_PREFIX = "guac.session.";
+
 const NEW_TAB_PREF_PREFIX = "guac.autoNewTab.";
 
 interface PersistedSession {
