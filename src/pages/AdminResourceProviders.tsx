@@ -121,6 +121,9 @@ export default function AdminResourceProviders() {
   const [deleteTarget, setDeleteTarget] = useState<ProviderAccount | null>(null);
   const [subnets, setSubnets] = useState<SubnetOption[]>([]);
   const [loadingSubnets, setLoadingSubnets] = useState(false);
+  const [checkingSubnet, setCheckingSubnet] = useState(false);
+  const [subnetReadiness, setSubnetReadiness] = useState<SubnetReadiness | null>(null);
+
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
   const call = async (payload: Record<string, unknown>) => {
@@ -226,6 +229,23 @@ export default function AdminResourceProviders() {
     }
     setLoadingSubnets(false);
   };
+
+  const checkSubnetReadiness = async () => {
+    if (!form.id) {
+      toast({ title: "Save the account first", description: "Permissions are checked with this account's credentials.", variant: "destructive" });
+      return;
+    }
+    setCheckingSubnet(true);
+    try {
+      const data = await call({ action: "check_subnet_readiness", id: form.id });
+      setSubnetReadiness(data.readiness as SubnetReadiness);
+    } catch (e) {
+      setSubnetReadiness(null);
+      toast({ title: "Readiness check failed", description: (e as Error).message, variant: "destructive" });
+    }
+    setCheckingSubnet(false);
+  };
+
 
   const validate = () => {
     const errors: Record<string, string> = {};
