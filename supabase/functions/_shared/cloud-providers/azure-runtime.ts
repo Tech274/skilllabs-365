@@ -274,8 +274,18 @@ export async function ensureAzureSubnet(
   } catch { /* non-fatal: provisioning can continue with the resolved id */ }
 
   runtime.subnetId = subnetId;
-  return { subnetId, created, source: created ? "created" : "discovered" };
+  return {
+    subnetId,
+    created,
+    source: created ? "created" : "discovered",
+    vnetId: vnetIdFromSubnetId(subnetId),
+    resourceGroup: resourceGroupFromId(subnetId) ?? (networkDefaults.resourceGroup || runtime.resourceGroup),
+    region,
+    startedAt,
+    resolvedAt: new Date().toISOString(),
+  };
 }
+
 
 /** Azure RBAC permission blocks returned by the Authorization permissions API. */
 export interface AzurePermissionBlock {
