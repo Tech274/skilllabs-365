@@ -457,6 +457,59 @@ export default function VirtualMachines() {
                 {selectedIds.size} VM{selectedIds.size > 1 ? "s" : ""} selected
               </span>
               <div className="flex-1" />
+              <AlertDialog open={showBulkStartConfirm} onOpenChange={setShowBulkStartConfirm}>
+                <AlertDialogTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 text-success border-success/30 hover:bg-success/10"
+                    disabled={bulkLoading || bulkStarting || startableSelected.length === 0}
+                  >
+                    {bulkStarting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                    Start {startableSelected.length > 0 ? startableSelected.length : ""} Stopped
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Start {startBatch.length} lab{startBatch.length > 1 ? "s" : ""}?</AlertDialogTitle>
+                    <AlertDialogDescription asChild>
+                      <div className="space-y-2 text-sm">
+                        <p>
+                          Powering these labs back on resumes cloud billing immediately. At most{" "}
+                          <span className="font-medium text-foreground">{MAX_CONCURRENT_STARTS}</span> start at a time,
+                          and a single click is capped at{" "}
+                          <span className="font-medium text-foreground">{MAX_BULK_START}</span> labs.
+                        </p>
+                        {startableSelected.length > MAX_BULK_START && (
+                          <p className="text-warning">
+                            {startableSelected.length} stopped labs are selected — only the first {MAX_BULK_START} will start.
+                          </p>
+                        )}
+                        {estimatedHourly > 0 && (
+                          <p>
+                            Estimated combined run rate:{" "}
+                            <span className="font-mono text-foreground">USD {estimatedHourly.toFixed(3)}/hr</span>
+                          </p>
+                        )}
+                        <ul className="max-h-40 overflow-y-auto rounded border border-border bg-muted/30 p-2 text-xs font-mono">
+                          {startBatch.map((vm) => (
+                            <li key={vm.id} className="flex justify-between gap-3">
+                              <span>{vm.labName || vm.id.slice(0, 8)}</span>
+                              <span className="text-muted-foreground">{(vm.provider ?? "azure").toUpperCase()} · {vm.region}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => runBulkStart(startBatch)}>
+                      Start {startBatch.length} lab{startBatch.length > 1 ? "s" : ""}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
               <Button
                 variant="outline"
                 size="sm"
@@ -499,6 +552,58 @@ export default function VirtualMachines() {
               <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setSelectedIds(new Set())}>
                 <X className="h-3.5 w-3.5" />
               </Button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Live start progress */}
+        <AnimatePresence>
+          {startProgressList.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              className="rounded-xl border border-border bg-card p-4 space-y-3"
+            >
+              <div className="flex items-center gap-2">
+                <Play className="h-4 w-4 text-success" />
+                <p className="text-sm font-medium text-foreground">Start progress</p>
+                {startsInFlight && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+                <div className="flex-1" />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 text-xs"
+                  disabled={startsInFlight}
+                  onClick={() => setStartProgress({})}
+                >
+                  Clear
+                </Button>
+              </div>
+              <div className="space-y-1.5">
+                {startProgressList.map((p) => (
+                  <div key={p.vmId} className="flex items-center gap-3 rounded border border-border/60 px-3 py-2 text-xs">
+                    <span className="font-medium text-foreground truncate max-w-[180px]">{p.label}</span>
+                    <span className="font-mono text-muted-foreground">{p.provider.toUpperCase()} · {p.region}</span>
+                    <div className="flex-1" />
+                    {p.message && <span className="text-muted-foreground truncate max-w-[280px]">{p.message}</span>}
+                    <span
+                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium capitalize ${
+                        p.phase === "running"
+                          ? "bg-success/10 text-success"
+                          : p.phase === "failed"
+                          ? "bg-destructive/10 text-destructive"
+                          : p.phase === "starting"
+                          ? "bg-primary/10 text-primary"
+                          : "bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      {(p.phase === "queued" || p.phase === "starting") && <Loader2 className="h-3 w-3 animate-spin" />}
+                      {p.phase}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
