@@ -247,7 +247,7 @@ export default function AdminResourceProviders() {
     return Object.keys(errors).length === 0;
   };
 
-  const openCreate = () => { setForm({ ...emptyForm, config: { vm_auth_mode: "password" }, credentials: {} }); setSubnets([]); setFormErrors({}); setDialogOpen(true); };
+  const openCreate = () => { setForm({ ...emptyForm, config: { vm_auth_mode: "password" }, credentials: {} }); setSubnets([]); setAwsNet(null); setFormErrors({}); setDialogOpen(true); };
 
   const openEdit = (a: ProviderAccount) => {
     setForm({
