@@ -3,7 +3,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useState, useEffect, useCallback } from "react";
-import { Search, RotateCcw, StopCircle, Trash2, ExternalLink, Loader2, CheckSquare, Square, X, Server, PlugZap } from "lucide-react";
+import { Search, RotateCcw, StopCircle, Trash2, ExternalLink, Loader2, CheckSquare, Square, X, Server, PlugZap, Play } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import type { VMStatus } from "@/lib/types";
@@ -135,6 +135,22 @@ export default function VirtualMachines() {
       toast({ title: "VM Stopped", description: `VM ${vmId.slice(0, 8)}… is being deallocated.` });
     } catch (err: any) {
       toast({ title: "Failed to stop VM", description: err.message, variant: "destructive" });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleStartVM = async (vmId: string) => {
+    setActionLoading(vmId);
+    try {
+      const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
+        body: { action: "start-vm", vm_id: vmId },
+      });
+      if (error || data?.error) throw new Error(await readFunctionError(error, data));
+      toast({ title: "VM Starting", description: `VM ${vmId.slice(0, 8)}… is powering on. Connect once it reports running.` });
+      fetchVMs();
+    } catch (err: any) {
+      toast({ title: "Failed to start VM", description: err.message, variant: "destructive" });
     } finally {
       setActionLoading(null);
     }
@@ -449,6 +465,22 @@ export default function VirtualMachines() {
                               <TooltipContent className="max-w-[240px]">
                                 {connectBlockedReason(vm)}
                               </TooltipContent>
+                            </Tooltip>
+                          )}
+                          {['stopped', 'deallocated', 'expired'].includes(vm.status) && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button
+                                  className="inline-flex items-center gap-1 rounded border border-success/30 bg-success/10 px-2 py-1 text-[11px] font-medium text-success hover:bg-success/20 transition-colors disabled:opacity-40"
+                                  disabled={actionLoading === vm.id}
+                                  onClick={() => handleStartVM(vm.id)}
+                                >
+                                  {actionLoading === vm.id
+                                    ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    : <Play className="h-3.5 w-3.5" />} Start
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent>Power this VM back on</TooltipContent>
                             </Tooltip>
                           )}
                           <button
