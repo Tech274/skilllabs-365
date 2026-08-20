@@ -139,6 +139,7 @@ interface ProviderAccount {
   status: string;
   is_default: boolean;
   default_region: string | null;
+  readiness?: { ready: boolean; missing: { field: string; label: string }[] } | null;
 }
 
 interface InstructorProfile {
@@ -170,6 +171,9 @@ export default function LabManagement() {
 
   // Every template must point at a Resource Provider account — provisioning is blocked otherwise.
   const [providerAccounts, setProviderAccounts] = useState<ProviderAccount[]>([]);
+  const [accountsLoading, setAccountsLoading] = useState(true);
+  const [accountsError, setAccountsError] = useState<string | null>(null);
+  const [seedingAws, setSeedingAws] = useState(false);
 
   // Compute Image Gallery images available on the selected Azure account.
   const [galleryImages, setGalleryImages] = useState<GalleryImageOption[]>([]);
@@ -258,16 +262,75 @@ export default function LabManagement() {
 
 
   const fetchProviderAccounts = async () => {
-    const { data } = await supabase.functions.invoke<{ accounts: ProviderAccount[] }>("cloud-provider-accounts", {
-      body: { action: "list" },
-    });
-    setProviderAccounts(
-      (data?.accounts ?? []).filter(a => (a.provider === "azure" || a.provider === "aws") && a.status === "active"),
-    );
+    setAccountsLoading(true);
+    setAccountsError(null);
+    try {
+      const { data, error } = await supabase.functions.invoke("cloud-provider-accounts", { body: { action: "list" } });
+      if (error || (data as any)?.error) throw new Error(await readFunctionError(error, data));
+      // Keep every account (including disabled / incomplete ones) so the picker can explain gaps.
+      setProviderAccounts(((data as any)?.accounts ?? []).filter(
+        (a: ProviderAccount) => a.provider === "azure" || a.provider === "aws",
+      ));
+    } catch (err: any) {
+      setProviderAccounts([]);
+      setAccountsError(err.message || "Failed to load resource provider accounts");
+    } finally {
+      setAccountsLoading(false);
+    }
   };
 
-  // Only accounts for the selected cloud can back this template.
-  const accountsForProvider = providerAccounts.filter(a => a.provider === form.provider);
+  // Only active accounts for the selected cloud can back this template.
+  const providerScoped = providerAccounts.filter(a => a.provider === form.provider);
+  const accountsForProvider = providerScoped.filter(a => a.status === "active" && a.readiness?.ready !== false);
+
+  /** Explain precisely why the account picker has nothing to offer for the selected cloud. */
+  const providerUnavailableReason = (): { title: string; detail: string; fixes: string[] } | null => {
+    if (accountsLoading || accountsForProvider.length > 0) return null;
+    const cloud = form.provider === "aws" ? "AWS" : "Azure";
+    if (accountsError) {
+      return {
+        title: `Couldn't load ${cloud} accounts`,
+        detail: accountsError,
+        fixes: ["Only admins can list resource providers — sign in with an admin account.", "Retry the load with the refresh action below."],
+      };
+    }
+    if (providerScoped.length === 0) {
+      return {
+        title: `No ${cloud} accounts registered`,
+        detail: `There is no ${cloud} resource provider account on this platform yet, so no template can target ${cloud}.`,
+        fixes: [`Go to Admin → Resource Providers and add a ${cloud} account.`,
+                form.provider === "aws"
+                  ? "AWS needs an Access Key ID, Secret Access Key, default Role ARN and a default region."
+                  : "Azure needs tenant/client/subscription IDs plus a subnet."],
+      };
+    }
+    const disabled = providerScoped.filter(a => a.status !== "active");
+    const incomplete = providerScoped.filter(a => a.status === "active" && a.readiness?.ready === false);
+    if (incomplete.length > 0) {
+      const missing = Array.from(new Set(incomplete.flatMap(a => (a.readiness?.missing ?? []).map(m => m.label))));
+      const regionGap = missing.some(m => /region/i.test(m));
+      return {
+        title: `${cloud} account is not ready`,
+        detail: `${incomplete.map(a => a.display_name).join(", ")} ${incomplete.length === 1 ? "is" : "are"} missing required configuration: ${missing.join(", ") || "unknown fields"}.`,
+        fixes: [
+          "Open Admin → Resource Providers and complete the highlighted fields.",
+          regionGap ? "Set a default region (for example us-east-1) — templates cannot resolve a launch region without it." : "Run “Test connection” to confirm the credentials have the required permissions.",
+        ],
+      };
+    }
+    if (disabled.length > 0) {
+      return {
+        title: `${cloud} accounts are disabled`,
+        detail: `${disabled.map(a => a.display_name).join(", ")} ${disabled.length === 1 ? "is" : "are"} marked disabled, so ${cloud} cannot be selected.`,
+        fixes: ["Re-enable the account under Admin → Resource Providers."],
+      };
+    }
+    return {
+      title: `No eligible ${cloud} accounts`,
+      detail: `No ${cloud} account is currently usable for provisioning.`,
+      fixes: ["Check Admin → Resource Providers for credential or permission errors."],
+    };
+  };
 
   const fetchLabs = async () => {
     const { data, error } = await supabase.from("lab_templates").select("*").order("created_at", { ascending: false });
@@ -328,6 +391,68 @@ export default function LabManagement() {
     }
     setDialogOpen(false);
     fetchLabs();
+  };
+
+  /** Starter AWS templates so admins can provision EC2 labs without hand-building a template. */
+  const AWS_STARTER_TEMPLATES: Omit<LabForm, 'provider' | 'provider_account_id'>[] = [
+    {
+      name: 'AWS Linux Terminal Lab (Amazon Linux 2023)',
+      description: 'Amazon Linux 2023 EC2 instance with SSH access through the Guacamole gateway.',
+      protocol: 'SSH', vm_size: 't3.medium', os_image: 'Amazon Linux 2023',
+      duration: 120, idle_timeout: 20, clipboard_enabled: true, file_transfer_enabled: false,
+      region: 'us-east-1', status: 'published', gallery_image_id: '', gallery_image_label: '',
+    },
+    {
+      name: 'AWS Ubuntu Developer Lab (22.04 LTS)',
+      description: 'Ubuntu 22.04 LTS EC2 instance for developer and DevOps exercises over SSH.',
+      protocol: 'SSH', vm_size: 't3.large', os_image: 'Ubuntu 22.04 LTS',
+      duration: 180, idle_timeout: 20, clipboard_enabled: true, file_transfer_enabled: true,
+      region: 'us-east-1', status: 'published', gallery_image_id: '', gallery_image_label: '',
+    },
+    {
+      name: 'AWS Windows Server 2022 Lab',
+      description: 'Windows Server 2022 EC2 instance with full desktop access over RDP.',
+      protocol: 'RDP', vm_size: 't3.large', os_image: 'Windows Server 2022',
+      duration: 180, idle_timeout: 25, clipboard_enabled: true, file_transfer_enabled: false,
+      region: 'us-east-1', status: 'published', gallery_image_id: '', gallery_image_label: '',
+    },
+  ];
+
+  const seedAwsTemplates = async () => {
+    const awsAccounts = providerAccounts.filter(a => a.provider === "aws" && a.status === "active" && a.readiness?.ready !== false);
+    const account = awsAccounts.find(a => a.is_default) ?? awsAccounts[0];
+    if (!account) {
+      toast({
+        title: "No eligible AWS account",
+        description: "Add a ready AWS account under Admin → Resource Providers before seeding templates.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setSeedingAws(true);
+    try {
+      const existing = new Set(labs.map(l => l.name));
+      const rows = AWS_STARTER_TEMPLATES
+        .filter(t => !existing.has(t.name))
+        .map(t => ({
+          ...t,
+          provider: 'aws',
+          provider_account_id: account.id,
+          region: account.default_region || t.region,
+        })) as TablesInsert<"lab_templates">[];
+      if (rows.length === 0) {
+        toast({ title: "Already seeded", description: "The default AWS templates already exist." });
+        return;
+      }
+      const { error } = await supabase.from("lab_templates").insert(rows);
+      if (error) throw new Error(error.message);
+      toast({ title: "AWS templates added", description: `${rows.length} default AWS lab template${rows.length === 1 ? "" : "s"} created on ${account.display_name}.` });
+      fetchLabs();
+    } catch (err: any) {
+      toast({ title: "Seeding failed", description: err.message, variant: "destructive" });
+    } finally {
+      setSeedingAws(false);
+    }
   };
 
   const confirmDelete = (lab: LabTemplate) => {
@@ -440,7 +565,12 @@ export default function LabManagement() {
             <h1 className="text-2xl font-semibold text-foreground">Lab Management</h1>
             <p className="text-sm text-muted-foreground mt-1">{labs.length} lab templates configured</p>
           </div>
-          <Button onClick={openCreate} className="gap-2"><Plus className="h-4 w-4" /> Create Lab Template</Button>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={seedAwsTemplates} disabled={seedingAws} className="gap-2">
+              {seedingAws ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} Add default AWS templates
+            </Button>
+            <Button onClick={openCreate} className="gap-2"><Plus className="h-4 w-4" /> Create Lab Template</Button>
+          </div>
         </div>
 
         {loading ? (
@@ -573,11 +703,34 @@ export default function LabManagement() {
                     ))}
                   </SelectContent>
                 </Select>
-                {accountsForProvider.length === 0 && (
-                  <p className="text-xs text-muted-foreground">
-                    No active {form.provider === "aws" ? "AWS" : "Azure"} accounts yet — add one under Admin → Resource Providers.
+                {accountsLoading && (
+                  <p className="text-xs text-muted-foreground flex items-center gap-2">
+                    <Loader2 className="h-3 w-3 animate-spin" /> Checking eligible {form.provider === "aws" ? "AWS" : "Azure"} accounts…
                   </p>
                 )}
+                {(() => {
+                  const reason = providerUnavailableReason();
+                  if (!reason) return null;
+                  return (
+                    <div className="rounded-md border border-warning/40 bg-warning/5 p-3 space-y-2">
+                      <p className="text-xs font-medium flex items-center gap-2 text-warning">
+                        <AlertTriangle className="h-3.5 w-3.5" /> {reason.title}
+                      </p>
+                      <p className="text-xs text-muted-foreground">{reason.detail}</p>
+                      <ul className="text-xs text-muted-foreground list-disc pl-4 space-y-1">
+                        {reason.fixes.filter(Boolean).map(f => <li key={f}>{f}</li>)}
+                      </ul>
+                      <div className="flex gap-2 pt-1">
+                        <Button type="button" size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={fetchProviderAccounts}>
+                          <RefreshCw className="h-3 w-3" /> Re-check
+                        </Button>
+                        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => navigate("/admin/resource-providers")}>
+                          Open Resource Providers
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
 
