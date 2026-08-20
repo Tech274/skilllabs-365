@@ -287,6 +287,20 @@ export default function LabSession() {
       return () => clearTimeout(timer);
     }
   }, [vmId, createGuacSession]);
+  // Track whether the remote display currently owns the keyboard. When an
+  // iframe takes focus the parent window blurs and activeElement becomes it.
+  useEffect(() => {
+    const check = () => setKeyboardActive(document.activeElement === iframeRef.current);
+    window.addEventListener("blur", check);
+    window.addEventListener("focus", check);
+    document.addEventListener("click", check);
+    return () => {
+      window.removeEventListener("blur", check);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("click", check);
+    };
+  }, []);
+
 
   // Idle activity tracking: detect mouse/keyboard near iframe and update last_activity_at
   useEffect(() => {
