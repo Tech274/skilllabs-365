@@ -7,6 +7,8 @@ export interface ProvisioningErrorHint {
   /** Admin form fields the operator has to complete. */
   fields: { key: string; label: string }[];
   steps: string[];
+  /** Highlighted, admin-facing remediation callout. */
+  fixIt?: { title: string; steps: string[] };
   /** Where the fix lives, when an admin route can be linked. */
   adminPath?: string;
   adminLabel?: string;
