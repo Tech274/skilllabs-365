@@ -218,7 +218,7 @@ Deno.serve(async (req) => {
       if (vm.provider === "aws") {
         const rt = await awsFor(vm.provider_account_id);
         const res = await startInstance(rt, vm.azure_vm_id, normalizeAwsRegion(vm.region) || rt.region);
-        return res.ok ? { ok: true } : { ok: false, alreadyGone: res.missing, error: res.error };
+        return res.ok ? { ok: true } : { ok: false, error: res.error };
       }
       const az = await azureFor(vm.provider_account_id);
       return await startAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
