@@ -10,6 +10,8 @@ import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { SessionCostReport } from "@/components/SessionCostReport";
+import { AzurePreflightPanel } from "@/components/AzurePreflightPanel";
+import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 
 // Mock perf data — in production this would come from Azure Monitor
 const perfData = Array.from({ length: 30 }, (_, i) => ({
@@ -160,6 +162,12 @@ export default function VMDetail() {
         </motion.div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <AzurePreflightPanel vmId={vm.id} />
+          <ProvisioningTimeline vmId={vm.id} />
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.1 }} className="rounded-xl border border-border bg-card p-5">
             <div className="flex items-center gap-2 mb-4">
               <Activity className="h-4 w-4 text-primary" />

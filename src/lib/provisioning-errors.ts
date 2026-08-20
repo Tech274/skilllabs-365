@@ -7,6 +7,8 @@ export interface ProvisioningErrorHint {
   /** Admin form fields the operator has to complete. */
   fields: { key: string; label: string }[];
   steps: string[];
+  /** Highlighted, admin-facing remediation callout. */
+  fixIt?: { title: string; steps: string[] };
   /** Where the fix lives, when an admin route can be linked. */
   adminPath?: string;
   adminLabel?: string;
@@ -68,6 +70,8 @@ export function parseProvisioningError(
   }
 
   if (/DisabledSubscription|ReadOnlyDisabledSubscription|subscription .* is disabled|could not be found or is disabled/i.test(raw)) {
+    const subId = /subscription '?"?([0-9a-f-]{36})/i.exec(raw)?.[1];
+    const account = payload?.setting?.split("→").pop()?.trim();
     return {
       title: "Azure subscription is disabled",
       detail: raw,
@@ -76,10 +80,22 @@ export function parseProvisioningError(
         "Re-enable the Azure subscription in the Azure portal (Subscriptions → Reactivate), or",
         "Point this resource provider at an active subscription in Admin → Resource Providers.",
       ],
+      fixIt: {
+        title: "Fix it",
+        steps: [
+          `In the Azure portal open Subscriptions → ${subId ?? "the subscription"} → Overview → Reactivate ` +
+            "(billing issues are cleared under Cost Management + Billing → Payment methods).",
+          "Wait until the subscription state reads “Enabled” in Azure.",
+          `Otherwise open Admin → Resource Providers → ${account || "Skt"} → Edit and replace the ` +
+            "Subscription ID with an active subscription.",
+          `Press “Check subscription” on the ${account || "Skt"} card, then “Test”, and launch the lab again.`,
+        ],
+      },
       adminPath: "/admin/resource-providers",
       adminLabel: "Resource Providers",
     };
   }
+
 
   if (fields.length) {
     return {

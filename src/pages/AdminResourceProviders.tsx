@@ -54,6 +54,30 @@ interface SubnetReadiness {
   checkedAt: string;
 }
 
+interface SubscriptionStatus {
+  ok: boolean;
+  state: string | null;
+  subscriptionId: string;
+  displayName: string | null;
+  code: string | null;
+  message: string;
+  setting: string | null;
+  suggestion: string | null;
+  checkedAt: string;
+}
+
+interface DryRunReport {
+  ok: boolean;
+  summary: string;
+  region: string;
+  subscription: { ok: boolean; state?: unknown; message: string };
+  subnet: { subnetId: string; source: string; reuseReason: string } | null;
+  networkPolicy: { nsgId: string | null; routeTableId: string | null; warnings: string[] } | null;
+  blockers: { field: string; message: string; suggestion: string }[];
+  warnings: string[];
+  finishedAt: string;
+}
+
 
 interface AwsNetworkData {
   region: string;
@@ -125,6 +149,10 @@ export default function AdminResourceProviders() {
   const [subnetReadiness, setSubnetReadiness] = useState<SubnetReadiness | null>(null);
 
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [subStatus, setSubStatus] = useState<Record<string, SubscriptionStatus>>({});
+  const [subBusyId, setSubBusyId] = useState<string | null>(null);
+  const [dryRuns, setDryRuns] = useState<Record<string, DryRunReport>>({});
+  const [dryRunBusyId, setDryRunBusyId] = useState<string | null>(null);
 
   const call = async (payload: Record<string, unknown>) => {
     const { data, error } = await supabase.functions.invoke("cloud-provider-accounts", { body: payload });
@@ -245,6 +273,37 @@ export default function AdminResourceProviders() {
     }
     setCheckingSubnet(false);
   };
+
+  const checkSubscription = async (id: string) => {
+    setSubBusyId(id);
+    try {
+      const data = await call({ action: "subscription_status", id });
+      setSubStatus((prev) => ({ ...prev, [id]: data.status as SubscriptionStatus }));
+      await load();
+    } catch (e) {
+      toast({ title: "Subscription check failed", description: (e as Error).message, variant: "destructive" });
+    }
+    setSubBusyId(null);
+  };
+
+  const runDryRun = async (id: string) => {
+    setDryRunBusyId(id);
+    try {
+      const data = await call({ action: "dry_run", id });
+      const report = data.report as DryRunReport;
+      setDryRuns((prev) => ({ ...prev, [id]: report }));
+      toast({
+        title: report.ok ? "Dry run passed" : "Dry run found blockers",
+        description: report.summary,
+        variant: report.ok ? undefined : "destructive",
+      });
+    } catch (e) {
+      toast({ title: "Dry run failed", description: (e as Error).message, variant: "destructive" });
+    }
+    setDryRunBusyId(null);
+  };
+
+
 
 
   const validate = () => {
@@ -507,6 +566,73 @@ export default function AdminResourceProviders() {
                                 {a.last_test_message || "Not tested yet."}
                               </span>
                             </div>
+
+                            {a.provider === "azure" && (subStatus[a.id] || dryRuns[a.id]) && (
+                              <div className="space-y-2">
+                                {subStatus[a.id] && (
+                                  <div className={`rounded-md border p-2 text-[11px] space-y-1 ${
+                                    subStatus[a.id].ok
+                                      ? "border-success/30 bg-success/5"
+                                      : "border-destructive/30 bg-destructive/5"
+                                  }`}>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <Badge variant="outline" className={subStatus[a.id].ok ? "border-success/40 text-success" : "border-destructive/40 text-destructive"}>
+                                        Subscription {subStatus[a.id].state ?? (subStatus[a.id].ok ? "Enabled" : "Unavailable")}
+                                      </Badge>
+                                      {subStatus[a.id].displayName && (
+                                        <span className="text-[10px] text-muted-foreground">{subStatus[a.id].displayName}</span>
+                                      )}
+                                      <span className="text-[10px] text-muted-foreground">
+                                        checked {new Date(subStatus[a.id].checkedAt).toLocaleTimeString()}
+                                      </span>
+                                    </div>
+                                    <p className="break-all font-mono text-[10px] text-muted-foreground">
+                                      {subStatus[a.id].subscriptionId}
+                                    </p>
+                                    {!subStatus[a.id].ok && (
+                                      <>
+                                        <p className="text-destructive break-words">
+                                          {subStatus[a.id].code ? `${subStatus[a.id].code}: ` : ""}{subStatus[a.id].message}
+                                        </p>
+                                        {subStatus[a.id].suggestion && (
+                                          <p className="text-muted-foreground">{subStatus[a.id].suggestion}</p>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
+                                )}
+
+                                {dryRuns[a.id] && (
+                                  <div className={`rounded-md border p-2 text-[11px] space-y-1 ${
+                                    dryRuns[a.id].ok ? "border-success/30 bg-success/5" : "border-destructive/30 bg-destructive/5"
+                                  }`}>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <Badge variant="outline" className={dryRuns[a.id].ok ? "border-success/40 text-success" : "border-destructive/40 text-destructive"}>
+                                        Dry run {dryRuns[a.id].ok ? "passed" : "blocked"}
+                                      </Badge>
+                                      <span className="text-[10px] text-muted-foreground">
+                                        {dryRuns[a.id].region} · {new Date(dryRuns[a.id].finishedAt).toLocaleTimeString()}
+                                      </span>
+                                    </div>
+                                    <p className="text-muted-foreground break-words">{dryRuns[a.id].summary}</p>
+                                    {dryRuns[a.id].subnet && (
+                                      <p className="break-all font-mono text-[10px] text-muted-foreground">
+                                        {dryRuns[a.id].subnet!.source}: {dryRuns[a.id].subnet!.subnetId}
+                                      </p>
+                                    )}
+                                    {dryRuns[a.id].blockers.map((b) => (
+                                      <p key={b.field} className="text-destructive break-words">
+                                        {b.message} — {b.suggestion}
+                                      </p>
+                                    ))}
+                                    {dryRuns[a.id].warnings.map((w) => (
+                                      <p key={w} className="text-muted-foreground break-words">⚠ {w}</p>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
                             <div className="flex flex-wrap gap-2 pt-1">
                               <Button size="sm" variant="outline" className="gap-1" disabled={testingId === a.id} onClick={() => test(a.id)}>
                                 {testingId === a.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}
@@ -514,6 +640,16 @@ export default function AdminResourceProviders() {
                               </Button>
                               {a.provider === "azure" && (
                                 <>
+                                  <Button size="sm" variant="outline" className="gap-1" disabled={subBusyId === a.id}
+                                    onClick={() => checkSubscription(a.id)}>
+                                    {subBusyId === a.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldAlert className="h-3.5 w-3.5" />}
+                                    Check subscription
+                                  </Button>
+                                  <Button size="sm" variant="outline" className="gap-1" disabled={dryRunBusyId === a.id}
+                                    onClick={() => runDryRun(a.id)}>
+                                    {dryRunBusyId === a.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}
+                                    Dry-run provisioning
+                                  </Button>
                                   <Button size="sm" variant="outline" className="gap-1" disabled={credBusyId === a.id}
                                     onClick={() => validateCreds(a.id)}>
                                     {credBusyId === a.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
@@ -525,6 +661,7 @@ export default function AdminResourceProviders() {
                                   </Button>
                                 </>
                               )}
+
                               <Button size="sm" variant="outline" className="gap-1" onClick={() => openEdit(a)}>
                                 <Pencil className="h-3.5 w-3.5" /> Edit
                               </Button>

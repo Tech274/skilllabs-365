@@ -5,6 +5,7 @@
 // subscription and service principal from public.cloud_provider_accounts.
 import { resolveAccount, type ProviderAccount } from "./accounts.ts";
 import { DEFAULT_AZURE_NETWORK, type AzureNetworkDefaults } from "../azure-network-settings.ts";
+import { verifyAzureSubscription } from "../azure-preflight.ts";
 
 export interface AzureRuntime {
   accountId: string;
@@ -193,7 +194,19 @@ export interface SubnetResolution {
   region: string;
   startedAt: string;
   resolvedAt: string;
+  /** Why this subnet was reused/created — recorded on the provisioning timeline. */
+  reuseReason: string;
+  /** True when the resolution ran in dry-run mode (no ARM writes performed). */
+  dryRun?: boolean;
+  /** Deterministic tags applied to the managed lab network. */
+  tags?: Record<string, string>;
 }
+
+/** Deterministic tags stamped on every auto-created lab network. */
+export const LAB_NETWORK_TAGS: Record<string, string> = {
+  managedBy: "skilllabs",
+  purpose: "lab-network",
+};
 
 /** `/…/virtualNetworks/<vnet>/subnets/<subnet>` → `/…/virtualNetworks/<vnet>` */
 export function vnetIdFromSubnetId(subnetId: string): string | null {
@@ -206,12 +219,28 @@ export function resourceGroupFromId(id: string): string | null {
   return /\/resourceGroups\/([^/]+)/i.exec(id)?.[1] ?? null;
 }
 
-/**
+/** Deterministic ARM id of the managed lab subnet for a subscription. */
+export function labSubnetId(
+  subscriptionId: string,
+  resourceGroup: string,
+  vnetName: string,
+  subnetName: string,
+): string {
+  return `/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}` +
+    `/providers/Microsoft.Network/virtualNetworks/${vnetName}/subnets/${subnetName}`;
+}
 
- * Resolve a usable subnet for lab VMs when the provider record has none:
- * reuse an existing VNet in the target region, otherwise create a dedicated
- * lab VNet. The discovered id is persisted back onto the provider account so
- * later provisions skip the lookup.
+/**
+ * Resolve a usable subnet for lab VMs when the provider record has none.
+ *
+ * Idempotent by construction: the managed lab network always uses the same
+ * deterministic resource group / VNet / subnet names and tags, so repeated
+ * provisioning runs reuse the very same subnet instead of creating duplicates.
+ * Resolution order: configured id → deterministic managed subnet → any existing
+ * VNet subnet in the region → create the managed network.
+ *
+ * `opts.dryRun` performs read-only checks and reports the plan without creating
+ * anything or persisting the result.
  */
 export async function ensureAzureSubnet(
   // deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
@@ -219,75 +248,153 @@ export async function ensureAzureSubnet(
   runtime: AzureRuntime,
   region: string,
   networkDefaults: AzureNetworkDefaults = DEFAULT_AZURE_NETWORK,
+  opts: { dryRun?: boolean } = {},
 ): Promise<SubnetResolution> {
   const startedAt = new Date().toISOString();
-  if (runtime.subnetId) {
-    return {
-      subnetId: runtime.subnetId,
-      created: false,
-      source: "configured",
-      vnetId: vnetIdFromSubnetId(runtime.subnetId),
-      resourceGroup: resourceGroupFromId(runtime.subnetId) ?? runtime.resourceGroup,
-      region,
-      startedAt,
-      resolvedAt: new Date().toISOString(),
-    };
-  }
+  const dryRun = opts.dryRun === true;
+  const done = (
+    subnetId: string,
+    source: SubnetResolution["source"],
+    created: boolean,
+    reuseReason: string,
+    rgFallback: string,
+  ): SubnetResolution => ({
+    subnetId,
+    created,
+    source,
+    vnetId: vnetIdFromSubnetId(subnetId),
+    resourceGroup: resourceGroupFromId(subnetId) ?? rgFallback,
+    region,
+    startedAt,
+    resolvedAt: new Date().toISOString(),
+    reuseReason,
+    dryRun,
+    tags: LAB_NETWORK_TAGS,
+  });
 
+  if (runtime.subnetId) {
+    return done(
+      runtime.subnetId,
+      "configured",
+      false,
+      "Subnet ID is configured on the resource provider — reused as-is.",
+      runtime.resourceGroup,
+    );
+  }
 
   const token = await armToken(runtime);
   const auth = { authorization: `Bearer ${token}` };
   const sub = runtime.subscriptionId;
+  const rg = networkDefaults.resourceGroup || runtime.resourceGroup;
+  const vnetName = networkDefaults.vnetName;
+  const subnetName = networkDefaults.subnetName;
+  const managedId = labSubnetId(sub, rg, vnetName, subnetName);
 
-  // 1. Look for an existing VNet with a subnet (prefer the target region).
+  // 1. Deterministic managed lab subnet — the idempotent happy path.
+  const managedRes = await fetch(
+    `https://management.azure.com${managedId}?api-version=${NET_API}`,
+    { headers: auth },
+  );
+  if (managedRes.ok) {
+    await managedRes.text();
+    const resolution = done(
+      managedId,
+      "discovered",
+      false,
+      `Managed lab subnet "${vnetName}/${subnetName}" already exists in ${rg} — reused (idempotent).`,
+      rg,
+    );
+    if (!dryRun) await persistSubnet(admin, runtime, managedId);
+    return resolution;
+  }
+
+  // 2. Any existing VNet with a subnet (prefer the target region).
   const listRes = await fetch(
     `https://management.azure.com/subscriptions/${sub}/providers/Microsoft.Network/virtualNetworks?api-version=${NET_API}`,
     { headers: auth },
   );
   let subnetId = "";
+  let reuseReason = "";
   if (listRes.ok) {
     const vnets = (await listRes.json()).value ?? [];
+    // deno-lint-ignore no-explicit-any -- ARM response shape
     const withSubnets = vnets.filter((v: any) => (v.properties?.subnets ?? []).length > 0);
+    // deno-lint-ignore no-explicit-any -- ARM response shape
     const preferred = withSubnets.find((v: any) => v.location === region) ?? withSubnets[0];
-    if (preferred) subnetId = preferred.properties.subnets[0].id;
-  }
-
-  let created = false;
-
-  // 2. Nothing usable — create a dedicated lab VNet in the configured resource group.
-  if (!subnetId) {
-    created = true;
-    const rg = networkDefaults.resourceGroup || runtime.resourceGroup;
-    await fetch(
-      `https://management.azure.com/subscriptions/${sub}/resourcegroups/${rg}?api-version=2021-04-01`,
-      { method: "PUT", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ location: region }) },
-    );
-    const vnetName = networkDefaults.vnetName;
-    const createRes = await fetch(
-      `https://management.azure.com/subscriptions/${sub}/resourceGroups/${rg}/providers/Microsoft.Network/virtualNetworks/${vnetName}?api-version=${NET_API}`,
-      {
-        method: "PUT",
-        headers: { ...auth, "content-type": "application/json" },
-        body: JSON.stringify({
-          location: region,
-          properties: {
-            addressSpace: { addressPrefixes: [networkDefaults.vnetCidr] },
-            subnets: [{ name: networkDefaults.subnetName, properties: { addressPrefix: networkDefaults.subnetCidr } }],
-          },
-        }),
-      },
-    );
-    if (!createRes.ok) {
-      throw new ProviderConfigError(
-        `Resource provider "${runtime.displayName}" has no Subnet ID and automatic network setup failed: ${(await createRes.text()).slice(0, 300)}`,
-        `Resource Providers → ${runtime.displayName}`,
-        ADMIN_HINT,
-      );
+    if (preferred) {
+      subnetId = preferred.properties.subnets[0].id;
+      reuseReason = `Reused existing virtual network "${preferred.name}" in ${preferred.location} ` +
+        `(no managed lab network yet, ${withSubnets.length} candidate VNet(s) visible).`;
     }
-    subnetId = `/subscriptions/${sub}/resourceGroups/${rg}/providers/Microsoft.Network/virtualNetworks/${vnetName}/subnets/${networkDefaults.subnetName}`;
   }
 
-  // 3. Persist so future provisions reuse it.
+  if (subnetId) {
+    const resolution = done(subnetId, "discovered", false, reuseReason, rg);
+    if (!dryRun) await persistSubnet(admin, runtime, subnetId);
+    return resolution;
+  }
+
+  // 3. Nothing usable — create the deterministic lab network.
+  if (dryRun) {
+    return done(
+      managedId,
+      "created",
+      false,
+      `No existing subnet found — provisioning would create "${vnetName}" (${networkDefaults.vnetCidr}) in ${rg}. ` +
+        "Dry run: nothing was created.",
+      rg,
+    );
+  }
+
+  await fetch(
+    `https://management.azure.com/subscriptions/${sub}/resourcegroups/${rg}?api-version=2021-04-01`,
+    {
+      method: "PUT",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ location: region, tags: LAB_NETWORK_TAGS }),
+    },
+  );
+  const createRes = await fetch(
+    `https://management.azure.com/subscriptions/${sub}/resourceGroups/${rg}/providers/Microsoft.Network/virtualNetworks/${vnetName}?api-version=${NET_API}`,
+    {
+      method: "PUT",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({
+        location: region,
+        tags: LAB_NETWORK_TAGS,
+        properties: {
+          addressSpace: { addressPrefixes: [networkDefaults.vnetCidr] },
+          subnets: [{ name: subnetName, properties: { addressPrefix: networkDefaults.subnetCidr } }],
+        },
+      }),
+    },
+  );
+  if (!createRes.ok) {
+    throw new ProviderConfigError(
+      `Resource provider "${runtime.displayName}" has no Subnet ID and automatic network setup failed: ${(await createRes.text()).slice(0, 300)}`,
+      `Resource Providers → ${runtime.displayName}`,
+      ADMIN_HINT,
+    );
+  }
+
+  await persistSubnet(admin, runtime, managedId);
+  return done(
+    managedId,
+    "created",
+    true,
+    `Created the managed lab network "${vnetName}" (${networkDefaults.vnetCidr}) in ${rg}; ` +
+      "later launches reuse this exact subnet.",
+    rg,
+  );
+}
+
+/** Persist the resolved subnet so future provisions skip discovery. */
+async function persistSubnet(
+  // deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
+  admin: any,
+  runtime: AzureRuntime,
+  subnetId: string,
+): Promise<void> {
   try {
     const { data: row } = await admin
       .from("cloud_provider_accounts").select("config").eq("id", runtime.accountId).maybeSingle();
@@ -296,19 +403,140 @@ export async function ensureAzureSubnet(
       .update({ config: { ...(row?.config ?? {}), subnet_id: subnetId } })
       .eq("id", runtime.accountId);
   } catch { /* non-fatal: provisioning can continue with the resolved id */ }
-
   runtime.subnetId = subnetId;
+}
+
+export interface SubnetNetworkPolicy {
+  ok: boolean;
+  subnetId: string;
+  nsgId: string | null;
+  routeTableId: string | null;
+  addressPrefix: string | null;
+  /** Blocking problems — provisioning is refused when non-empty. */
+  issues: { field: string; message: string; suggestion: string }[];
+  /** Non-blocking observations. */
+  warnings: string[];
+  checkedAt: string;
+}
+
+/** Inbound ports lab VMs need for Guacamole RDP/SSH access. */
+const LAB_PORTS = [
+  { port: 3389, label: "RDP" },
+  { port: 22, label: "SSH" },
+];
+
+// deno-lint-ignore no-explicit-any -- ARM rule shape
+function ruleCoversPort(rule: any, port: number): boolean {
+  const p = rule?.properties ?? {};
+  if (String(p.direction).toLowerCase() !== "inbound") return false;
+  if (String(p.protocol) !== "*" && !["tcp"].includes(String(p.protocol).toLowerCase())) return false;
+  const ranges: string[] = [p.destinationPortRange, ...(p.destinationPortRanges ?? [])].filter(Boolean);
+  return ranges.some((r) => {
+    if (r === "*") return true;
+    const [a, b] = String(r).split("-").map((n) => Number(n));
+    return b ? port >= a && port <= b : a === port;
+  });
+}
+
+/**
+ * Confirm the subnet's NSG and route table let a lab VM be reached by the
+ * Guacamole gateway. Blocking issues stop provisioning before any VM write.
+ */
+export async function checkSubnetNetworkPolicy(
+  runtime: AzureRuntime,
+  subnetId: string,
+): Promise<SubnetNetworkPolicy> {
+  const checkedAt = new Date().toISOString();
+  const issues: SubnetNetworkPolicy["issues"] = [];
+  const warnings: string[] = [];
+  const token = await armToken(runtime);
+  const auth = { authorization: `Bearer ${token}` };
+
+  const res = await fetch(`https://management.azure.com${subnetId}?api-version=${NET_API}`, { headers: auth });
+  if (!res.ok) {
+    return {
+      ok: false,
+      subnetId,
+      nsgId: null,
+      routeTableId: null,
+      addressPrefix: null,
+      issues: [{
+        field: "subnet_id",
+        message: `The subnet could not be read (${res.status}): ${(await res.text()).slice(0, 200)}`,
+        suggestion: "Verify the Subnet ID under Admin → Resource Providers and that the service principal has Network Contributor.",
+      }],
+      warnings,
+      checkedAt,
+    };
+  }
+  const subnet = await res.json();
+  const props = subnet.properties ?? {};
+  const nsgId: string | null = props.networkSecurityGroup?.id ?? null;
+  const routeTableId: string | null = props.routeTable?.id ?? null;
+
+  if (nsgId) {
+    const nsgRes = await fetch(`https://management.azure.com${nsgId}?api-version=${NET_API}`, { headers: auth });
+    if (nsgRes.ok) {
+      const nsg = await nsgRes.json();
+      // deno-lint-ignore no-explicit-any -- ARM response shape
+      const rules: any[] = [
+        ...(nsg.properties?.securityRules ?? []),
+        ...(nsg.properties?.defaultSecurityRules ?? []),
+      ].sort((a, b) => (a.properties?.priority ?? 0) - (b.properties?.priority ?? 0));
+
+      for (const { port, label } of LAB_PORTS) {
+        const match = rules.find((r) => ruleCoversPort(r, port));
+        if (match && String(match.properties?.access).toLowerCase() === "deny") {
+          issues.push({
+            field: "nsg",
+            message: `Network security group rule "${match.name}" denies inbound ${label} (${port}) on this subnet.`,
+            suggestion: `Allow inbound TCP ${port} from the Guacamole gateway in ${nsgId.split("/").pop()}.`,
+          });
+        } else if (!match) {
+          warnings.push(`No explicit inbound ${label} (${port}) allow rule found — the default deny may block remote access.`);
+        }
+      }
+    } else {
+      warnings.push(`The attached network security group could not be read (${nsgRes.status}).`);
+    }
+  } else {
+    warnings.push("No network security group is attached to this subnet — the VM-level NSG rules will apply.");
+  }
+
+  if (routeTableId) {
+    const rtRes = await fetch(`https://management.azure.com${routeTableId}?api-version=${NET_API}`, { headers: auth });
+    if (rtRes.ok) {
+      const rt = await rtRes.json();
+      // deno-lint-ignore no-explicit-any -- ARM response shape
+      const routes: any[] = rt.properties?.routes ?? [];
+      const defaultRoute = routes.find((r) => r.properties?.addressPrefix === "0.0.0.0/0");
+      const nextHop = String(defaultRoute?.properties?.nextHopType ?? "");
+      if (nextHop.toLowerCase() === "none") {
+        issues.push({
+          field: "route_table",
+          message: `Route table "${routeTableId.split("/").pop()}" blackholes the default route (0.0.0.0/0 → None), so lab VMs cannot reach the gateway.`,
+          suggestion: "Change the 0.0.0.0/0 route to Internet or a virtual appliance that allows lab traffic.",
+        });
+      } else if (defaultRoute) {
+        warnings.push(`Default route 0.0.0.0/0 goes to ${nextHop} — make sure it reaches the Guacamole gateway.`);
+      }
+    } else {
+      warnings.push(`The attached route table could not be read (${rtRes.status}).`);
+    }
+  }
+
   return {
+    ok: issues.length === 0,
     subnetId,
-    created,
-    source: created ? "created" : "discovered",
-    vnetId: vnetIdFromSubnetId(subnetId),
-    resourceGroup: resourceGroupFromId(subnetId) ?? (networkDefaults.resourceGroup || runtime.resourceGroup),
-    region,
-    startedAt,
-    resolvedAt: new Date().toISOString(),
+    nsgId,
+    routeTableId,
+    addressPrefix: props.addressPrefix ?? null,
+    issues,
+    warnings,
+    checkedAt,
   };
 }
+
 
 
 /** Azure RBAC permission blocks returned by the Authorization permissions API. */
@@ -954,3 +1182,119 @@ export async function rotateVmAdminCredential(
   return { mode: "password", expiresAt: null };
 }
 
+
+// --------------------------------------------------------------------------
+// Dry-run provisioning
+// --------------------------------------------------------------------------
+
+export interface AzureDryRunReport {
+  ok: boolean;
+  accountId: string;
+  accountName: string;
+  region: string;
+  startedAt: string;
+  finishedAt: string;
+  subscription: {
+    ok: boolean;
+    state?: unknown;
+    code?: string;
+    message: string;
+    setting?: string;
+    suggestion?: string;
+  };
+  subnet: SubnetResolution | null;
+  readiness: SubnetReadiness | null;
+  networkPolicy: SubnetNetworkPolicy | null;
+  /** Every blocking problem found, in the order provisioning would hit them. */
+  blockers: { field: string; message: string; suggestion: string }[];
+  warnings: string[];
+  summary: string;
+}
+
+/**
+ * Validate everything a real launch needs — subscription state, subnet
+ * discovery/creation plan, RBAC and subnet NSG/route configuration — without
+ * creating a single Azure resource.
+ */
+export async function dryRunAzureProvisioning(
+  // deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
+  admin: any,
+  runtime: AzureRuntime,
+  networkDefaults: AzureNetworkDefaults = DEFAULT_AZURE_NETWORK,
+): Promise<AzureDryRunReport> {
+  const startedAt = new Date().toISOString();
+  const region = runtime.defaultRegion || "eastus";
+  const blockers: AzureDryRunReport["blockers"] = [];
+  const warnings: string[] = [];
+
+  const probe = await verifyAzureSubscription({
+    tenantId: runtime.tenantId,
+    clientId: runtime.clientId,
+    clientSecret: runtime.clientSecret,
+    subscriptionId: runtime.subscriptionId,
+    resourceGroup: runtime.resourceGroup,
+    accountName: runtime.displayName,
+  });
+  const subscription = {
+    ok: probe.ok,
+    state: (probe.details as Record<string, unknown> | undefined)?.state,
+    code: probe.code,
+    message: probe.message,
+    setting: probe.setting,
+    suggestion: probe.suggestion,
+  };
+  if (!probe.ok) {
+    blockers.push({
+      field: "subscription_id",
+      message: probe.message,
+      suggestion: probe.suggestion ?? "Fix the subscription under Admin → Resource Providers.",
+    });
+    return {
+      ok: false, accountId: runtime.accountId, accountName: runtime.displayName, region,
+      startedAt, finishedAt: new Date().toISOString(),
+      subscription, subnet: null, readiness: null, networkPolicy: null, blockers, warnings,
+      summary: `Dry run stopped: ${probe.message}`,
+    };
+  }
+
+  const readiness = await checkAzureSubnetReadiness(runtime, networkDefaults);
+  for (const issue of readiness.issues) blockers.push(issue);
+
+  let subnet: SubnetResolution | null = null;
+  let networkPolicy: SubnetNetworkPolicy | null = null;
+  try {
+    subnet = await ensureAzureSubnet(admin, runtime, region, networkDefaults, { dryRun: true });
+    if (subnet.source !== "created") {
+      networkPolicy = await checkSubnetNetworkPolicy(runtime, subnet.subnetId);
+      for (const issue of networkPolicy.issues) blockers.push(issue);
+      warnings.push(...networkPolicy.warnings);
+    } else {
+      warnings.push("The lab network does not exist yet — it will be created on the first real launch.");
+    }
+  } catch (e) {
+    blockers.push({
+      field: "subnet_id",
+      message: e instanceof Error ? e.message : "Subnet resolution failed",
+      suggestion: "Set a Subnet ID manually, or grant Network Contributor to the service principal.",
+    });
+  }
+
+  const ok = blockers.length === 0;
+  return {
+    ok,
+    accountId: runtime.accountId,
+    accountName: runtime.displayName,
+    region,
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    subscription,
+    subnet,
+    readiness,
+    networkPolicy,
+    blockers,
+    warnings,
+    summary: ok
+      ? `Dry run passed — subscription enabled, subnet ${subnet?.source ?? "resolved"} (${subnet?.subnetId ?? "n/a"}). No resources were created.`
+      : `Dry run found ${blockers.length} blocking issue(s) — provisioning would fail.`,
+  };
+}
