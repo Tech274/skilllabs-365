@@ -226,7 +226,6 @@ export default function AdminResourceProviders() {
       } else if (!/^arn:aws[a-z-]*:iam::\d{12}:role\/.+/.test(form.config.default_role_arn.trim())) {
         errors.default_role_arn = "Enter a full role ARN, e.g. arn:aws:iam::123456789012:role/LabAccess.";
       }
-      if (!form.default_region.trim()) errors.default_region = "Default region is required (e.g. us-east-1).";
     }
     if (form.provider === "azure") {
       const cfg = form.config;
@@ -538,14 +537,14 @@ export default function AdminResourceProviders() {
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label>Default region</Label>
+                <Label>Default region <span className="text-muted-foreground font-normal">(optional)</span></Label>
                 <Input
                   value={form.default_region}
                   onChange={(e) => setForm({ ...form, default_region: e.target.value })}
                   placeholder={form.provider === "azure" ? "eastus" : "us-east-1"}
                 />
                  <p className="text-[11px] text-muted-foreground">
-                   Use the provider's region code only (e.g. <span className="font-mono">eastus</span>), no display names or slashes.
+                   Optional — leave blank to use whichever region is available (AWS falls back to <span className="font-mono">us-east-1</span>, Azure to <span className="font-mono">eastus</span>, or the template's own region). Use the provider's region code only (e.g. <span className="font-mono">eastus</span>), no display names or slashes.
                  </p>
                  {formErrors.default_region && <p className="text-[11px] text-destructive">{formErrors.default_region}</p>}
 
