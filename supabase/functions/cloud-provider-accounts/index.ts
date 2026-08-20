@@ -269,9 +269,24 @@ Deno.serve(async (req) => {
       if ((count ?? 0) > 0) {
         return errorResponse(`This account is used by ${count} access template(s). Reassign them first.`, 409);
       }
+      const { count: labCount } = await admin
+        .from("lab_templates").select("id", { count: "exact", head: true }).eq("provider_account_id", id);
+      if ((labCount ?? 0) > 0) {
+        return errorResponse(`This account is used by ${labCount} lab template(s). Reassign or delete them first.`, 409);
+      }
+      const { count: vmCount } = await admin
+        .from("virtual_machines").select("id", { count: "exact", head: true })
+        .eq("provider_account_id", id)
+        .not("status", "in", "(terminated,failed)");
+      if ((vmCount ?? 0) > 0) {
+        return errorResponse(`This account still has ${vmCount} active VM(s). Terminate them first.`, 409);
+      }
+
       const { data: doomed } = await admin
         .from("cloud_provider_accounts").select("display_name, provider").eq("id", id).maybeSingle();
+      await admin.from("virtual_machines").update({ provider_account_id: null }).eq("provider_account_id", id);
       const { error } = await admin.from("cloud_provider_accounts").delete().eq("id", id);
+
       if (error) return errorResponse(error.message, 400);
       await recordAudit(admin, {
         actorId: userId, action: "provider.delete", entityType: "cloud_provider_account",
