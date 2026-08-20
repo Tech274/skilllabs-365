@@ -72,7 +72,7 @@ export function evaluateCostAnomaly(input: CostAnomalyInput): CostAnomalyVerdict
     : actualCost;
 
   const reasons: string[] = [];
-  let severity: CostAnomalyVerdict["severity"] = "ok";
+  let severity = "ok" as CostAnomalyVerdict["severity"];
   const bump = (next: CostAnomalyVerdict["severity"]) => {
     if (next === "critical" || (next === "warning" && severity === "ok")) severity = next;
   };
