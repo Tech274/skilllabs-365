@@ -654,15 +654,14 @@ Deno.serve(async (req) => {
     });
 
 
-    // Preflight: confirm the subscription exists and the service principal can
-    // reach it before we create any DB row or Azure resource.
-    await trace.start(SOURCE, "preflight", "Validating Azure subscription and service principal access");
+    // Preflight (strict): the subscription must exist AND be Enabled before any
+    // ARM write (resource group, subnet, NIC, VM) is attempted.
+    await trace.start(SOURCE, "preflight", "Validating Azure subscription state and service principal access");
     const preflight = await verifyAzureSubscription({
       tenantId: azure.tenantId,
       clientId: azure.clientId,
       clientSecret: azure.clientSecret,
       subscriptionId: azure.subscriptionId,
-      resourceGroup: azure.resourceGroup,
       accountName: azure.displayName,
     });
     if (!preflight.ok) {
@@ -671,6 +670,9 @@ Deno.serve(async (req) => {
         code: preflight.code,
         setting: preflight.setting,
         step: preflight.step,
+        subscription_id: azure.subscriptionId,
+        provider_account: azure.displayName,
+        subscription_state: (preflight.details as Record<string, unknown> | undefined)?.state ?? null,
       });
       if (preflight.setting) {
         await notifyConfigIssue(service, {
@@ -690,12 +692,111 @@ Deno.serve(async (req) => {
           setting: preflight.setting,
           suggestion: preflight.suggestion,
           details: preflight.details,
+          provider_account: azure.displayName,
+          subscription_id: azure.subscriptionId,
           stage: `preflight:${preflight.step}`,
         }),
         { status: 400, headers: traceHeaders },
       );
     }
-    await trace.success(SOURCE, "preflight", "Azure subscription and resource group reachable");
+    await trace.success(SOURCE, "preflight", `Azure subscription is Enabled and reachable — ${preflight.message}`, {
+      subscription_id: azure.subscriptionId,
+      subscription_state: (preflight.details as Record<string, unknown> | undefined)?.state ?? "Enabled",
+      provider_account: azure.displayName,
+    });
+
+    // --- Network: resource group, idempotent subnet, NSG/route validation ----
+    try {
+      const regionHint = azure.defaultRegion || "eastus";
+      await trace.start(SOURCE, "resource-group", "Verifying the Azure resource group");
+      const rgResult = await ensureAzureResourceGroup(service, azure, regionHint, networkDefaults);
+      await trace.success(
+        SOURCE,
+        "resource-group",
+        rgResult.created
+          ? `Created resource group "${rgResult.resourceGroup}" in ${regionHint}`
+          : `Resource group "${rgResult.resourceGroup}" exists`,
+        { resource_group: rgResult.resourceGroup, created: rgResult.created },
+      );
+
+      await trace.start(SOURCE, "subnet-resolve", "Resolving a network subnet for this lab VM");
+      subnetResolution = await ensureAzureSubnet(service, azure, regionHint, networkDefaults);
+      await trace.success(
+        SOURCE,
+        "subnet-resolve",
+        subnetResolution.reuseReason,
+        {
+          subnet_id: subnetResolution.subnetId,
+          source: subnetResolution.source,
+          created: subnetResolution.created,
+          reuse_reason: subnetResolution.reuseReason,
+          vnet_id: subnetResolution.vnetId,
+          resource_group: subnetResolution.resourceGroup,
+          region: subnetResolution.region,
+          started_at: subnetResolution.startedAt,
+          resolved_at: subnetResolution.resolvedAt,
+          tags: subnetResolution.tags,
+          triggered_by: user.email ?? userId,
+          vnet_cidr: networkDefaults.vnetCidr,
+          subnet_cidr: networkDefaults.subnetCidr,
+        },
+      );
+
+      // Subnet connectivity policy: a deny-all NSG or a blackholed default route
+      // produces an unreachable lab VM, so block before creating anything.
+      await trace.start(SOURCE, "subnet-policy", "Checking subnet NSG and route table for lab connectivity");
+      const policy = await checkSubnetNetworkPolicy(azure, subnetResolution.subnetId);
+      if (!policy.ok) {
+        const message = `Subnet ${subnetResolution.subnetId.split("/").pop()} does not meet lab connectivity requirements: ${
+          policy.issues.map((i) => i.message).join(" ")
+        }`;
+        await trace.failed(SOURCE, "subnet-policy", message, {
+          subnet_id: policy.subnetId, nsg_id: policy.nsgId, route_table_id: policy.routeTableId,
+          issues: policy.issues,
+        });
+        return new Response(
+          JSON.stringify({
+            error: message,
+            setting: `Resource Providers → ${azure.displayName} → Subnet ID`,
+            suggestion: policy.issues.map((i) => i.suggestion).join(" "),
+            issues: policy.issues,
+            details: { subnet_id: policy.subnetId, nsg_id: policy.nsgId, route_table_id: policy.routeTableId },
+            correlation_id: correlationId,
+            stage: "subnet-policy",
+          }),
+          { status: 400, headers: traceHeaders },
+        );
+      }
+      await trace.success(
+        SOURCE,
+        "subnet-policy",
+        policy.warnings.length ? `Subnet usable — ${policy.warnings.join(" ")}` : "Subnet NSG and routing allow lab connectivity",
+        {
+          subnet_id: policy.subnetId, nsg_id: policy.nsgId, route_table_id: policy.routeTableId,
+          address_prefix: policy.addressPrefix, warnings: policy.warnings, checked_at: policy.checkedAt,
+        },
+      );
+
+      assertVmProvisioningReady(azure);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Azure network setup failed";
+      const setting = e instanceof ProviderConfigError ? e.setting : `Resource Providers → ${azure.displayName}`;
+      const suggestion = e instanceof ProviderConfigError ? e.suggestion : undefined;
+      await trace.failed(SOURCE, "subnet-resolve", message, { setting });
+      await notifyConfigIssue(service, {
+        provider: "azure", code: "ResourceProviderNotConfigured", setting, message, suggestion,
+        context: "lab provisioning network setup",
+      });
+      return new Response(
+        JSON.stringify({
+          error: message, setting, suggestion,
+          missing_fields: vmProvisioningGaps(azure).map((g) => g.field),
+          correlation_id: correlationId, stage: "network-setup",
+        }),
+        { status: 400, headers: traceHeaders },
+      );
+    }
+
 
     // Credential freshness: an expired Key Vault secret or a deleted managed
     // identity must fail here with an actionable message, not mid-deployment.
