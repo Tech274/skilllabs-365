@@ -27,6 +27,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 import { GuacDiagnostics, type BlockReason } from "@/components/GuacDiagnostics";
+import { readFunctionError } from "@/lib/function-error";
 import { GuacSessionTimeline, type GuacLaunchStep } from "@/components/GuacSessionTimeline";
 import { AwsInstanceInsights } from "@/components/AwsInstanceInsights";
 import { SessionCostReport } from "@/components/SessionCostReport";
@@ -108,6 +109,7 @@ export default function LabSession() {
 
   const [dbSessionId, setDbSessionId] = useState<string | null>(null);
   const [iframeLoadFailed, setIframeLoadFailed] = useState(false);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [autoNewTab, setAutoNewTab] = useState(false);
   const [prefUserId, setPrefUserId] = useState<string | null>(null);
   const [restoredSession, setRestoredSession] = useState(false);
@@ -169,8 +171,7 @@ export default function LabSession() {
         headers: idempotencyHeaders(`guac-session:${targetVmId}`),
       });
 
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
+      if (error || data?.error) throw new Error(await readFunctionError(error, data));
 
       pushStep("Requesting Guacamole session", "success", `Session ${data.session_id}`);
       setGuacIframeUrl(data.iframe_url);
@@ -187,6 +188,7 @@ export default function LabSession() {
         privateIp: data.vm_ip || prev.privateIp,
       }));
       setConnectionState("connected");
+      setConnectionError(null);
       setIframeLoadFailed(false);
       pushStep("Loading remote display", "running");
       // Start a 15s timeout — if iframe doesn't load, show error
@@ -195,14 +197,13 @@ export default function LabSession() {
         setIframeLoadFailed(true);
       }, 15000);
     } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown backend error";
       console.error("Failed to create Guacamole session:", err);
-      pushStep(
-        "Requesting Guacamole session",
-        "failed",
-        err instanceof Error ? err.message : "Unknown backend error",
-      );
+      pushStep("Requesting Guacamole session", "failed", message);
       resetIdempotency(`guac-session:${targetVmId}`);
+      setConnectionError(message);
       setConnectionState("error");
+      toast({ title: "Connection failed", description: message, variant: "destructive" });
     }
   }, [pushStep]);
 
@@ -410,9 +411,9 @@ export default function LabSession() {
         const { data, error } = await supabase.functions.invoke("guacamole-proxy", {
           body: { action: "reconnect", session_id: dbSessionId },
         });
-        if (error) throw error;
-        if (data?.error) throw new Error(data.error);
+        if (error || data?.error) throw new Error(await readFunctionError(error, data));
         pushStep("Re-issuing gateway token", "success");
+        setConnectionError(null);
         setGuacIframeUrl(data.iframe_url);
         setConnectionState("connected");
         setIframeLoadFailed(false);
@@ -428,10 +429,12 @@ export default function LabSession() {
       }
       toast({ title: "Reconnecting", description: `Re-establishing your lab session (attempt ${attemptRef.current})...` });
     } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown error";
       console.error("Reconnect failed:", err);
-      pushStep("Re-issuing gateway token", "failed", err instanceof Error ? err.message : "Unknown error");
+      pushStep("Re-issuing gateway token", "failed", message);
+      setConnectionError(message);
       setConnectionState("error");
-      toast({ title: "Reconnect failed", description: err instanceof Error ? err.message : "Unknown error", variant: "destructive" });
+      toast({ title: "Reconnect failed", description: message, variant: "destructive" });
     } finally {
       setRetrying(false);
     }
@@ -684,7 +687,13 @@ export default function LabSession() {
                 <AlertTriangle className="h-8 w-8 text-destructive" />
               </div>
               <h2 className="text-lg font-semibold text-foreground mb-2">Connection Failed</h2>
-              <p className="text-sm text-muted-foreground mb-6">Unable to establish connection to the remote session.</p>
+              <p className="text-sm text-muted-foreground mb-4">Unable to establish connection to the remote session.</p>
+              {connectionError && (
+                <div className="mb-6 w-full max-w-md rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-left">
+                  <p className="text-xs font-medium uppercase tracking-wide text-destructive mb-1">Reason</p>
+                  <p className="text-sm text-foreground break-words">{connectionError}</p>
+                </div>
+              )}
               <GuacSessionTimeline
                 vmId={vmId}
                 sessionId={dbSessionId}

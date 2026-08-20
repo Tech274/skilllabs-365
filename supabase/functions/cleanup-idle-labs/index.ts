@@ -4,7 +4,7 @@ import { correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning
 import { claimIdempotency, completeIdempotency, idempotencyKeyFrom, releaseIdempotency } from "../_shared/idempotency.ts";
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
 import {
-  normalizeAwsRegion, resolveAwsRuntime, startInstance, stopInstance, terminateInstance, type AwsRuntime,
+  normalizeAwsRegion, resolveAwsRuntime, describeInstance, startInstance, stopInstance, terminateInstance, type AwsRuntime,
 } from "../_shared/cloud-providers/aws-runtime.ts";
 
 /**
@@ -218,7 +218,7 @@ Deno.serve(async (req) => {
       if (vm.provider === "aws") {
         const rt = await awsFor(vm.provider_account_id);
         const res = await startInstance(rt, vm.azure_vm_id, normalizeAwsRegion(vm.region) || rt.region);
-        return res.ok ? { ok: true } : { ok: false, alreadyGone: res.missing, error: res.error };
+        return res.ok ? { ok: true } : { ok: false, error: res.error };
       }
       const az = await azureFor(vm.provider_account_id);
       return await startAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
@@ -378,11 +378,31 @@ Deno.serve(async (req) => {
             502,
           );
         }
-        await supabase
-          .from("virtual_machines")
-          .update({ status: "starting", idle_minutes: 0 })
-          .eq("id", targetVmId);
-        return jsonResponse({ success: true, action: "starting", vm_id: targetVmId });
+        // A restarted EC2 instance gets a brand-new public IP, so the stored
+        // address must be refreshed before Guacamole tries to reach the host.
+        let refreshedIp: string | null = null;
+        const update: Record<string, unknown> = { status: "starting", idle_minutes: 0 };
+        if (vm.provider === "aws") {
+          try {
+            const rt = await awsFor(vm.provider_account_id);
+            const region = normalizeAwsRegion(vm.region) || rt.region;
+            for (let i = 0; i < 8; i++) {
+              const inst = await describeInstance(rt, vm.azure_vm_id!, region);
+              if (inst?.publicIp) {
+                refreshedIp = inst.publicIp;
+                update.public_ip = inst.publicIp;
+                if (inst.privateIp) update.private_ip = inst.privateIp;
+                if (inst.state === "running") update.status = "running";
+                break;
+              }
+              await new Promise((r) => setTimeout(r, 3000));
+            }
+          } catch (e) {
+            console.warn(`Could not refresh IP after start for ${vmName}:`, e);
+          }
+        }
+        await supabase.from("virtual_machines").update(update).eq("id", targetVmId);
+        return jsonResponse({ success: true, action: "starting", vm_id: targetVmId, public_ip: refreshedIp });
       }
 
       if (action === "delete-vm") {

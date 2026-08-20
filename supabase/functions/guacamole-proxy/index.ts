@@ -449,7 +449,14 @@ Deno.serve(async (req) => {
 
       // AWS instances live outside the gateway's VPC, so the public IP is the
       // only reachable address; Azure labs stay on the private network.
-      const targetHost = vm.provider === "aws" ? (vm.public_ip || vm.private_ip) : vm.private_ip;
+      const targetHost = vm.provider === "aws" ? vm.public_ip : vm.private_ip;
+      if (!targetHost) {
+        throw new Error(
+          vm.provider === "aws"
+            ? "This AWS instance has no public IP right now (it was likely just restarted). Wait for it to report running, then reconnect."
+            : "This VM has no reachable IP address yet. Wait for provisioning to finish and reconnect.",
+        );
+      }
 
       const connectionName = `session-${vm_id}-${Date.now()}`;
       const connectionId = await createGuacConnection(guacBaseUrl, adminToken, dataSource, {
