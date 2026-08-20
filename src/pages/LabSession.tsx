@@ -120,8 +120,13 @@ export default function LabSession() {
   const [restoredSession, setRestoredSession] = useState(false);
   const [launchSteps, setLaunchSteps] = useState<GuacLaunchStep[]>([]);
   const [retrying, setRetrying] = useState(false);
+  const [autoRetryUntil, setAutoRetryUntil] = useState<number | null>(null);
+  const [autoRetryAttempts, setAutoRetryAttempts] = useState(0);
+  const [autoRetryCountdown, setAutoRetryCountdown] = useState<number | null>(null);
+  const reconnectRef = useRef<(() => Promise<void>) | null>(null);
   const attemptRef = useRef(1);
   const autoOpenedRef = useRef(false);
+
   const [idleWarningMinutes, setIdleWarningMinutes] = useState(0);
   const iframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
