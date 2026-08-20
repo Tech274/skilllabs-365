@@ -257,13 +257,13 @@ Deno.serve(async (req) => {
 
         if (vm.azure_vm_id) {
           try {
-            const az = await azureFor(vm.provider_account_id);
-            await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
+            await deleteCloudVm(vm);
           } catch (e) {
-            console.error("cancel-provisioning: azure delete failed", e);
-            await timeline.failed(SOURCE, "azure-delete", e instanceof Error ? e.message : "Azure delete failed");
+            console.error("cancel-provisioning: cloud delete failed", e);
+            await timeline.failed(SOURCE, "cloud-delete", e instanceof Error ? e.message : "Cloud delete failed");
           }
         }
+
 
         await supabase.from("virtual_machines").update({ status: "terminated" }).eq("id", targetVmId);
         const response = { success: true, action: "cancelled", vm_id: targetVmId, correlation_id: correlationId };
