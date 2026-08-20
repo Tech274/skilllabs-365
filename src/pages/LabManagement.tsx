@@ -22,7 +22,10 @@ import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 
 type LabTemplate = Tables<"lab_templates">;
 
+type CloudProvider = "azure" | "aws";
+
 interface LabForm {
+  provider: CloudProvider;
   name: string;
   description: string;
   protocol: string;
@@ -57,12 +60,68 @@ interface GalleryImageOption {
 }
 
 const emptyForm: LabForm = {
-  name: '', description: '', protocol: 'RDP', vm_size: 'Standard_B2s', os_image: 'Windows Server 2022',
+  provider: 'azure', name: '', description: '', protocol: 'RDP', vm_size: 'Standard_B2s', os_image: 'Windows Server 2022',
   duration: 120, idle_timeout: 20, clipboard_enabled: true, file_transfer_enabled: false, region: 'All Regions', status: 'draft', provider_account_id: '',
   gallery_image_id: '', gallery_image_label: '',
 };
 
 const ALL = "__all__";
+
+/** Per-provider option sets — sizes, regions and default images differ between clouds. */
+const VM_SIZES: Record<CloudProvider, { value: string; label: string }[]> = {
+  azure: [
+    { value: 'Standard_B2s', label: 'B2s (2 vCPU, 4 GB)' },
+    { value: 'Standard_B2ms', label: 'B2ms (2 vCPU, 8 GB)' },
+    { value: 'Standard_B4ms', label: 'B4ms (4 vCPU, 16 GB)' },
+    { value: 'Standard_D2s_v3', label: 'D2s v3 (2 vCPU, 8 GB)' },
+  ],
+  aws: [
+    { value: 't3.medium', label: 't3.medium (2 vCPU, 4 GB)' },
+    { value: 't3.large', label: 't3.large (2 vCPU, 8 GB)' },
+    { value: 't3.xlarge', label: 't3.xlarge (4 vCPU, 16 GB)' },
+    { value: 'm5.large', label: 'm5.large (2 vCPU, 8 GB)' },
+    { value: 'm5.xlarge', label: 'm5.xlarge (4 vCPU, 16 GB)' },
+  ],
+};
+
+const REGIONS: Record<CloudProvider, { value: string; label: string }[]> = {
+  azure: [
+    { value: 'All Regions', label: 'All Regions' },
+    { value: 'East US', label: 'East US' },
+    { value: 'Central India', label: 'Central India' },
+  ],
+  aws: [
+    { value: 'us-east-1', label: 'US East (N. Virginia) — us-east-1' },
+    { value: 'us-west-2', label: 'US West (Oregon) — us-west-2' },
+    { value: 'ap-south-1', label: 'Asia Pacific (Mumbai) — ap-south-1' },
+    { value: 'eu-west-1', label: 'Europe (Ireland) — eu-west-1' },
+    { value: 'ap-southeast-1', label: 'Asia Pacific (Singapore) — ap-southeast-1' },
+  ],
+};
+
+const OS_IMAGES: Record<CloudProvider, { value: string; label: string; protocol: string }[]> = {
+  azure: [
+    { value: 'Windows Server 2022', label: 'Windows Server 2022', protocol: 'RDP' },
+    { value: 'Ubuntu 22.04 LTS', label: 'Ubuntu 22.04 LTS', protocol: 'SSH' },
+  ],
+  aws: [
+    { value: 'Windows Server 2022', label: 'Windows Server 2022 (latest AMI)', protocol: 'RDP' },
+    { value: 'Ubuntu 22.04 LTS', label: 'Ubuntu 22.04 LTS (latest AMI)', protocol: 'SSH' },
+    { value: 'Amazon Linux 2023', label: 'Amazon Linux 2023 (latest AMI)', protocol: 'SSH' },
+  ],
+};
+
+/** Reset provider-specific fields when the cloud changes so we never save an Azure size on AWS. */
+const providerDefaults = (provider: CloudProvider): Partial<LabForm> => ({
+  provider,
+  vm_size: VM_SIZES[provider][0].value,
+  region: REGIONS[provider][0].value,
+  os_image: OS_IMAGES[provider][0].value,
+  protocol: OS_IMAGES[provider][0].protocol,
+  provider_account_id: '',
+  gallery_image_id: '',
+  gallery_image_label: '',
+});
 const GALLERY_CACHE_TTL_MS = 10 * 60 * 1000;
 /** Gallery listings are slow ARM calls — cache per provider account for the session. */
 const galleryCache = new Map<string, { images: GalleryImageOption[]; at: number }>();
@@ -202,8 +261,13 @@ export default function LabManagement() {
     const { data } = await supabase.functions.invoke<{ accounts: ProviderAccount[] }>("cloud-provider-accounts", {
       body: { action: "list" },
     });
-    setProviderAccounts((data?.accounts ?? []).filter(a => a.provider === "azure" && a.status === "active"));
+    setProviderAccounts(
+      (data?.accounts ?? []).filter(a => (a.provider === "azure" || a.provider === "aws") && a.status === "active"),
+    );
   };
+
+  // Only accounts for the selected cloud can back this template.
+  const accountsForProvider = providerAccounts.filter(a => a.provider === form.provider);
 
   const fetchLabs = async () => {
     const { data, error } = await supabase.from("lab_templates").select("*").order("created_at", { ascending: false });
@@ -227,6 +291,7 @@ export default function LabManagement() {
     setEditingLab(lab);
     const anyLab = lab as LabTemplate & { gallery_image_id?: string | null; gallery_image_label?: string | null };
     setForm({
+      provider: (lab.provider === "aws" ? "aws" : "azure") as CloudProvider,
       name: lab.name, description: lab.description || '', protocol: lab.protocol,
       vm_size: lab.vm_size, os_image: lab.os_image, duration: lab.duration,
       idle_timeout: lab.idle_timeout, clipboard_enabled: lab.clipboard_enabled,
@@ -236,7 +301,7 @@ export default function LabManagement() {
       gallery_image_label: anyLab.gallery_image_label ?? '',
     });
     setPinnedImage(null);
-    if (lab.provider_account_id) loadGalleryImages(lab.provider_account_id);
+    if (lab.provider !== "aws" && lab.provider_account_id) loadGalleryImages(lab.provider_account_id);
     setDialogOpen(true);
   };
 
@@ -245,12 +310,12 @@ export default function LabManagement() {
     if (!form.provider_account_id) {
       toast({
         title: "Resource provider required",
-        description: "Pick the Azure account this lab provisions into (Admin → Resource Providers).",
+        description: `Pick the ${form.provider === "aws" ? "AWS" : "Azure"} account this lab provisions into (Admin → Resource Providers).`,
         variant: "destructive",
       });
       return;
     }
-    const payload = { ...form, provider: "azure" as const };
+    const payload = { ...form };
     if (editingLab) {
       const { error } = await supabase.from("lab_templates").update(payload).eq("id", editingLab.id);
       if (error) { toast({ title: "Error", description: error.message, variant: "destructive" }); return; }
@@ -286,7 +351,7 @@ export default function LabManagement() {
       vm_size: lab.vm_size, os_image: lab.os_image, duration: lab.duration,
       idle_timeout: lab.idle_timeout, clipboard_enabled: lab.clipboard_enabled,
       file_transfer_enabled: lab.file_transfer_enabled, region: lab.region, status: 'draft',
-      provider_account_id: lab.provider_account_id,
+      provider: lab.provider, provider_account_id: lab.provider_account_id,
       gallery_image_id: lab.gallery_image_id, gallery_image_label: lab.gallery_image_label,
     };
     const { error } = await supabase.from("lab_templates").insert(insert);
@@ -469,31 +534,54 @@ export default function LabManagement() {
                 <Textarea value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} placeholder="Lab description..." rows={2} />
               </div>
               <div className="space-y-2">
-                <Label>Resource Provider (Azure account)</Label>
+                <Label>Cloud Provider</Label>
+                <Select
+                  value={form.provider}
+                  onValueChange={v => {
+                    const provider = v as CloudProvider;
+                    setForm(f => ({ ...f, ...providerDefaults(provider) }));
+                    setPinnedImage(null);
+                    setGalleryImages([]);
+                    setGalleryError(null);
+                    setGalleryFetchedAt(null);
+                  }}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="azure">Microsoft Azure</SelectItem>
+                    <SelectItem value="aws">Amazon Web Services (EC2)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Resource Provider ({form.provider === "aws" ? "AWS" : "Azure"} account)</Label>
                 <Select
                   value={form.provider_account_id}
                   onValueChange={v => {
                     setForm({ ...form, provider_account_id: v, gallery_image_id: '', gallery_image_label: '' });
                     setPinnedImage(null);
-                    loadGalleryImages(v);
+                    if (form.provider === "azure") loadGalleryImages(v);
                   }}
                 >
                   <SelectTrigger><SelectValue placeholder="Select a resource provider account" /></SelectTrigger>
                   <SelectContent>
-                    {providerAccounts.map(a => (
+                    {accountsForProvider.map(a => (
                       <SelectItem key={a.id} value={a.id}>
                         {a.display_name}{a.is_default ? " (default)" : ""}
+                        {a.default_region ? ` · ${a.default_region}` : ""}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
-                {providerAccounts.length === 0 && (
+                {accountsForProvider.length === 0 && (
                   <p className="text-xs text-muted-foreground">
-                    No active Azure accounts yet — add one under Admin → Resource Providers.
+                    No active {form.provider === "aws" ? "AWS" : "Azure"} accounts yet — add one under Admin → Resource Providers.
                   </p>
                 )}
               </div>
 
+
+              {form.provider === "azure" && (<>
               {/* Compute Image Gallery */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -716,6 +804,22 @@ export default function LabManagement() {
                   );
                 })()}
               </div>
+              </>)}
+              {form.provider === "aws" && (
+                <div className="space-y-2">
+                  <Label className="flex items-center gap-2">
+                    <ImageIcon className="h-3.5 w-3.5 text-primary" /> AMI (optional)
+                  </Label>
+                  <Input
+                    value={form.gallery_image_id}
+                    onChange={e => setForm({ ...form, gallery_image_id: e.target.value.trim(), gallery_image_label: e.target.value.trim() })}
+                    placeholder="ami-0abcdef1234567890"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Leave blank to launch the latest AWS-published AMI that matches the OS image below.
+                  </p>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>Protocol</Label>
@@ -728,17 +832,36 @@ export default function LabManagement() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label>VM Size</Label>
+                  <Label>{form.provider === "aws" ? "Instance Type" : "VM Size"}</Label>
                   <Select value={form.vm_size} onValueChange={v => setForm({ ...form, vm_size: v })}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="Standard_B2s">B2s (2 vCPU, 4 GB)</SelectItem>
-                      <SelectItem value="Standard_B2ms">B2ms (2 vCPU, 8 GB)</SelectItem>
-                      <SelectItem value="Standard_B4ms">B4ms (4 vCPU, 16 GB)</SelectItem>
-                      <SelectItem value="Standard_D2s_v3">D2s v3 (2 vCPU, 8 GB)</SelectItem>
+                      {VM_SIZES[form.provider].map(o => (
+                        <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
+              </div>
+              <div className="space-y-2">
+                <Label>OS Image</Label>
+                <Select
+                  value={form.os_image}
+                  onValueChange={v => {
+                    const opt = OS_IMAGES[form.provider].find(o => o.value === v);
+                    setForm({ ...form, os_image: v, protocol: opt?.protocol ?? form.protocol });
+                  }}
+                >
+                  <SelectTrigger><SelectValue placeholder="Select an OS image" /></SelectTrigger>
+                  <SelectContent>
+                    {OS_IMAGES[form.provider].map(o => (
+                      <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                    ))}
+                    {!OS_IMAGES[form.provider].some(o => o.value === form.os_image) && form.os_image && (
+                      <SelectItem value={form.os_image}>{form.os_image}</SelectItem>
+                    )}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
@@ -755,9 +878,9 @@ export default function LabManagement() {
                 <Select value={form.region} onValueChange={v => setForm({ ...form, region: v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="All Regions">All Regions</SelectItem>
-                    <SelectItem value="East US">East US</SelectItem>
-                    <SelectItem value="Central India">Central India</SelectItem>
+                    {REGIONS[form.provider].map(o => (
+                      <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
