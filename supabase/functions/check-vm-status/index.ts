@@ -3,6 +3,9 @@ import { azureStatusToVmStatus } from "../_shared/vm-state.ts";
 import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
 import { getAzureToken } from "../_shared/azure-preflight.ts";
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
+import {
+  awsStateToVmStatus, describeInstance, normalizeAwsRegion, resolveAwsRuntime,
+} from "../_shared/cloud-providers/aws-runtime.ts";
 
 Deno.serve(async (req) => {
   const corsHeaders = corsHeadersFor(req);
@@ -38,6 +41,30 @@ Deno.serve(async (req) => {
 
     // Credentials come from the Resource Providers registry that created this VM.
     const admin = serviceClient();
+
+    // --- AWS: EC2 instance state is the source of truth ---------------------
+    if (vm.provider === "aws") {
+      const runtime = await resolveAwsRuntime(admin, vm.provider_account_id);
+      const region = normalizeAwsRegion(vm.region) || runtime.region;
+      const instance = await describeInstance(runtime, azureVmId, region);
+      if (!instance) {
+        await supabase.from("virtual_machines").update({ status: "terminated" }).eq("id", vm_id);
+        return jsonResponse({ status: "terminated" });
+      }
+      const mappedAws = awsStateToVmStatus(instance.state);
+      await supabase.from("virtual_machines").update({
+        status: mappedAws,
+        private_ip: instance.privateIp ?? vm.private_ip,
+        public_ip: instance.publicIp ?? vm.public_ip,
+      }).eq("id", vm_id);
+      return jsonResponse({
+        status: mappedAws,
+        private_ip: instance.privateIp,
+        public_ip: instance.publicIp,
+        aws_state: instance.state,
+      });
+    }
+
     const azure = await resolveAzureRuntime(admin, vm.provider_account_id);
     const azureToken = await getAzureToken(azure.tenantId, azure.clientId, azure.clientSecret);
 
