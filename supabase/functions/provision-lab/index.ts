@@ -8,7 +8,7 @@ import { correlationHeaders, correlationIdFrom, ProvisioningTimeline } from "../
 import { claimIdempotency, completeIdempotency, findInFlightVm, idempotencyKeyFrom, releaseIdempotency } from "../_shared/idempotency.ts";
 import {
   assertVmProvisioningReady, ensureAzureResourceGroup, ensureAzureSubnet, ProviderConfigError, resolveAzureRuntime,
-  validateAzureCredentials,
+  validateAzureCredentials, dryRunAzureProvisioning, checkSubnetNetworkPolicy,
   resolveVmAdminPassword, vmProvisioningGaps, normalizeAzureRegion, type AzureRuntime, type SubnetResolution,
 } from "../_shared/cloud-providers/azure-runtime.ts";
 import { loadAzureNetworkDefaults } from "../_shared/azure-network-settings.ts";
