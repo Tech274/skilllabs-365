@@ -134,6 +134,60 @@ export default function AdminResourceProviders() {
     }, {});
   }, [accounts]);
 
+  const loadAwsNetwork = async (vpcOverride?: string) => {
+    if (!form.id) {
+      toast({ title: "Save the account first", description: "The VPC list is read using this account's credentials.", variant: "destructive" });
+      return;
+    }
+    setLoadingAwsNet(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("aws-network", {
+        body: {
+          action: "overview",
+          account_id: form.id,
+          region: form.default_region || undefined,
+          vpc_id: vpcOverride ?? form.config.vpc_id ?? undefined,
+        },
+      });
+      if (error) throw new Error(error.message);
+      if (data?.error) throw new Error(String(data.error));
+      setAwsNet(data as AwsNetworkData);
+      if (!data.vpcs?.length) {
+        toast({ title: "No VPCs found", description: `Region ${data.region} has no VPC — create one or pick another region.`, variant: "destructive" });
+      }
+    } catch (e) {
+      toast({ title: "Could not read AWS network", description: (e as Error).message, variant: "destructive" });
+    }
+    setLoadingAwsNet(false);
+  };
+
+  /** Run the same automatic selection provisioning uses, and store the result. */
+  const autoSelectAwsNetwork = async () => {
+    if (!form.id) {
+      toast({ title: "Save the account first", variant: "destructive" });
+      return;
+    }
+    setLoadingAwsNet(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("aws-network", {
+        body: { action: "ensure", account_id: form.id, region: form.default_region || undefined, vpc_id: form.config.vpc_id || undefined },
+      });
+      if (error) throw new Error(error.message);
+      if (data?.error) throw new Error(String(data.error));
+      const net = data.network as { vpcId: string; subnetId: string; securityGroupId: string; guidance: string[] };
+      setForm((f) => ({
+        ...f,
+        config: { ...f.config, vpc_id: net.vpcId, subnet_id: net.subnetId, security_group_id: net.securityGroupId },
+      }));
+      toast({ title: "Network selected", description: net.guidance?.[0] ?? `Subnet ${net.subnetId} with security group ${net.securityGroupId}.` });
+      await loadAwsNetwork(net.vpcId);
+    } catch (e) {
+      toast({ title: "Auto-select failed", description: (e as Error).message, variant: "destructive" });
+    }
+    setLoadingAwsNet(false);
+  };
+
+
   const loadSubnets = async () => {
     if (!form.id) {
       toast({ title: "Save the account first", description: "Subnets are read using this account's credentials.", variant: "destructive" });
