@@ -266,14 +266,39 @@ export default function LabSession() {
       }, 15000);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown backend error";
+      const payload = (err as { payload?: EdgeFunctionErrorBody | null } | null)?.payload ?? null;
       console.error("Failed to create Guacamole session:", err);
-      pushStep("Requesting Guacamole session", "failed", message);
       resetIdempotency(`guac-session:${targetVmId}`);
+
+      // The gateway reports transient phases (e.g. "compute" while the VM is
+      // still provisioning) with a retry recommendation — keep the session in
+      // a retrying state instead of failing it outright.
+      if (payload?.retryable) {
+        const seconds = payload.retry_after_seconds ?? payload.backoff?.initial_seconds ?? 15;
+        setRetryHint({
+          phase: payload.phase,
+          seconds,
+          multiplier: payload.backoff?.multiplier ?? 1.5,
+          maxSeconds: payload.backoff?.max_seconds ?? 30,
+          message,
+        });
+        recordPhase(payload.phase ? `${payload.phase} (provisioning)` : "provisioning", message);
+        pushStep("Waiting for VM", "running", "VM provisioning — retrying automatically.");
+        setConnectionError(null);
+        setConnectionState("connecting");
+        setAutoRetryUntil((cur) => cur ?? Date.now() + (payload.backoff?.max_total_seconds ?? 300) * 1000);
+        toast({ title: "VM provisioning, retrying", description: `Next attempt in about ${seconds}s.` });
+        return;
+      }
+
+      pushStep("Requesting Guacamole session", "failed", message);
       setConnectionError(message);
       setConnectionState("error");
+      recordPhase("connection failed", message);
       toast({ title: "Connection failed", description: message, variant: "destructive" });
     }
-  }, [pushStep]);
+  }, [pushStep, recordPhase]);
+
 
 
   // Restore the per-user "open in new tab" preference
