@@ -132,6 +132,10 @@ export default function LabSession() {
   const [showInputDebug, setShowInputDebug] = useState(false);
   const [focusEvents, setFocusEvents] = useState<TerminalFocusEvent[]>([]);
   const [recaptureAttempts, setRecaptureAttempts] = useState(0);
+  const [keyEvents, setKeyEvents] = useState<KeyTraceEntry[]>([]);
+  const [phaseTimeline, setPhaseTimeline] = useState<PhaseTransition[]>([]);
+  const [resetStatus, setResetStatus] = useState<string | null>(null);
+  const [resettingConnection, setResettingConnection] = useState(false);
   const focusStateRef = useRef(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [autoNewTab, setAutoNewTab] = useState(false);
@@ -142,6 +146,14 @@ export default function LabSession() {
   const [autoRetryUntil, setAutoRetryUntil] = useState<number | null>(null);
   const [autoRetryAttempts, setAutoRetryAttempts] = useState(0);
   const [autoRetryCountdown, setAutoRetryCountdown] = useState<number | null>(null);
+  const [nextRetryAt, setNextRetryAt] = useState<number | null>(null);
+  // Backend-provided retry recommendation (Retry-After / backoff block).
+  const [retryHint, setRetryHint] = useState<
+    { phase?: string; seconds: number; multiplier: number; maxSeconds: number; message: string } | null
+  >(null);
+  const retryHintRef = useRef<typeof retryHint>(null);
+  retryHintRef.current = retryHint;
+
   const reconnectRef = useRef<(() => Promise<void>) | null>(null);
   const attemptRef = useRef(1);
   const autoOpenedRef = useRef(false);
