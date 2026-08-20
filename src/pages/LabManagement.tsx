@@ -393,6 +393,68 @@ export default function LabManagement() {
     fetchLabs();
   };
 
+  /** Starter AWS templates so admins can provision EC2 labs without hand-building a template. */
+  const AWS_STARTER_TEMPLATES: Omit<LabForm, 'provider' | 'provider_account_id'>[] = [
+    {
+      name: 'AWS Linux Terminal Lab (Amazon Linux 2023)',
+      description: 'Amazon Linux 2023 EC2 instance with SSH access through the Guacamole gateway.',
+      protocol: 'SSH', vm_size: 't3.medium', os_image: 'Amazon Linux 2023',
+      duration: 120, idle_timeout: 20, clipboard_enabled: true, file_transfer_enabled: false,
+      region: 'us-east-1', status: 'published', gallery_image_id: '', gallery_image_label: '',
+    },
+    {
+      name: 'AWS Ubuntu Developer Lab (22.04 LTS)',
+      description: 'Ubuntu 22.04 LTS EC2 instance for developer and DevOps exercises over SSH.',
+      protocol: 'SSH', vm_size: 't3.large', os_image: 'Ubuntu 22.04 LTS',
+      duration: 180, idle_timeout: 20, clipboard_enabled: true, file_transfer_enabled: true,
+      region: 'us-east-1', status: 'published', gallery_image_id: '', gallery_image_label: '',
+    },
+    {
+      name: 'AWS Windows Server 2022 Lab',
+      description: 'Windows Server 2022 EC2 instance with full desktop access over RDP.',
+      protocol: 'RDP', vm_size: 't3.large', os_image: 'Windows Server 2022',
+      duration: 180, idle_timeout: 25, clipboard_enabled: true, file_transfer_enabled: false,
+      region: 'us-east-1', status: 'published', gallery_image_id: '', gallery_image_label: '',
+    },
+  ];
+
+  const seedAwsTemplates = async () => {
+    const awsAccounts = providerAccounts.filter(a => a.provider === "aws" && a.status === "active" && a.readiness?.ready !== false);
+    const account = awsAccounts.find(a => a.is_default) ?? awsAccounts[0];
+    if (!account) {
+      toast({
+        title: "No eligible AWS account",
+        description: "Add a ready AWS account under Admin → Resource Providers before seeding templates.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setSeedingAws(true);
+    try {
+      const existing = new Set(labs.map(l => l.name));
+      const rows = AWS_STARTER_TEMPLATES
+        .filter(t => !existing.has(t.name))
+        .map(t => ({
+          ...t,
+          provider: 'aws',
+          provider_account_id: account.id,
+          region: account.default_region || t.region,
+        })) as TablesInsert<"lab_templates">[];
+      if (rows.length === 0) {
+        toast({ title: "Already seeded", description: "The default AWS templates already exist." });
+        return;
+      }
+      const { error } = await supabase.from("lab_templates").insert(rows);
+      if (error) throw new Error(error.message);
+      toast({ title: "AWS templates added", description: `${rows.length} default AWS lab template${rows.length === 1 ? "" : "s"} created on ${account.display_name}.` });
+      fetchLabs();
+    } catch (err: any) {
+      toast({ title: "Seeding failed", description: err.message, variant: "destructive" });
+    } finally {
+      setSeedingAws(false);
+    }
+  };
+
   const confirmDelete = (lab: LabTemplate) => {
     setDeletingLab(lab);
     setDeleteDialogOpen(true);
@@ -503,7 +565,12 @@ export default function LabManagement() {
             <h1 className="text-2xl font-semibold text-foreground">Lab Management</h1>
             <p className="text-sm text-muted-foreground mt-1">{labs.length} lab templates configured</p>
           </div>
-          <Button onClick={openCreate} className="gap-2"><Plus className="h-4 w-4" /> Create Lab Template</Button>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={seedAwsTemplates} disabled={seedingAws} className="gap-2">
+              {seedingAws ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} Add default AWS templates
+            </Button>
+            <Button onClick={openCreate} className="gap-2"><Plus className="h-4 w-4" /> Create Lab Template</Button>
+          </div>
         </div>
 
         {loading ? (
@@ -636,11 +703,34 @@ export default function LabManagement() {
                     ))}
                   </SelectContent>
                 </Select>
-                {accountsForProvider.length === 0 && (
-                  <p className="text-xs text-muted-foreground">
-                    No active {form.provider === "aws" ? "AWS" : "Azure"} accounts yet — add one under Admin → Resource Providers.
+                {accountsLoading && (
+                  <p className="text-xs text-muted-foreground flex items-center gap-2">
+                    <Loader2 className="h-3 w-3 animate-spin" /> Checking eligible {form.provider === "aws" ? "AWS" : "Azure"} accounts…
                   </p>
                 )}
+                {(() => {
+                  const reason = providerUnavailableReason();
+                  if (!reason) return null;
+                  return (
+                    <div className="rounded-md border border-warning/40 bg-warning/5 p-3 space-y-2">
+                      <p className="text-xs font-medium flex items-center gap-2 text-warning">
+                        <AlertTriangle className="h-3.5 w-3.5" /> {reason.title}
+                      </p>
+                      <p className="text-xs text-muted-foreground">{reason.detail}</p>
+                      <ul className="text-xs text-muted-foreground list-disc pl-4 space-y-1">
+                        {reason.fixes.filter(Boolean).map(f => <li key={f}>{f}</li>)}
+                      </ul>
+                      <div className="flex gap-2 pt-1">
+                        <Button type="button" size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={fetchProviderAccounts}>
+                          <RefreshCw className="h-3 w-3" /> Re-check
+                        </Button>
+                        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => navigate("/admin/resource-providers")}>
+                          Open Resource Providers
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
 
