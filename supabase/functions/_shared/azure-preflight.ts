@@ -156,6 +156,24 @@ export async function verifyAzureSubscription(opts: {
     displayName = parsed.displayName;
   } catch { /* ignore */ }
 
+  // A disabled/warned subscription still answers GET requests but rejects every
+  // write (ReadOnlyDisabledSubscription on the first NIC), so stop here.
+  if (typeof subState === "string" && subState.toLowerCase() !== "enabled") {
+    const issue = detectConfigIssue("DisabledSubscription", { subscriptionId, resourceGroup, accountName });
+    return {
+      ok: false,
+      step: "subscription",
+      code: "DisabledSubscription",
+      message:
+        `Azure subscription ${subscriptionId}${displayName ? ` (${displayName})` : ""} is in state "${subState}" ` +
+        `and is read-only, so no VM can be created.`,
+      setting: issue?.setting ?? "Resource Providers → Subscription ID",
+      suggestion: issue?.suggestion,
+      details: { subscription_id: subscriptionId, state: subState, display_name: displayName },
+    };
+  }
+
+
   if (resourceGroup) {
     const rgRes = await fetch(
       `https://management.azure.com/subscriptions/${subscriptionId}/resourcegroups/${resourceGroup}?api-version=2021-04-01`,
