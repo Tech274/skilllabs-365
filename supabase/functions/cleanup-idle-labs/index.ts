@@ -4,7 +4,7 @@ import { correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning
 import { claimIdempotency, completeIdempotency, idempotencyKeyFrom, releaseIdempotency } from "../_shared/idempotency.ts";
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
 import {
-  normalizeAwsRegion, resolveAwsRuntime, stopInstance, terminateInstance, type AwsRuntime,
+  normalizeAwsRegion, resolveAwsRuntime, startInstance, stopInstance, terminateInstance, type AwsRuntime,
 } from "../_shared/cloud-providers/aws-runtime.ts";
 
 /**
@@ -86,6 +86,27 @@ async function deallocateAzureVM(
   return { ok: false, error: `[${res.status}] ${body}` };
 }
 
+/** Start (power on) a deallocated Azure VM */
+async function startAzureVM(
+  token: string,
+  subscriptionId: string,
+  resourceGroup: string,
+  vmName: string
+): Promise<AzureOpResult> {
+  const apiVersion = "2024-03-01";
+  const res = await fetch(
+    `https://management.azure.com/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.Compute/virtualMachines/${vmName}/start?api-version=${apiVersion}`,
+    { method: "POST", headers: { Authorization: `Bearer ${token}` } }
+  );
+  if (res.ok) return { ok: true };
+  const body = await res.text();
+  if (res.status === 404 || /ResourceNotFound|ResourceGroupNotFound/i.test(body)) {
+    return { ok: false, alreadyGone: true, error: "VM no longer exists in Azure" };
+  }
+  console.error(`Failed to start VM ${vmName}: ${body}`);
+  return { ok: false, error: `[${res.status}] ${body}` };
+}
+
 /** Delete Azure VM and its resources */
 async function deleteAzureVM(
   token: string,
@@ -144,7 +165,7 @@ Deno.serve(async (req) => {
     // Owner-scoped actions (cancel / stop / delete a specific VM) only need a
     // signed-in user — ownership is verified against the VM row below.
     // Everything else (bulk cleanup, purge, guacamole reset) stays admin only.
-    const OWNER_SCOPED = new Set(["cancel-provisioning", "stop-vm", "delete-vm"]);
+    const OWNER_SCOPED = new Set(["cancel-provisioning", "stop-vm", "start-vm", "delete-vm"]);
     const auth = OWNER_SCOPED.has(action) && targetVmId
       ? await requireUser(req)
       : await requireAdmin(req);
@@ -190,6 +211,17 @@ Deno.serve(async (req) => {
       }
       const az = await azureFor(vm.provider_account_id);
       return await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
+    };
+
+    const startCloudVm = async (vm: CloudVmRow): Promise<AzureOpResult> => {
+      if (!vm.azure_vm_id) return { ok: false, alreadyGone: true, error: "No cloud resource attached to this VM" };
+      if (vm.provider === "aws") {
+        const rt = await awsFor(vm.provider_account_id);
+        const res = await startInstance(rt, vm.azure_vm_id, normalizeAwsRegion(vm.region) || rt.region);
+        return res.ok ? { ok: true } : { ok: false, alreadyGone: res.missing, error: res.error };
+      }
+      const az = await azureFor(vm.provider_account_id);
+      return await startAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
     };
 
     const deleteCloudVm = async (vm: CloudVmRow): Promise<AzureOpResult> => {
@@ -285,7 +317,7 @@ Deno.serve(async (req) => {
     }
 
     // Handle targeted stop/delete actions
-    if ((action === "stop-vm" || action === "delete-vm") && targetVmId) {
+    if ((action === "stop-vm" || action === "start-vm" || action === "delete-vm") && targetVmId) {
       const { data: vm } = await supabase
         .from("virtual_machines")
         .select("id, azure_vm_id, status, provider, region, provider_account_id, user_id")
@@ -299,11 +331,13 @@ Deno.serve(async (req) => {
       const forbidden = await requireOwnerOrAdmin(auth, vm.user_id);
       if (forbidden) return forbidden;
 
-      await supabase
-        .from("sessions")
-        .update({ ended_at: new Date().toISOString(), status: "completed" })
-        .eq("vm_id", targetVmId)
-        .eq("status", "active");
+      if (action !== "start-vm") {
+        await supabase
+          .from("sessions")
+          .update({ ended_at: new Date().toISOString(), status: "completed" })
+          .eq("vm_id", targetVmId)
+          .eq("status", "active");
+      }
 
       const vmName = cloudResourceName(vm);
       const cloud = vm.provider === "aws" ? "AWS" : "Azure";
@@ -322,6 +356,33 @@ Deno.serve(async (req) => {
         }
         await supabase.from("virtual_machines").update({ status: "deallocated" }).eq("id", targetVmId);
         return jsonResponse({ success: true, action: "stopped", vm_id: targetVmId });
+      }
+
+      if (action === "start-vm") {
+        if (!["stopped", "deallocated", "expired", "idle"].includes(vm.status)) {
+          return errorResponse(`VM is ${vm.status} — only stopped or deallocated VMs can be started.`, 400);
+        }
+        if (!vmName) return errorResponse("This VM has no cloud resource to start. Launch the lab again.", 400);
+        try {
+          const started = await startCloudVm(vm);
+          if (!started.ok) {
+            if (started.alreadyGone) {
+              await supabase.from("virtual_machines").update({ status: "terminated" }).eq("id", targetVmId);
+              return errorResponse(`${cloud} resource "${vmName}" no longer exists — launch the lab again.`, 410);
+            }
+            return errorResponse(`${cloud} refused to start "${vmName}": ${started.error}`, 502);
+          }
+        } catch (e) {
+          return errorResponse(
+            `Cloud credentials unavailable for this VM: ${e instanceof Error ? e.message : String(e)}. Check Admin → Resource Providers.`,
+            502,
+          );
+        }
+        await supabase
+          .from("virtual_machines")
+          .update({ status: "starting", idle_minutes: 0 })
+          .eq("id", targetVmId);
+        return jsonResponse({ success: true, action: "starting", vm_id: targetVmId });
       }
 
       if (action === "delete-vm") {
