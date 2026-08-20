@@ -288,9 +288,17 @@ export default function LabSession() {
             toast({ title: "Session restored", description: "Reconnected to your existing lab session." });
           } catch {
             clearPersistedSession(vmId);
-            createGuacSession(vmId);
+            if (!awaitReady) createGuacSession(vmId);
           }
         })();
+        return;
+      }
+      if (awaitReady) {
+        // The lab was just launched/started: the VM is still provisioning, so
+        // connecting now always fails. Let the auto-reconnect loop poll until
+        // it reports running with a reachable address.
+        setConnectionState("connecting");
+        pushStep("Waiting for VM", "running", "Waiting for the lab to finish provisioning...");
         return;
       }
       createGuacSession(vmId);
@@ -299,7 +307,8 @@ export default function LabSession() {
       const timer = setTimeout(() => setConnectionState("connected"), 2500);
       return () => clearTimeout(timer);
     }
-  }, [vmId, createGuacSession]);
+  }, [vmId, createGuacSession, awaitReady, pushStep]);
+
   /** Append an entry to the on-screen focus activity log (newest first). */
   const logFocusEvent = useCallback((label: string, detail?: string | null) => {
     setFocusEvents((prev) => [
