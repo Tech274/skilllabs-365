@@ -114,7 +114,7 @@ export async function testAccount(account: {
     }
 
     if (provider === "aws") {
-      const { stsGetCallerIdentity } = await import("./aws.ts");
+      const { stsGetCallerIdentity, assumeRole } = await import("./aws.ts");
       if (!credentials.access_key_id || !credentials.secret_access_key) {
         return { ok: false, message: "Access Key ID and Secret Access Key are required." };
       }
@@ -123,7 +123,39 @@ export async function testAccount(account: {
         secretAccessKey: credentials.secret_access_key,
         sessionToken: credentials.session_token || null,
       });
-      return { ok: true, message: `Connected as ${id.Arn ?? id.Account}.`, details: id };
+
+      const roleArn = String(config.default_role_arn || "");
+      if (!roleArn) {
+        return {
+          ok: true,
+          message: `Credentials valid — connected as ${id.Arn ?? id.Account}. Add a Default Role ARN to validate lab access.`,
+          details: id,
+        };
+      }
+      try {
+        const tmp = await assumeRole({
+          accessKeyId: credentials.access_key_id,
+          secretAccessKey: credentials.secret_access_key,
+          sessionToken: credentials.session_token || null,
+          roleArn,
+          roleSessionName: `provider-test-${Date.now().toString(36)}`,
+          durationSeconds: 900,
+          externalId: config.external_id ? String(config.external_id) : null,
+        });
+        return {
+          ok: true,
+          message: `Connected as ${id.Arn ?? id.Account} and assumed ${roleArn}.`,
+          details: { ...id, role_arn: roleArn, assumed_until: tmp.Expiration },
+        };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        return {
+          ok: false,
+          message: `Credentials valid (${id.Arn ?? id.Account}) but AssumeRole on ${roleArn} failed: ${msg.slice(0, 300)}. ` +
+            `Check the role's trust policy allows this principal${config.external_id ? " with the configured External ID" : ""}.`,
+          details: { ...id, role_arn: roleArn },
+        };
+      }
     }
 
     return { ok: false, message: `Connection testing is not available for ${provider} yet.` };

@@ -53,7 +53,7 @@ interface StsCreds {
 }
 
 /** SigV4-signed POST to sts.amazonaws.com AssumeRole. Returns temporary credentials. */
-async function assumeRole(opts: {
+export async function assumeRole(opts: {
   accessKeyId: string;
   secretAccessKey: string;
   sessionToken?: string | null;
