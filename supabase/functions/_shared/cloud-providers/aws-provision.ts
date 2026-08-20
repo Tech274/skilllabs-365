@@ -16,6 +16,16 @@ import {
 
 const SOURCE = "provision-lab";
 
+/** Password that satisfies both Linux PAM and Windows complexity policies. */
+function generateLabPassword(): string {
+  const sets = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789", "!@#%^*-_"];
+  const bytes = crypto.getRandomValues(new Uint8Array(20));
+  const all = sets.join("");
+  const chars = sets.map((set, i) => set[bytes[i] % set.length]);
+  for (let i = sets.length; i < bytes.length; i++) chars.push(all[bytes[i] % all.length]);
+  return chars.join("");
+}
+
 export interface AwsProvisionResult {
   vm_id: string;
   instance_id: string;
@@ -77,6 +87,7 @@ export async function provisionAwsLab(opts: {
   }
 
   // --- Reachability validation + least-privilege rules ---------------------
+  const protocolForLab = String(template.protocol ?? "ssh").toLowerCase() === "rdp" ? "rdp" : "ssh";
   const ports = labPortRules({ protocol: template.protocol, osImage: template.os_image });
   const sourceCidrs = gatewaySourceCidrs(runtime);
   await trace.start(SOURCE, "aws-network-validate", "Checking the gateway can reach the lab ports");
@@ -186,12 +197,42 @@ export async function provisionAwsLab(opts: {
     instance_type: instanceType, region, hourly_rate: hourlyRate,
   });
 
+  // --- Lab sign-in credentials ---------------------------------------------
+  // Guacamole authenticates with a password, so the instance is bootstrapped
+  // with a per-lab user via cloud-init. The secret lands in a service-role-only
+  // table, never in the VM row the browser can read.
+  const labUsername = "labuser";
+  const labPassword = generateLabPassword();
+  const isWindows = /windows/i.test(String(template.os_image ?? "")) || protocolForLab === "rdp";
+  const userData = isWindows
+    ? `<powershell>
+$pw = ConvertTo-SecureString '${labPassword}' -AsPlainText -Force
+if (Get-LocalUser -Name '${labUsername}' -ErrorAction SilentlyContinue) {
+  Set-LocalUser -Name '${labUsername}' -Password $pw
+} else {
+  New-LocalUser -Name '${labUsername}' -Password $pw -PasswordNeverExpires -AccountNeverExpires
+}
+Add-LocalGroupMember -Group 'Administrators' -Member '${labUsername}' -ErrorAction SilentlyContinue
+Add-LocalGroupMember -Group 'Remote Desktop Users' -Member '${labUsername}' -ErrorAction SilentlyContinue
+</powershell>`
+    : `#!/bin/bash
+set -e
+id -u ${labUsername} >/dev/null 2>&1 || useradd -m -s /bin/bash ${labUsername}
+echo '${labUsername}:${labPassword}' | chpasswd
+usermod -aG wheel ${labUsername} 2>/dev/null || usermod -aG sudo ${labUsername} 2>/dev/null || true
+sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+sed -i 's/^#\?KbdInteractiveAuthentication.*/KbdInteractiveAuthentication no/' /etc/ssh/sshd_config
+mkdir -p /etc/ssh/sshd_config.d
+printf 'PasswordAuthentication yes\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/60-lab.conf
+systemctl restart sshd || systemctl restart ssh || true
+`;
+
   // --- Launch --------------------------------------------------------------
   await trace.start(SOURCE, "vm-create", `Launching EC2 ${instanceType} in ${region}`);
   let instance;
   try {
     try {
-      instance = await runLabInstance(runtime, { region, amiId: image.amiId, instanceType, network, tags });
+      instance = await runLabInstance(runtime, { region, amiId: image.amiId, instanceType, network, tags, userData });
     } catch (launchErr) {
       // Some legacy zones (us-east-1e) do not offer modern instance families and EC2 only
       // reports it at RunInstances time — retry in another zone of the same VPC.
@@ -214,7 +255,7 @@ export async function provisionAwsLab(opts: {
         network.availabilityZone = alt.availability_zone;
         network.assignsPublicIp = alt.map_public_ip;
         try {
-          instance = await runLabInstance(runtime, { region, amiId: image.amiId, instanceType, network, tags });
+          instance = await runLabInstance(runtime, { region, amiId: image.amiId, instanceType, network, tags, userData });
           lastErr = null;
           break;
         } catch (retryErr) {
@@ -240,6 +281,10 @@ export async function provisionAwsLab(opts: {
     });
     throw e;
   }
+
+  await supabase.from("vm_access_credentials").upsert({
+    vm_id: vmRecord.id, username: labUsername, password: labPassword,
+  }, { onConflict: "vm_id" });
 
   // Anything that fails from here on leaves a *running* instance behind, so the
   // rollback must terminate it as well as undo the network changes.
