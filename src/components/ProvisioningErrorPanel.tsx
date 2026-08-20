@@ -41,6 +41,19 @@ export function ProvisioningErrorPanel({ message, payload, canAdminister, compac
         </ol>
       )}
 
+      {!compact && hint.fixIt && (
+        <div className="ml-6 rounded-md border border-primary/40 bg-primary/5 p-2.5 space-y-1">
+          <div className="flex items-center gap-1.5">
+            <Wrench className="h-3.5 w-3.5 text-primary" />
+            <p className="text-xs font-semibold text-primary">{hint.fixIt.title}</p>
+          </div>
+          <ol className="list-decimal list-inside space-y-0.5 text-[11px] text-foreground/80">
+            {hint.fixIt.steps.map((s) => <li key={s}>{s}</li>)}
+          </ol>
+        </div>
+      )}
+
+
       {canAdminister && hint.adminPath && (
         <div className="pl-6">
           <Button asChild size="sm" variant="outline" className="h-7 gap-1.5 text-[11px]">
