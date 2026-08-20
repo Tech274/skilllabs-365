@@ -7,6 +7,10 @@ import {
   instanceStatusEvents, normalizeAwsRegion, resolveAwsImage, resolveAwsRuntime,
   resolveInstanceType, runLabInstance, type AwsRuntime,
 } from "./aws-runtime.ts";
+import {
+  gatewaySourceCidrs, healLabNetwork, labPortRules, validateLabNetwork,
+} from "./aws-network-guard.ts";
+
 
 const SOURCE = "provision-lab";
 
