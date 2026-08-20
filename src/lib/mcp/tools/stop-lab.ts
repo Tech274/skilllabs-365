@@ -39,7 +39,7 @@ export default defineTool({
         apikey: supabaseApiKey(),
         Authorization: `Bearer ${ctx.getToken()}`,
       },
-      body: JSON.stringify({ vm_id, action }),
+      body: JSON.stringify({ vm_id, action: action === "delete" ? "delete-vm" : "stop-vm" }),
     });
 
     const body = await res.text();
