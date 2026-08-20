@@ -370,7 +370,7 @@ export default function VirtualMachines() {
         if (["running", "idle"].includes(vm.status) && entry.phase !== "running") {
           next[vm.id] = { ...entry, phase: "running", message: vm.public_ip ?? vm.private_ip ?? "Ready" };
           changed = true;
-        } else if (["failed", "terminated"].includes(vm.status) && entry.phase !== "failed") {
+        } else if (["failed", "terminated"].includes(vm.status)) {
           next[vm.id] = { ...entry, phase: "failed", message: `VM entered ${vm.status} state` };
           changed = true;
         }
