@@ -7,6 +7,10 @@ import {
   instanceStatusEvents, normalizeAwsRegion, resolveAwsImage, resolveAwsRuntime,
   resolveInstanceType, runLabInstance, type AwsRuntime,
 } from "./aws-runtime.ts";
+import {
+  gatewaySourceCidrs, healLabNetwork, labPortRules, validateLabNetwork,
+} from "./aws-network-guard.ts";
+
 
 const SOURCE = "provision-lab";
 
@@ -67,6 +71,54 @@ export async function provisionAwsLab(opts: {
   for (const note of network.guidance) {
     await trace.skipped(SOURCE, "aws-network-guidance", note, { region });
   }
+
+  // --- Reachability validation + least-privilege rules ---------------------
+  const ports = labPortRules({ protocol: template.protocol, osImage: template.os_image });
+  const sourceCidrs = gatewaySourceCidrs(runtime);
+  await trace.start(SOURCE, "aws-network-validate", "Checking the gateway can reach the lab ports");
+  let report = await validateLabNetwork({
+    runtime, region, vpcId: network.vpcId, subnetId: network.subnetId,
+    securityGroupId: network.securityGroupId, ports, sourceCidrs,
+  });
+  if (report.auto_fixes.length) {
+    const healed = await healLabNetwork({ runtime, region, report });
+    for (const fix of healed.applied) await trace.success(SOURCE, "aws-network-selfheal", fix, { region });
+    for (const err of healed.errors) await trace.failed(SOURCE, "aws-network-selfheal", err, { region });
+    report = await validateLabNetwork({
+      runtime, region, vpcId: network.vpcId, subnetId: network.subnetId,
+      securityGroupId: network.securityGroupId, ports, sourceCidrs,
+    });
+  }
+  for (const check of report.checks) {
+    const msg = `${check.label}: ${check.detail}${check.remediation ? ` → ${check.remediation}` : ""}`;
+    if (check.status === "fail") await trace.failed(SOURCE, `aws-net-${check.id}`, msg, check);
+    else if (check.status === "warn") await trace.skipped(SOURCE, `aws-net-${check.id}`, msg, check);
+    else await trace.success(SOURCE, `aws-net-${check.id}`, msg, check);
+  }
+  if (report.reachable) {
+    await trace.success(
+      SOURCE,
+      "aws-network-validate",
+      `Gateway reachability confirmed for ${ports.map((p) => `${p.label}/${p.port}`).join(", ")} from ${sourceCidrs.join(", ")}`,
+      { rule_plan: report.rule_plan },
+    );
+  } else {
+    const blocking = report.checks.filter((c) => c.status === "fail");
+    await trace.failed(
+      SOURCE,
+      "aws-network-validate",
+      `Lab network cannot reach the Guacamole gateway: ${blocking.map((c) => c.detail).join(" ")}`,
+      { checks: blocking, rule_plan: report.rule_plan },
+    );
+    throw new AwsConfigError(
+      `Lab network is not reachable from the Guacamole gateway: ${blocking.map((c) => c.detail).join(" ")}`,
+      `Resource Providers → ${runtime.displayName} → Network (${region})`,
+      blocking.map((c) => c.remediation).filter(Boolean).join(" ") ||
+        "Fix the VPC routing / network ACL for the selected subnet, then retry.",
+      ["subnet_id", "security_group_id"],
+    );
+  }
+
 
   // --- Image + size --------------------------------------------------------
   const instanceType = resolveInstanceType(template.vm_size, runtime);

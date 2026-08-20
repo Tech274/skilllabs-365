@@ -1,13 +1,17 @@
 // Admin-only AWS network discovery for the Resource Providers screen.
-// Lists VPCs / subnets / security groups per region and can run the same
-// automatic selection that provisioning uses, so admins see exactly what a
-// launch would pick (or what is missing) before any lab is started.
+// Lists VPCs / subnets / security groups per region, runs the same automatic
+// selection provisioning uses, validates gateway reachability and can generate
+// (and apply) least-privilege per-session security group rules.
 import { corsHeadersFor, requireAdmin, errorResponse, jsonResponse } from "../_shared/auth.ts";
 import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
 import {
   AwsConfigError, awsCredentials, ensureAwsNetwork, listSecurityGroups, listSubnets, listVpcs,
   normalizeAwsRegion, resolveAwsRuntime,
 } from "../_shared/cloud-providers/aws-runtime.ts";
+import {
+  applySecurityGroupRules, gatewaySourceCidrs, healLabNetwork, labPortRules, planSecurityGroupRules,
+  validateLabNetwork,
+} from "../_shared/cloud-providers/aws-network-guard.ts";
 
 Deno.serve(async (req) => {
   const corsHeaders = corsHeadersFor(req);
@@ -25,6 +29,13 @@ Deno.serve(async (req) => {
     const runtime = await resolveAwsRuntime(admin, accountId);
     const region = normalizeAwsRegion(body.region) || runtime.region;
     const vpcId = body.vpc_id ? String(body.vpc_id) : undefined;
+
+    const ports = () => labPortRules({
+      protocol: body.protocol ? String(body.protocol) : null,
+      osImage: body.os_image ? String(body.os_image) : null,
+      extraPorts: Array.isArray(body.extra_ports) ? body.extra_ports.map(Number) : null,
+    });
+    const cidrs = () => gatewaySourceCidrs(runtime, Array.isArray(body.source_cidrs) ? body.source_cidrs.map(String) : null);
 
     switch (action) {
       case "vpcs":
@@ -44,6 +55,53 @@ Deno.serve(async (req) => {
         });
         return jsonResponse({ region, network });
       }
+
+      case "plan_rules": {
+        const network = await ensureAwsNetwork(runtime, region, {
+          vpcId,
+          subnetId: body.subnet_id ? String(body.subnet_id) : undefined,
+          securityGroupId: body.security_group_id ? String(body.security_group_id) : undefined,
+        });
+        const plan = await planSecurityGroupRules({
+          runtime, region, groupId: network.securityGroupId, ports: ports(), sourceCidrs: cidrs(),
+        });
+        return jsonResponse({ region, network, rule_plan: plan });
+      }
+
+      case "apply_rules": {
+        const network = await ensureAwsNetwork(runtime, region, {
+          vpcId,
+          subnetId: body.subnet_id ? String(body.subnet_id) : undefined,
+          securityGroupId: body.security_group_id ? String(body.security_group_id) : undefined,
+        });
+        const plan = await planSecurityGroupRules({
+          runtime, region, groupId: network.securityGroupId, ports: ports(), sourceCidrs: cidrs(),
+        });
+        const result = await applySecurityGroupRules({ runtime, region, plan, revoke: body.revoke !== false });
+        return jsonResponse({ region, network, rule_plan: plan, result });
+      }
+
+      case "validate":
+      case "heal": {
+        const network = await ensureAwsNetwork(runtime, region, {
+          vpcId,
+          subnetId: body.subnet_id ? String(body.subnet_id) : undefined,
+          securityGroupId: body.security_group_id ? String(body.security_group_id) : undefined,
+        });
+        let report = await validateLabNetwork({
+          runtime, region, vpcId: network.vpcId, subnetId: network.subnetId,
+          securityGroupId: network.securityGroupId, ports: ports(), sourceCidrs: cidrs(),
+        });
+        if (action === "validate") return jsonResponse({ region, network, report });
+
+        const healed = await healLabNetwork({ runtime, region, report });
+        report = await validateLabNetwork({
+          runtime, region, vpcId: network.vpcId, subnetId: network.subnetId,
+          securityGroupId: network.securityGroupId, ports: ports(), sourceCidrs: cidrs(),
+        });
+        return jsonResponse({ region, network, report, healed });
+      }
+
 
       case "overview":
       default: {

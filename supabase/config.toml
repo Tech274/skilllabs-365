@@ -32,3 +32,6 @@ verify_jwt = false
 
 [functions.capacity-cost-alerts]
 verify_jwt = false
+
+[functions.aws-lab-preflight]
+verify_jwt = false

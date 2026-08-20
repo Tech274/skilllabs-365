@@ -16,6 +16,7 @@ import type { Tables } from "@/integrations/supabase/types";
 import { AiInsightCard } from "@/components/AiInsightCard";
 import { AiChatPanel } from "@/components/AiChatPanel";
 import { ProvisioningProgress } from "@/components/ProvisioningProgress";
+import { AwsNetworkPreflight } from "@/components/AwsNetworkPreflight";
 import { useProvisioning } from "@/hooks/use-provisioning";
 import { estimateLabCost } from "@/lib/azure-pricing";
 import { DollarSign } from "lucide-react";
@@ -185,6 +186,7 @@ export default function StudentDashboard() {
                     <Badge variant="outline" className="text-[10px] font-mono">{lab.vm_size}</Badge>
                     <Badge variant="outline" className="text-[10px]">{lab.region}</Badge>
                   </div>
+                  {lab.provider === "aws" && <AwsNetworkPreflight labTemplateId={lab.id} />}
                   {launchErrors[lab.id] && (
                     <ProvisioningErrorPanel
                       message={launchErrors[lab.id]}
