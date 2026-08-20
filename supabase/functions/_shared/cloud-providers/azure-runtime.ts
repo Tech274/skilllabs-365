@@ -183,7 +183,31 @@ async function armToken(runtime: AzureRuntime): Promise<string> {
   return (await res.json()).access_token as string;
 }
 
+export interface SubnetResolution {
+  subnetId: string;
+  created: boolean;
+  source: "configured" | "discovered" | "created";
+  /** Parent virtual network ARM id, when derivable from the subnet id. */
+  vnetId: string | null;
+  resourceGroup: string;
+  region: string;
+  startedAt: string;
+  resolvedAt: string;
+}
+
+/** `/…/virtualNetworks/<vnet>/subnets/<subnet>` → `/…/virtualNetworks/<vnet>` */
+export function vnetIdFromSubnetId(subnetId: string): string | null {
+  const idx = subnetId.toLowerCase().indexOf("/subnets/");
+  return idx > 0 ? subnetId.slice(0, idx) : null;
+}
+
+/** Extract the resource group segment from any ARM resource id. */
+export function resourceGroupFromId(id: string): string | null {
+  return /\/resourceGroups\/([^/]+)/i.exec(id)?.[1] ?? null;
+}
+
 /**
+
  * Resolve a usable subnet for lab VMs when the provider record has none:
  * reuse an existing VNet in the target region, otherwise create a dedicated
  * lab VNet. The discovered id is persisted back onto the provider account so
