@@ -229,6 +229,31 @@ async function logSessionEvent(supabase: any, sessionId: string, eventType: stri
   }
 }
 
+/** RFC1918 / link-local addresses are unreachable from the edge runtime. */
+function isPrivateAddress(host: string): boolean {
+  return /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
+}
+
+/**
+ * Retire every active session pointing at a VM that can no longer be reached,
+ * and leave an auditable trail (disconnect reason + session event) so the RDP
+ * screen can explain exactly why the previous session was not reused.
+ */
+// deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
+async function retireStaleSessions(supabase: any, vmId: string, reason: string, detail: Record<string, unknown>) {
+  const endedAt = new Date().toISOString();
+  const { data: stale } = await supabase
+    .from("sessions").select("id").eq("vm_id", vmId).eq("status", "active");
+  await supabase.from("sessions")
+    .update({ status: "ended", ended_at: endedAt, disconnect_reason: reason })
+    .eq("vm_id", vmId).eq("status", "active");
+  for (const s of stale ?? []) {
+    await logSessionEvent(supabase, s.id, "session_end", { reason, ended_at: endedAt, ...detail });
+  }
+  return (stale ?? []).length;
+}
+
+
 Deno.serve(async (req) => {
   const corsHeaders = corsHeadersFor(req);
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
