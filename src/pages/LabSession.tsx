@@ -483,7 +483,7 @@ export default function LabSession() {
       pushStep("Checking VM status", "running");
       const { data: vmRow, error: vmErr } = await supabase
         .from("virtual_machines")
-        .select("status, private_ip")
+        .select("status, private_ip, public_ip, provider")
         .eq("id", vmId)
         .maybeSingle();
       if (vmErr) {
@@ -491,10 +491,22 @@ export default function LabSession() {
       } else if (!vmRow) {
         pushStep("Checking VM status", "failed", "VM record not found — it may have been terminated.");
       } else {
-        pushStep("Checking VM status", "success", `Status: ${vmRow.status}${vmRow.private_ip ? ` · ${vmRow.private_ip}` : ""}`);
-        if (!["running", "idle", "starting"].includes(vmRow.status)) {
-          setConnectionState("error");
+        const address = vmRow.provider === "aws" ? vmRow.public_ip : vmRow.private_ip;
+        pushStep("Checking VM status", "success", `Status: ${vmRow.status}${address ? ` · ${address}` : ""}`);
+        const ready = ["running", "ready", "active", "idle"].includes(String(vmRow.status ?? "").toLowerCase()) && !!address;
+        if (!ready) {
+          // Provisioning/starting is expected right after a launch — keep the
+          // auto-retry loop armed instead of failing the whole page.
+          const transient = ["provisioning", "creating", "pending", "starting", "booting", "queued"]
+            .includes(String(vmRow.status ?? "").toLowerCase());
+          pushStep("Waiting for VM", transient ? "running" : "failed",
+            `VM is "${vmRow.status}"${address ? "" : " and has no reachable address yet"}.`);
           setRetrying(false);
+          if (transient || autoRetryUntil) {
+            setConnectionState("connecting");
+            return;
+          }
+          setConnectionState("error");
           toast({
             title: "VM is not ready",
             description: `The VM is currently "${vmRow.status}". Wait for it to reach running before reconnecting.`,
@@ -503,6 +515,7 @@ export default function LabSession() {
           return;
         }
       }
+
     }
 
     try {
