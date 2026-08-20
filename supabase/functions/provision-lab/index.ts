@@ -12,7 +12,9 @@ import {
   resolveVmAdminPassword, vmProvisioningGaps, normalizeAzureRegion, type AzureRuntime,
 } from "../_shared/cloud-providers/azure-runtime.ts";
 import { loadAzureNetworkDefaults } from "../_shared/azure-network-settings.ts";
+import { AwsConfigError, provisionAwsLab } from "../_shared/cloud-providers/aws-provision.ts";
 import { checkConnectivity } from "../_shared/connectivity-check.ts";
+
 
 const SOURCE = "provision-lab";
 
