@@ -912,36 +912,50 @@ export default function LabSession() {
                     </Button>
                   </div>
                 )}
-                <iframe
-                  ref={iframeRef}
-                  src={guacamoleUrl}
-                  className="h-full w-full border-0"
-                  style={{ objectFit: "contain" }}
-                  allow="clipboard-read; clipboard-write"
-                  title="Lab Session"
-                  onLoad={() => {
-                    if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
-                    // Try to detect blank iframe (cross-origin will throw)
-                    try {
-                      const doc = iframeRef.current?.contentDocument;
-                      if (doc && (doc.body?.innerHTML === "" || doc.body?.childElementCount === 0)) {
-                        pushStep("Loading remote display", "failed", "Gateway returned a blank page.");
-                        setIframeLoadFailed(true);
-                      } else {
+                <div
+                  className="relative h-full w-full"
+                  onMouseDown={() => iframeRef.current?.focus()}
+                  onMouseEnter={() => iframeRef.current?.focus()}
+                >
+                  {!keyboardActive && (
+                    <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-md bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow">
+                      Click inside the display to activate the keyboard
+                    </div>
+                  )}
+                  <iframe
+                    ref={iframeRef}
+                    src={guacamoleUrl}
+                    className="h-full w-full border-0"
+                    style={{ objectFit: "contain" }}
+                    allow="clipboard-read; clipboard-write; fullscreen"
+                    title="Lab Session"
+                    tabIndex={0}
+                    onLoad={() => {
+                      if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
+                      // Guacamole only receives key events while the iframe holds focus.
+                      setTimeout(() => iframeRef.current?.focus(), 300);
+                      // Try to detect blank iframe (cross-origin will throw)
+                      try {
+                        const doc = iframeRef.current?.contentDocument;
+                        if (doc && (doc.body?.innerHTML === "" || doc.body?.childElementCount === 0)) {
+                          pushStep("Loading remote display", "failed", "Gateway returned a blank page.");
+                          setIframeLoadFailed(true);
+                        } else {
+                          pushStep("Loading remote display", "success");
+                        }
+                      } catch {
+                        // Cross-origin — iframe loaded successfully from remote server
                         pushStep("Loading remote display", "success");
+                        setIframeLoadFailed(false);
                       }
-                    } catch {
-                      // Cross-origin — iframe loaded successfully from remote server
-                      pushStep("Loading remote display", "success");
-                      setIframeLoadFailed(false);
-                    }
-                  }}
-                  onError={() => {
-                    pushStep("Loading remote display", "failed", "The gateway could not be reached.");
-                    setIframeLoadFailed(true);
-                  }}
+                    }}
+                    onError={() => {
+                      pushStep("Loading remote display", "failed", "The gateway could not be reached.");
+                      setIframeLoadFailed(true);
+                    }}
+                  />
+                </div>
 
-                />
               </>
               )
             ) : (
