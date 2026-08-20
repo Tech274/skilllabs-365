@@ -27,7 +27,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 import { GuacDiagnostics, type BlockReason } from "@/components/GuacDiagnostics";
-import { readFunctionError } from "@/lib/function-error";
+import { readFunctionError, readFunctionErrorPayload, formatFunctionError, type EdgeFunctionErrorBody } from "@/lib/function-error";
 import { GuacSessionTimeline, type GuacLaunchStep } from "@/components/GuacSessionTimeline";
 import { AwsInstanceInsights } from "@/components/AwsInstanceInsights";
 import { SessionCostReport } from "@/components/SessionCostReport";
@@ -39,7 +39,10 @@ import {
   TerminalInputDebugPanel,
   type CaptureMode,
   type FocusEvent as TerminalFocusEvent,
+  type KeyTraceEntry,
+  type PhaseTransition,
 } from "@/components/TerminalInputDebugPanel";
+
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
 
@@ -129,6 +132,10 @@ export default function LabSession() {
   const [showInputDebug, setShowInputDebug] = useState(false);
   const [focusEvents, setFocusEvents] = useState<TerminalFocusEvent[]>([]);
   const [recaptureAttempts, setRecaptureAttempts] = useState(0);
+  const [keyEvents, setKeyEvents] = useState<KeyTraceEntry[]>([]);
+  const [phaseTimeline, setPhaseTimeline] = useState<PhaseTransition[]>([]);
+  const [resetStatus, setResetStatus] = useState<string | null>(null);
+  const [resettingConnection, setResettingConnection] = useState(false);
   const focusStateRef = useRef(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [autoNewTab, setAutoNewTab] = useState(false);
@@ -139,6 +146,14 @@ export default function LabSession() {
   const [autoRetryUntil, setAutoRetryUntil] = useState<number | null>(null);
   const [autoRetryAttempts, setAutoRetryAttempts] = useState(0);
   const [autoRetryCountdown, setAutoRetryCountdown] = useState<number | null>(null);
+  const [nextRetryAt, setNextRetryAt] = useState<number | null>(null);
+  // Backend-provided retry recommendation (Retry-After / backoff block).
+  const [retryHint, setRetryHint] = useState<
+    { phase?: string; seconds: number; multiplier: number; maxSeconds: number; message: string } | null
+  >(null);
+  const retryHintRef = useRef<typeof retryHint>(null);
+  retryHintRef.current = retryHint;
+
   const reconnectRef = useRef<(() => Promise<void>) | null>(null);
   const attemptRef = useRef(1);
   const autoOpenedRef = useRef(false);
@@ -169,6 +184,18 @@ export default function LabSession() {
       return [...prev, next];
     });
   }, []);
+
+  /** Record a session/provisioning phase transition (deduped on the phase name). */
+  const recordPhase = useCallback((phase: string, detail?: string | null) => {
+    setPhaseTimeline((prev) => {
+      if (prev.length && prev[prev.length - 1].phase === phase) return prev;
+      return [
+        ...prev,
+        { id: `${phase}-${Date.now()}`, at: Date.now(), phase, detail: detail ?? null },
+      ].slice(-25);
+    });
+  }, []);
+
 
   // Guacamole URL from search params (legacy) or from edge function
   const guacamoleUrl = guacIframeUrl || searchParams.get("guac_url") || "";
@@ -204,7 +231,15 @@ export default function LabSession() {
         headers: idempotencyHeaders(`guac-session:${targetVmId}`),
       });
 
-      if (error || data?.error) throw new Error(await readFunctionError(error, data));
+      if (error || data?.error) {
+        const payload = await readFunctionErrorPayload(error, data);
+        const failure = new Error(formatFunctionError(payload, error)) as Error & {
+          payload?: EdgeFunctionErrorBody | null;
+        };
+        failure.payload = payload;
+        throw failure;
+      }
+
 
       pushStep("Requesting Guacamole session", "success", `Session ${data.session_id}`);
       setGuacIframeUrl(data.iframe_url);
@@ -222,6 +257,9 @@ export default function LabSession() {
       }));
       setConnectionState("connected");
       setConnectionError(null);
+      setRetryHint(null);
+      recordPhase("session ready", data.vm_ip ? `remote display at ${data.vm_ip}` : null);
+
       setIframeLoadFailed(false);
       pushStep("Loading remote display", "running");
       // Start a 15s timeout — if iframe doesn't load, show error
@@ -231,14 +269,39 @@ export default function LabSession() {
       }, 15000);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown backend error";
+      const payload = (err as { payload?: EdgeFunctionErrorBody | null } | null)?.payload ?? null;
       console.error("Failed to create Guacamole session:", err);
-      pushStep("Requesting Guacamole session", "failed", message);
       resetIdempotency(`guac-session:${targetVmId}`);
+
+      // The gateway reports transient phases (e.g. "compute" while the VM is
+      // still provisioning) with a retry recommendation — keep the session in
+      // a retrying state instead of failing it outright.
+      if (payload?.retryable) {
+        const seconds = payload.retry_after_seconds ?? payload.backoff?.initial_seconds ?? 15;
+        setRetryHint({
+          phase: payload.phase,
+          seconds,
+          multiplier: payload.backoff?.multiplier ?? 1.5,
+          maxSeconds: payload.backoff?.max_seconds ?? 30,
+          message,
+        });
+        recordPhase(payload.phase ? `${payload.phase} (provisioning)` : "provisioning", message);
+        pushStep("Waiting for VM", "running", "VM provisioning — retrying automatically.");
+        setConnectionError(null);
+        setConnectionState("connecting");
+        setAutoRetryUntil((cur) => cur ?? Date.now() + (payload.backoff?.max_total_seconds ?? 300) * 1000);
+        toast({ title: "VM provisioning, retrying", description: `Next attempt in about ${seconds}s.` });
+        return;
+      }
+
+      pushStep("Requesting Guacamole session", "failed", message);
       setConnectionError(message);
       setConnectionState("error");
+      recordPhase("connection failed", message);
       toast({ title: "Connection failed", description: message, variant: "destructive" });
     }
-  }, [pushStep]);
+  }, [pushStep, recordPhase]);
+
 
 
   // Restore the per-user "open in new tab" preference
@@ -369,12 +432,144 @@ export default function LabSession() {
     return () => clearInterval(timer);
   }, [captureMode, connectionState, guacIframeUrl, grabKeyboard]);
 
+  const captureModeKey = prefUserId ? `guac.captureMode.${prefUserId}` : "guac.captureMode";
+
+  // Restore the per-user capture preference once the signed-in user is known,
+  // so the toggle survives reconnects and page refreshes.
+  useEffect(() => {
+    if (!prefUserId) return;
+    try {
+      const stored = localStorage.getItem(`guac.captureMode.${prefUserId}`) as CaptureMode | null;
+      if (stored === "capture" || stored === "click") setCaptureMode(stored);
+    } catch { /* storage unavailable */ }
+  }, [prefUserId]);
+
   const updateCaptureMode = useCallback((mode: CaptureMode) => {
     setCaptureMode(mode);
-    localStorage.setItem("guac.captureMode", mode);
+    try {
+      localStorage.setItem(captureModeKey, mode);
+      localStorage.setItem("guac.captureMode", mode);
+    } catch { /* storage unavailable */ }
     logFocusEvent("Capture mode changed", mode === "capture" ? "explicit capture" : "click to focus");
     if (mode === "capture") grabKeyboard("capture mode enabled");
-  }, [grabKeyboard, logFocusEvent]);
+  }, [grabKeyboard, logFocusEvent, captureModeKey]);
+
+  // Key event tracer: record the last key presses seen by the page and whether
+  // the remote display owned focus at the time (i.e. the VM received them).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const captured = document.activeElement === iframeRef.current;
+      const modifiers = [
+        e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta",
+      ].filter(Boolean) as string[];
+      setKeyEvents((prev) => [
+        {
+          id: `${e.code}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          at: Date.now(),
+          key: e.key === " " ? "Space" : e.key,
+          code: e.code,
+          modifiers,
+          captured,
+        },
+        ...prev,
+      ].slice(0, 50));
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
+  /**
+   * Recreate the Guacamole session from scratch — used when focus recapture
+   * keeps failing, which usually means the gateway tunnel is dead even though
+   * the iframe still renders.
+   */
+  const resetConnection = useCallback(async (reason: string) => {
+    if (!vmId || resettingConnection) return;
+    setResettingConnection(true);
+    setResetStatus(`Recreating the remote session… (${reason})`);
+    recordPhase("terminal reset", reason);
+    try {
+      if (dbSessionId) {
+        try {
+          await supabase.functions.invoke("guacamole-proxy", {
+            body: { action: "end-session", session_id: dbSessionId },
+          });
+        } catch { /* session may already be gone */ }
+      }
+      clearPersistedSession(vmId);
+      resetIdempotency(`guac-session:${vmId}`);
+      setDbSessionId(null);
+      setGuacIframeUrl("");
+      setIframeLoadFailed(false);
+      setRecaptureAttempts(0);
+      attemptRef.current += 1;
+      setConnectionState("connecting");
+      await createGuacSession(vmId);
+      setResetStatus("Session recreated — click inside the display to type.");
+    } catch (err) {
+      setResetStatus(`Reset failed: ${err instanceof Error ? err.message : "unknown error"}`);
+    } finally {
+      setResettingConnection(false);
+    }
+  }, [vmId, dbSessionId, resettingConnection, createGuacSession, recordPhase]);
+
+  // Suggest a reset when recapture keeps failing or keystrokes never land.
+  const uncapturedKeys = keyEvents.slice(0, 12).filter((k) => !k.captured).length;
+  const resetReason =
+    recaptureAttempts >= 6 && !keyboardActive
+      ? `Keyboard focus was re-grabbed ${recaptureAttempts} times without sticking — the gateway tunnel may be dead.`
+      : uncapturedKeys >= 8
+        ? `${uncapturedKeys} recent key presses never reached the VM.`
+        : null;
+
+  /** Export the focus/key/error diagnostics as a shareable text blob. */
+  const copyDebugReport = useCallback(async () => {
+    const line = (label: string, value: unknown) => `${label}: ${value ?? "—"}`;
+    const report = [
+      "SkillHub365 — terminal debug report",
+      line("Generated", new Date().toISOString()),
+      line("Lab template", labTemplateId),
+      line("VM id", vmId),
+      line("Session id", dbSessionId),
+      line("Gateway URL", guacamoleUrl || "(none)"),
+      line("Connection state", connectionState),
+      line("Keyboard focused", keyboardActive),
+      line("Capture mode", captureMode),
+      line("Recapture attempts", recaptureAttempts),
+      line("Auto-retry attempts", autoRetryAttempts),
+      line("Retry hint", retryHint ? `${retryHint.phase ?? "n/a"} · ${retryHint.seconds}s` : "none"),
+      line("Last error", connectionError),
+      "",
+      "-- Phase timeline --",
+      ...phaseTimeline.map((p) => `${new Date(p.at).toISOString()} ${p.phase}${p.detail ? ` — ${p.detail}` : ""}`),
+      "",
+      "-- Launch steps --",
+      ...launchSteps.map((s) => `${s.at} [${s.status}] attempt ${s.attempt} ${s.label}${s.message ? ` — ${s.message}` : ""}`),
+      "",
+      "-- Key trace (newest first) --",
+      ...keyEvents.map((k) =>
+        `${new Date(k.at).toISOString()} ${[...k.modifiers, k.key].join("+")} (${k.code}) ${k.captured ? "captured" : "NOT captured"}`),
+      "",
+      "-- Focus activity (newest first) --",
+      ...focusEvents.map((f) => `${new Date(f.at).toISOString()} ${f.label}${f.detail ? ` — ${f.detail}` : ""}`),
+    ].join("\n");
+
+    try {
+      await navigator.clipboard.writeText(report);
+      toast({ title: "Debug report copied", description: "Paste it into a ticket or chat to share." });
+    } catch {
+      console.info(report);
+      toast({
+        title: "Clipboard blocked",
+        description: "The report was printed to the browser console instead.",
+        variant: "destructive",
+      });
+    }
+  }, [labTemplateId, vmId, dbSessionId, guacamoleUrl, connectionState, keyboardActive, captureMode,
+    recaptureAttempts, autoRetryAttempts, retryHint, connectionError, phaseTimeline, launchSteps,
+    keyEvents, focusEvents]);
+
+
 
 
 
@@ -502,7 +697,10 @@ export default function LabSession() {
       } else {
         const address = vmRow.provider === "aws" ? vmRow.public_ip : vmRow.private_ip;
         pushStep("Checking VM status", "success", `Status: ${vmRow.status}${address ? ` · ${address}` : ""}`);
+        recordPhase(String(vmRow.status ?? "unknown"), address ? `address ${address}` : "no reachable address yet");
+        if (address) recordPhase("public IP ready", address);
         const ready = ["running", "ready", "active", "idle"].includes(String(vmRow.status ?? "").toLowerCase()) && !!address;
+
         if (!ready) {
           // Provisioning/starting is expected right after a launch — keep the
           // auto-retry loop armed instead of failing the whole page.
@@ -571,16 +769,19 @@ export default function LabSession() {
    * expires — a freshly started VM needs a minute before RDP/SSH answers.
    */
   useEffect(() => {
-    if (!autoRetryUntil) { setAutoRetryCountdown(null); return; }
+    if (!autoRetryUntil) { setAutoRetryCountdown(null); setNextRetryAt(null); return; }
     if (connectionState === "connected") {
       setAutoRetryUntil(null);
       setAutoRetryCountdown(null);
+      setNextRetryAt(null);
+      setRetryHint(null);
       return;
     }
-    if (retrying || connectionState === "connecting") { setAutoRetryCountdown(null); return; }
+    if (retrying) { setAutoRetryCountdown(null); return; }
     if (Date.now() >= autoRetryUntil) {
       setAutoRetryUntil(null);
       setAutoRetryCountdown(null);
+      setNextRetryAt(null);
       pushStep("Automatic reconnect", "failed", "Timed out — the lab never became reachable.");
       toast({
         title: "Auto-reconnect timed out",
@@ -590,8 +791,13 @@ export default function LabSession() {
       return;
     }
 
-    const delayMs = Math.min(30000, 5000 * (autoRetryAttempts + 1));
+    // Honour the gateway's Retry-After / backoff recommendation when present.
+    const baseMs = (retryHintRef.current?.seconds ?? 5) * 1000;
+    const multiplier = retryHintRef.current?.multiplier ?? 1;
+    const maxMs = (retryHintRef.current?.maxSeconds ?? 30) * 1000;
+    const delayMs = Math.min(maxMs, Math.round(baseMs * Math.pow(multiplier, autoRetryAttempts)) || 5000);
     setAutoRetryCountdown(Math.ceil(delayMs / 1000));
+    setNextRetryAt(Date.now() + delayMs);
     const tick = setInterval(() => {
       setAutoRetryCountdown((c) => (c === null ? null : Math.max(0, c - 1)));
     }, 1000);
@@ -603,6 +809,7 @@ export default function LabSession() {
 
     return () => { clearTimeout(timer); clearInterval(tick); };
   }, [autoRetryUntil, autoRetryAttempts, connectionState, retrying, pushStep]);
+
 
 
 
@@ -803,10 +1010,35 @@ export default function LabSession() {
                 transition={{ duration: 2, repeat: Infinity, ease: "linear" }}
                 className="h-12 w-12 rounded-full border-2 border-primary/20 border-t-primary mb-6"
               />
-              <h2 className="text-lg font-semibold text-foreground mb-2">Connecting to Lab Session</h2>
-              <p className="text-sm text-muted-foreground mb-1">Establishing secure {session.protocol} connection...</p>
+              <h2 className="text-lg font-semibold text-foreground mb-2">
+                {retryHint ? "VM provisioning, retrying" : "Connecting to Lab Session"}
+              </h2>
+              <p className="text-sm text-muted-foreground mb-1">
+                {retryHint
+                  ? "The lab is still coming up. We'll reconnect automatically as soon as it's ready."
+                  : `Establishing secure ${session.protocol} connection...`}
+              </p>
+              {autoRetryUntil && (
+                <div className="mt-4 w-full max-w-md rounded-lg border border-primary/30 bg-primary/10 px-4 py-3 text-left">
+                  <p className="flex items-center gap-2 text-sm text-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                    Reconnect attempt {autoRetryAttempts + 1}
+                    {autoRetryCountdown !== null ? ` — next try in ${autoRetryCountdown}s` : " running…"}
+                  </p>
+                  {nextRetryAt && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Next retry at {new Date(nextRetryAt).toLocaleTimeString()} · giving up at{" "}
+                      {new Date(autoRetryUntil).toLocaleTimeString()}
+                    </p>
+                  )}
+                  {retryHint?.phase && (
+                    <p className="mt-1 text-xs text-muted-foreground">Backend phase: {retryHint.phase}</p>
+                  )}
+                </div>
+              )}
               {vmId && <ProvisioningTimeline vmId={vmId} className="mt-6 w-full max-w-md text-left" />}
               <p className="text-xs text-muted-foreground font-mono">{session.privateIp} · {session.region}</p>
+
               <div className="mt-8 space-y-2 text-xs text-muted-foreground">
                 <motion.div
                   initial={{ opacity: 0, x: -10 }}
@@ -1062,6 +1294,13 @@ export default function LabSession() {
                         onCaptureModeChange={updateCaptureMode}
                         recaptureAttempts={recaptureAttempts}
                         events={focusEvents}
+                        keyEvents={keyEvents}
+                        phaseTimeline={phaseTimeline}
+                        onCopyReport={copyDebugReport}
+                        onResetConnection={() => resetConnection(resetReason ?? "manual reset")}
+                        resetStatus={resetStatus}
+                        resetReason={resetReason}
+                        resetting={resettingConnection}
                         errors={[
                           ...(connectionError ? [connectionError] : []),
                           ...launchSteps.filter((s) => s.status === "failed" && s.message).map((s) => `${s.label}: ${s.message}`),
@@ -1072,6 +1311,7 @@ export default function LabSession() {
                       />
                     </div>
                   )}
+
                   <iframe
                     ref={iframeRef}
                     src={guacamoleUrl}
