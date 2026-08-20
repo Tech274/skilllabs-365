@@ -35,6 +35,11 @@ import { SessionHealthBadge, useSessionHealth, type SessionHealthSnapshot } from
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { SessionAuditTrail } from "@/components/SessionAuditTrail";
+import {
+  TerminalInputDebugPanel,
+  type CaptureMode,
+  type FocusEvent as TerminalFocusEvent,
+} from "@/components/TerminalInputDebugPanel";
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
 
@@ -117,6 +122,14 @@ export default function LabSession() {
   // True while the remote display iframe holds focus — Guacamole only receives
   // keystrokes then, so we surface a hint whenever it does not.
   const [keyboardActive, setKeyboardActive] = useState(false);
+  // Keyboard input diagnostics: capture mode, focus-loss history, recaptures.
+  const [captureMode, setCaptureMode] = useState<CaptureMode>(
+    () => (localStorage.getItem("guac.captureMode") as CaptureMode) || "click",
+  );
+  const [showInputDebug, setShowInputDebug] = useState(false);
+  const [focusEvents, setFocusEvents] = useState<TerminalFocusEvent[]>([]);
+  const [recaptureAttempts, setRecaptureAttempts] = useState(0);
+  const focusStateRef = useRef(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [autoNewTab, setAutoNewTab] = useState(false);
   const [prefUserId, setPrefUserId] = useState<string | null>(null);
@@ -287,19 +300,73 @@ export default function LabSession() {
       return () => clearTimeout(timer);
     }
   }, [vmId, createGuacSession]);
+  /** Append an entry to the on-screen focus activity log (newest first). */
+  const logFocusEvent = useCallback((label: string, detail?: string | null) => {
+    setFocusEvents((prev) => [
+      { id: `${label}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, at: Date.now(), label, detail },
+      ...prev,
+    ].slice(0, 40));
+  }, []);
+
+  /** Focus the remote display and record the attempt for diagnostics. */
+  const grabKeyboard = useCallback((reason: string) => {
+    const el = iframeRef.current;
+    if (!el) return;
+    try {
+      el.focus({ preventScroll: true });
+      el.contentWindow?.focus();
+    } catch {
+      /* cross-origin focus() on contentWindow can throw in some browsers */
+    }
+    setRecaptureAttempts((n) => n + 1);
+    logFocusEvent("Keyboard recaptured", reason);
+  }, [logFocusEvent]);
+
   // Track whether the remote display currently owns the keyboard. When an
   // iframe takes focus the parent window blurs and activeElement becomes it.
   useEffect(() => {
-    const check = () => setKeyboardActive(document.activeElement === iframeRef.current);
+    const check = () => {
+      const active = document.activeElement === iframeRef.current;
+      setKeyboardActive(active);
+      if (active !== focusStateRef.current) {
+        focusStateRef.current = active;
+        logFocusEvent(active ? "Display gained focus" : "Display lost focus", document.hasFocus() ? "page focused" : "window blurred");
+      }
+    };
     window.addEventListener("blur", check);
     window.addEventListener("focus", check);
     document.addEventListener("click", check);
+    document.addEventListener("focusin", check);
+    const poll = setInterval(check, 1500);
     return () => {
       window.removeEventListener("blur", check);
       window.removeEventListener("focus", check);
       document.removeEventListener("click", check);
+      document.removeEventListener("focusin", check);
+      clearInterval(poll);
     };
-  }, []);
+  }, [logFocusEvent]);
+
+  // Automatic focus-recapture loop: in explicit capture mode, keep re-grabbing
+  // keyboard focus whenever the display loses it after load or a reconnect.
+  useEffect(() => {
+    if (captureMode !== "capture") return;
+    if (connectionState !== "connected" || !guacIframeUrl) return;
+    const timer = setInterval(() => {
+      if (!document.hasFocus()) return; // user switched tabs — don't steal focus back
+      if (document.activeElement === iframeRef.current) return;
+      grabKeyboard("auto-recapture loop");
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [captureMode, connectionState, guacIframeUrl, grabKeyboard]);
+
+  const updateCaptureMode = useCallback((mode: CaptureMode) => {
+    setCaptureMode(mode);
+    localStorage.setItem("guac.captureMode", mode);
+    logFocusEvent("Capture mode changed", mode === "capture" ? "explicit capture" : "click to focus");
+    if (mode === "capture") grabKeyboard("capture mode enabled");
+  }, [grabKeyboard, logFocusEvent]);
+
 
 
   // Idle activity tracking: detect mouse/keyboard near iframe and update last_activity_at
@@ -930,27 +997,71 @@ export default function LabSession() {
                   </div>
                 )}
                 <div
-                  className="relative h-full w-full"
-                  onMouseDown={() => iframeRef.current?.focus()}
-                  onMouseEnter={() => iframeRef.current?.focus()}
+                  className="relative h-full w-full cursor-text"
+                  role="application"
+                  aria-label="Remote lab display"
+                  tabIndex={-1}
+                  onPointerDown={() => grabKeyboard("viewport pointer down")}
+                  onClick={() => grabKeyboard("viewport click")}
+                  onMouseEnter={() => { if (captureMode === "capture") grabKeyboard("pointer entered viewport"); }}
                 >
                   {!keyboardActive && (
-                    <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-md bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow">
-                      Click inside the display to activate the keyboard
+                    <button
+                      type="button"
+                      onClick={() => grabKeyboard("focus hint clicked")}
+                      className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-md bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow hover:text-foreground"
+                    >
+                      Click here to activate the keyboard
+                    </button>
+                  )}
+                  <div className="absolute right-3 top-3 z-10 flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant={captureMode === "capture" ? "default" : "outline"}
+                      className="h-7 text-xs"
+                      onClick={(e) => { e.stopPropagation(); updateCaptureMode(captureMode === "capture" ? "click" : "capture"); }}
+                    >
+                      {captureMode === "capture" ? "Capture on" : "Capture off"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={(e) => { e.stopPropagation(); setShowInputDebug((v) => !v); }}
+                    >
+                      {showInputDebug ? "Hide debug" : "Input debug"}
+                    </Button>
+                  </div>
+                  {showInputDebug && (
+                    <div className="absolute right-3 top-12 z-20 w-[22rem] max-w-[90vw]">
+                      <TerminalInputDebugPanel
+                        focused={keyboardActive}
+                        captureMode={captureMode}
+                        onCaptureModeChange={updateCaptureMode}
+                        recaptureAttempts={recaptureAttempts}
+                        events={focusEvents}
+                        errors={[
+                          ...(connectionError ? [connectionError] : []),
+                          ...launchSteps.filter((s) => s.status === "failed" && s.message).map((s) => `${s.label}: ${s.message}`),
+                          ...(iframeLoadFailed ? ["The remote display iframe failed to load — keystrokes cannot reach the VM."] : []),
+                        ]}
+                        onRecaptureNow={() => grabKeyboard("manual recapture")}
+                        className="bg-card shadow-lg"
+                      />
                     </div>
                   )}
                   <iframe
                     ref={iframeRef}
                     src={guacamoleUrl}
                     className="h-full w-full border-0"
-                    style={{ objectFit: "contain" }}
+                    style={{ objectFit: "contain", pointerEvents: "auto" }}
                     allow="clipboard-read; clipboard-write; fullscreen"
                     title="Lab Session"
                     tabIndex={0}
                     onLoad={() => {
                       if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
                       // Guacamole only receives key events while the iframe holds focus.
-                      setTimeout(() => iframeRef.current?.focus(), 300);
+                      setTimeout(() => grabKeyboard("display loaded"), 300);
                       // Try to detect blank iframe (cross-origin will throw)
                       try {
                         const doc = iframeRef.current?.contentDocument;
@@ -971,6 +1082,7 @@ export default function LabSession() {
                       setIframeLoadFailed(true);
                     }}
                   />
+
                 </div>
 
               </>
