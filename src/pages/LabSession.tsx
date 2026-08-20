@@ -432,12 +432,144 @@ export default function LabSession() {
     return () => clearInterval(timer);
   }, [captureMode, connectionState, guacIframeUrl, grabKeyboard]);
 
+  const captureModeKey = prefUserId ? `guac.captureMode.${prefUserId}` : "guac.captureMode";
+
+  // Restore the per-user capture preference once the signed-in user is known,
+  // so the toggle survives reconnects and page refreshes.
+  useEffect(() => {
+    if (!prefUserId) return;
+    try {
+      const stored = localStorage.getItem(`guac.captureMode.${prefUserId}`) as CaptureMode | null;
+      if (stored === "capture" || stored === "click") setCaptureMode(stored);
+    } catch { /* storage unavailable */ }
+  }, [prefUserId]);
+
   const updateCaptureMode = useCallback((mode: CaptureMode) => {
     setCaptureMode(mode);
-    localStorage.setItem("guac.captureMode", mode);
+    try {
+      localStorage.setItem(captureModeKey, mode);
+      localStorage.setItem("guac.captureMode", mode);
+    } catch { /* storage unavailable */ }
     logFocusEvent("Capture mode changed", mode === "capture" ? "explicit capture" : "click to focus");
     if (mode === "capture") grabKeyboard("capture mode enabled");
-  }, [grabKeyboard, logFocusEvent]);
+  }, [grabKeyboard, logFocusEvent, captureModeKey]);
+
+  // Key event tracer: record the last key presses seen by the page and whether
+  // the remote display owned focus at the time (i.e. the VM received them).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const captured = document.activeElement === iframeRef.current;
+      const modifiers = [
+        e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta",
+      ].filter(Boolean) as string[];
+      setKeyEvents((prev) => [
+        {
+          id: `${e.code}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          at: Date.now(),
+          key: e.key === " " ? "Space" : e.key,
+          code: e.code,
+          modifiers,
+          captured,
+        },
+        ...prev,
+      ].slice(0, 50));
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
+  /**
+   * Recreate the Guacamole session from scratch — used when focus recapture
+   * keeps failing, which usually means the gateway tunnel is dead even though
+   * the iframe still renders.
+   */
+  const resetConnection = useCallback(async (reason: string) => {
+    if (!vmId || resettingConnection) return;
+    setResettingConnection(true);
+    setResetStatus(`Recreating the remote session… (${reason})`);
+    recordPhase("terminal reset", reason);
+    try {
+      if (dbSessionId) {
+        try {
+          await supabase.functions.invoke("guacamole-proxy", {
+            body: { action: "end-session", session_id: dbSessionId },
+          });
+        } catch { /* session may already be gone */ }
+      }
+      clearPersistedSession(vmId);
+      resetIdempotency(`guac-session:${vmId}`);
+      setDbSessionId(null);
+      setGuacIframeUrl("");
+      setIframeLoadFailed(false);
+      setRecaptureAttempts(0);
+      attemptRef.current += 1;
+      setConnectionState("connecting");
+      await createGuacSession(vmId);
+      setResetStatus("Session recreated — click inside the display to type.");
+    } catch (err) {
+      setResetStatus(`Reset failed: ${err instanceof Error ? err.message : "unknown error"}`);
+    } finally {
+      setResettingConnection(false);
+    }
+  }, [vmId, dbSessionId, resettingConnection, createGuacSession, recordPhase]);
+
+  // Suggest a reset when recapture keeps failing or keystrokes never land.
+  const uncapturedKeys = keyEvents.slice(0, 12).filter((k) => !k.captured).length;
+  const resetReason =
+    recaptureAttempts >= 6 && !keyboardActive
+      ? `Keyboard focus was re-grabbed ${recaptureAttempts} times without sticking — the gateway tunnel may be dead.`
+      : uncapturedKeys >= 8
+        ? `${uncapturedKeys} recent key presses never reached the VM.`
+        : null;
+
+  /** Export the focus/key/error diagnostics as a shareable text blob. */
+  const copyDebugReport = useCallback(async () => {
+    const line = (label: string, value: unknown) => `${label}: ${value ?? "—"}`;
+    const report = [
+      "SkillHub365 — terminal debug report",
+      line("Generated", new Date().toISOString()),
+      line("Lab template", labTemplateId),
+      line("VM id", vmId),
+      line("Session id", dbSessionId),
+      line("Gateway URL", guacamoleUrl || "(none)"),
+      line("Connection state", connectionState),
+      line("Keyboard focused", keyboardActive),
+      line("Capture mode", captureMode),
+      line("Recapture attempts", recaptureAttempts),
+      line("Auto-retry attempts", autoRetryAttempts),
+      line("Retry hint", retryHint ? `${retryHint.phase ?? "n/a"} · ${retryHint.seconds}s` : "none"),
+      line("Last error", connectionError),
+      "",
+      "-- Phase timeline --",
+      ...phaseTimeline.map((p) => `${new Date(p.at).toISOString()} ${p.phase}${p.detail ? ` — ${p.detail}` : ""}`),
+      "",
+      "-- Launch steps --",
+      ...launchSteps.map((s) => `${s.at} [${s.status}] attempt ${s.attempt} ${s.label}${s.message ? ` — ${s.message}` : ""}`),
+      "",
+      "-- Key trace (newest first) --",
+      ...keyEvents.map((k) =>
+        `${new Date(k.at).toISOString()} ${[...k.modifiers, k.key].join("+")} (${k.code}) ${k.captured ? "captured" : "NOT captured"}`),
+      "",
+      "-- Focus activity (newest first) --",
+      ...focusEvents.map((f) => `${new Date(f.at).toISOString()} ${f.label}${f.detail ? ` — ${f.detail}` : ""}`),
+    ].join("\n");
+
+    try {
+      await navigator.clipboard.writeText(report);
+      toast({ title: "Debug report copied", description: "Paste it into a ticket or chat to share." });
+    } catch {
+      console.info(report);
+      toast({
+        title: "Clipboard blocked",
+        description: "The report was printed to the browser console instead.",
+        variant: "destructive",
+      });
+    }
+  }, [labTemplateId, vmId, dbSessionId, guacamoleUrl, connectionState, keyboardActive, captureMode,
+    recaptureAttempts, autoRetryAttempts, retryHint, connectionError, phaseTimeline, launchSteps,
+    keyEvents, focusEvents]);
+
+
 
 
 
