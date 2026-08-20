@@ -149,13 +149,21 @@ export async function testAccount(account: {
         };
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
+        const roleMissing = /ValidationError|NoSuchEntity/i.test(msg);
+        const notTrusted = /not authorized to perform: sts:AssumeRole|AccessDenied/i.test(msg);
+        const fix = roleMissing
+          ? `The role ${roleArn} does not exist in account ${id.Account}. Create it (or clear the Default Role ARN to use the access keys directly).`
+          : notTrusted
+          ? `The role exists but its trust policy does not allow ${id.Arn}. Add that principal to the role's trust relationship${config.external_id ? " with the configured External ID" : ""}.`
+          : "Check the role ARN, trust policy and External ID.";
         return {
           ok: false,
-          message: `Credentials valid (${id.Arn ?? id.Account}) but AssumeRole on ${roleArn} failed: ${msg.slice(0, 300)}. ` +
-            `Check the role's trust policy allows this principal${config.external_id ? " with the configured External ID" : ""}.`,
-          details: { ...id, role_arn: roleArn },
+          message: `Credentials valid (${id.Arn ?? id.Account}) but AssumeRole on ${roleArn} failed: ${msg.slice(0, 200)}. ${fix} ` +
+            `Labs will still provision using the access keys directly.`,
+          details: { ...id, role_arn: roleArn, role_missing: roleMissing, role_not_trusted: notTrusted },
         };
       }
+
     }
 
     return { ok: false, message: `Connection testing is not available for ${provider} yet.` };

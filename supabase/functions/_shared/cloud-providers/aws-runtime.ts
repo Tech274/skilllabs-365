@@ -188,15 +188,40 @@ export async function awsCredentials(runtime: AwsRuntime, opts?: { forceRefresh?
     return cached.creds;
   }
 
-  const sts = await assumeRole({
-    accessKeyId: runtime.accessKeyId,
-    secretAccessKey: runtime.secretAccessKey,
-    sessionToken: runtime.sessionToken,
-    roleArn: runtime.roleArn,
-    roleSessionName: `skilllabs-${runtime.accountId.slice(0, 8)}-${Date.now().toString(36)}`,
-    durationSeconds: ASSUME_DURATION_SECONDS,
-    externalId: runtime.externalId,
-  });
+  let sts;
+  try {
+    sts = await assumeRole({
+      accessKeyId: runtime.accessKeyId,
+      secretAccessKey: runtime.secretAccessKey,
+      sessionToken: runtime.sessionToken,
+      roleArn: runtime.roleArn,
+      roleSessionName: `skilllabs-${runtime.accountId.slice(0, 8)}-${Date.now().toString(36)}`,
+      durationSeconds: ASSUME_DURATION_SECONDS,
+      externalId: runtime.externalId,
+    });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    // A missing/mis-trusted role must not block provisioning when the account's
+    // own access keys are already permitted. Fall back to the static keys and
+    // make the misconfiguration explicit in the logs.
+    const recoverable = /ValidationError|AccessDenied|NoSuchEntity|not authorized to perform: sts:AssumeRole/i.test(msg);
+    if (!recoverable) throw e;
+    console.warn(JSON.stringify({
+      scope: "aws-credentials",
+      account_id: runtime.accountId,
+      role_arn: runtime.roleArn,
+      fallback: "static_keys",
+      reason: msg.slice(0, 400),
+    }));
+    return {
+      accessKeyId: runtime.accessKeyId,
+      secretAccessKey: runtime.secretAccessKey,
+      sessionToken: runtime.sessionToken,
+      expiresAt: null,
+      source: "static",
+    };
+  }
+
 
   const creds: AwsCredentials = {
     accessKeyId: sts.AccessKeyId,
