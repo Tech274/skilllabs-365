@@ -581,6 +581,7 @@ export default function LabManagement() {
               </div>
 
 
+              {form.provider === "azure" && (<>
               {/* Compute Image Gallery */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -803,6 +804,22 @@ export default function LabManagement() {
                   );
                 })()}
               </div>
+              </>)}
+              {form.provider === "aws" && (
+                <div className="space-y-2">
+                  <Label className="flex items-center gap-2">
+                    <ImageIcon className="h-3.5 w-3.5 text-primary" /> AMI (optional)
+                  </Label>
+                  <Input
+                    value={form.gallery_image_id}
+                    onChange={e => setForm({ ...form, gallery_image_id: e.target.value.trim(), gallery_image_label: e.target.value.trim() })}
+                    placeholder="ami-0abcdef1234567890"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Leave blank to launch the latest AWS-published AMI that matches the OS image below.
+                  </p>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>Protocol</Label>
