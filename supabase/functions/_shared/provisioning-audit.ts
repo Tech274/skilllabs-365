@@ -4,7 +4,10 @@
 // Guacamole connect, cancellation, cleanup) is written to
 // public.provisioning_events with a correlation id so the UI can stream a live
 // timeline and support can correlate a user report with function logs.
-import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.58.0";
+// Structural client type: edge functions pin different supabase-js versions,
+// and the class only ever uses `.from()`, so avoid a version-locked nominal type.
+// deno-lint-ignore no-explicit-any
+type SupabaseLike = { from: (table: string) => any };
 
 export type StepStatus = "running" | "success" | "failed" | "skipped";
 
@@ -57,7 +60,7 @@ export class ProvisioningTimeline {
   private ctx: TimelineContext;
   private stepStart = new Map<string, number>();
 
-  constructor(private supabase: SupabaseClient, ctx: TimelineContext) {
+  constructor(private supabase: SupabaseLike, ctx: TimelineContext) {
     this.ctx = { ...ctx };
   }
 
