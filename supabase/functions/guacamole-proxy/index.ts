@@ -4,6 +4,7 @@ import { correlationHeaders, correlationIdFrom, ProvisioningTimeline } from "../
 import { claimIdempotency, completeIdempotency, idempotencyKeyFrom, releaseIdempotency } from "../_shared/idempotency.ts";
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
 import { azureFailurePhase, azureFailurePhaseLabel } from "../_shared/vm-state.ts";
+import { checkConnectivity } from "../_shared/connectivity-check.ts";
 
 const SOURCE = "guacamole-proxy";
 
