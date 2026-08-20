@@ -364,8 +364,31 @@ export default function VirtualMachines() {
                       <td className="px-5 py-3 text-foreground">{vm.userName}</td>
                       <td className="px-5 py-3 text-muted-foreground">{vm.labName}</td>
                       <td className="px-5 py-3 text-muted-foreground">{vm.region}</td>
-                      <td className="px-5 py-3 font-mono text-xs text-muted-foreground">{vm.private_ip || "—"}</td>
-                      <td className="px-5 py-3 font-mono text-xs text-muted-foreground">{vm.vm_size}</td>
+                      <td className="px-5 py-3 font-mono text-xs text-muted-foreground">
+                        <div className="flex flex-col">
+                          <span>{vm.public_ip || vm.private_ip || "—"}</span>
+                          {vm.public_ip && vm.private_ip && <span className="text-[10px] opacity-70">{vm.private_ip} internal</span>}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3 font-mono text-xs text-muted-foreground">
+                        <div className="flex flex-col">
+                          <span>{vm.vm_size}</span>
+                          <span className="text-[10px] uppercase opacity-70">{vm.provider ?? "azure"}</span>
+                        </div>
+                      </td>
+                      <td className="px-5 py-3 font-mono text-xs text-muted-foreground">
+                        {vm.hourly_rate ? (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className="cursor-help">{formatCost(vm)}</span>
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-xs text-xs">
+                              {`${vm.cost_currency ?? "USD"} ${Number(vm.hourly_rate).toFixed(4)}/hr · ${tagSummary(vm) || "no tags"}`}
+                            </TooltipContent>
+                          </Tooltip>
+                        ) : "—"}
+                      </td>
+
                       <td className="px-5 py-3">
                         <div className="flex flex-col items-start gap-1">
                           <StatusBadge status={vm.status as VMStatus} />
