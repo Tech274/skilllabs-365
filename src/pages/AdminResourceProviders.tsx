@@ -193,7 +193,13 @@ export default function AdminResourceProviders() {
 
   const save = async () => {
     if (!validate()) {
-      toast({ title: "Fix the highlighted fields", description: "Azure lab provisioning needs these values.", variant: "destructive" });
+      toast({
+        title: "Fix the highlighted fields",
+        description: form.provider === "aws"
+          ? "AWS lab access needs these values."
+          : "Azure lab provisioning needs these values.",
+        variant: "destructive",
+      });
       return;
     }
     setSaving(true);
@@ -461,9 +467,11 @@ export default function AdminResourceProviders() {
                   onChange={(e) => setForm({ ...form, default_region: e.target.value })}
                   placeholder={form.provider === "azure" ? "eastus" : "us-east-1"}
                 />
-                <p className="text-[11px] text-muted-foreground">
-                  Use the provider's region code only (e.g. <span className="font-mono">eastus</span>), no display names or slashes.
-                </p>
+                 <p className="text-[11px] text-muted-foreground">
+                   Use the provider's region code only (e.g. <span className="font-mono">eastus</span>), no display names or slashes.
+                 </p>
+                 {formErrors.default_region && <p className="text-[11px] text-destructive">{formErrors.default_region}</p>}
+
 
               </div>
             </div>
