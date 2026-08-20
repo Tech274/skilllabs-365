@@ -132,7 +132,9 @@ export async function autoExtendAwsLabs(opts: {
       const report = await validateLabNetwork({
         runtime,
         region,
-        network,
+        vpcId: network.vpcId,
+        subnetId: network.subnetId,
+        securityGroupId: network.securityGroupId,
         ports: labPortRules({ protocol: template?.protocol, osImage: template?.os_image }),
         sourceCidrs: await gatewaySourceCidrs(supabase),
       });
