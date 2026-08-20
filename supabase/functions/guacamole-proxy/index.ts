@@ -403,7 +403,7 @@ Deno.serve(async (req) => {
             iframe_url: `${publicBase}/#/client/${encodeURIComponent(reusedClientId)}?token=${scoped.token}`,
             gateway_base: publicBase,
             protocol: (labTemplateProtocol(vm) === "ssh" ? "SSH" : "RDP"),
-            vm_ip: (vm.provider === "aws" ? (vm.public_ip || vm.private_ip) : vm.private_ip),
+            vm_ip: targetHost,
             reused_existing: true,
             correlation_id: correlationId,
           };
