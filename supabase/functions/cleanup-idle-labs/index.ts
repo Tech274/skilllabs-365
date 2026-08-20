@@ -285,7 +285,7 @@ Deno.serve(async (req) => {
     if ((action === "stop-vm" || action === "delete-vm") && targetVmId) {
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("id, azure_vm_id, status, provider_account_id, user_id")
+        .select("id, azure_vm_id, status, provider, region, provider_account_id, user_id")
         .eq("id", targetVmId)
         .maybeSingle();
 
@@ -302,46 +302,51 @@ Deno.serve(async (req) => {
         .eq("vm_id", targetVmId)
         .eq("status", "active");
 
-      const vmName = vm.azure_vm_id ? extractVmName(vm.azure_vm_id) : null;
-      // Azure failures must surface as readable errors instead of a generic
-      // "Edge Function error" in the UI.
-      let az: AzureCtx | null = null;
-      if (vmName) {
-        try {
-          az = await azureFor(vm.provider_account_id);
-        } catch (e) {
-          return errorResponse(
-            `Cloud credentials unavailable for this VM: ${e instanceof Error ? e.message : String(e)}. Check Admin → Resource Providers.`,
-            502,
-          );
-        }
-      }
+      const vmName = cloudResourceName(vm);
+      const cloud = vm.provider === "aws" ? "AWS" : "Azure";
 
       if (action === "stop-vm") {
-        if (vmName && az) {
-          const stop = await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
-          if (!stop.ok) return errorResponse(`Azure refused to stop "${vmName}": ${stop.error}`, 502);
+        if (vmName) {
+          try {
+            const stop = await stopCloudVm(vm);
+            if (!stop.ok) return errorResponse(`${cloud} refused to stop "${vmName}": ${stop.error}`, 502);
+          } catch (e) {
+            return errorResponse(
+              `Cloud credentials unavailable for this VM: ${e instanceof Error ? e.message : String(e)}. Check Admin → Resource Providers.`,
+              502,
+            );
+          }
         }
         await supabase.from("virtual_machines").update({ status: "deallocated" }).eq("id", targetVmId);
         return jsonResponse({ success: true, action: "stopped", vm_id: targetVmId });
       }
 
       if (action === "delete-vm") {
-        if (vmName && az) {
-          const del = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
-          // A lab that failed mid-provision may have no usable Azure resource;
-          // it must never stay stuck — terminate the record regardless.
-          const failedMidProvision = vm.status === "failed" || vm.status === "provisioning";
-          if (!del.ok && !failedMidProvision) {
-            return errorResponse(`Azure refused to delete "${vmName}": ${del.error}`, 502);
-          }
-          if (!del.ok) {
-            console.warn(`Force-terminating ${vmName} (status ${vm.status}) after Azure error: ${del.error}`);
+        // A lab that failed mid-provision may have no usable cloud resource;
+        // it must never stay stuck — terminate the record regardless.
+        const failedMidProvision = vm.status === "failed" || vm.status === "provisioning";
+        if (vmName) {
+          try {
+            const del = await deleteCloudVm(vm);
+            if (!del.ok && !failedMidProvision) {
+              return errorResponse(`${cloud} refused to delete "${vmName}": ${del.error}`, 502);
+            }
+            if (!del.ok) {
+              console.warn(`Force-terminating ${vmName} (status ${vm.status}) after ${cloud} error: ${del.error}`);
+            }
+          } catch (e) {
+            if (!failedMidProvision) {
+              return errorResponse(
+                `Cloud credentials unavailable for this VM: ${e instanceof Error ? e.message : String(e)}. Check Admin → Resource Providers.`,
+                502,
+              );
+            }
           }
         }
         await supabase.from("virtual_machines").update({ status: "terminated" }).eq("id", targetVmId);
         return jsonResponse({ success: true, action: "deleted", vm_id: targetVmId });
       }
+
     }
 
     // Handle clear-guacamole: remove all connections from Guacamole gateway
