@@ -9,7 +9,7 @@ import { claimIdempotency, completeIdempotency, findInFlightVm, idempotencyKeyFr
 import {
   assertVmProvisioningReady, ensureAzureResourceGroup, ensureAzureSubnet, ProviderConfigError, resolveAzureRuntime,
   validateAzureCredentials,
-  resolveVmAdminPassword, vmProvisioningGaps, normalizeAzureRegion, type AzureRuntime,
+  resolveVmAdminPassword, vmProvisioningGaps, normalizeAzureRegion, type AzureRuntime, type SubnetResolution,
 } from "../_shared/cloud-providers/azure-runtime.ts";
 import { loadAzureNetworkDefaults } from "../_shared/azure-network-settings.ts";
 import { AwsConfigError, provisionAwsLab } from "../_shared/cloud-providers/aws-provision.ts";
@@ -542,7 +542,7 @@ Deno.serve(async (req) => {
     const networkDefaults = await loadAzureNetworkDefaults(service);
     let azure: AzureRuntime;
     let resolvedRuntime: AzureRuntime | null = null;
-    let subnetResolution: { subnetId: string; created: boolean; source: string } | null = null;
+    let subnetResolution: SubnetResolution | null = null;
     try {
       azure = await resolveAzureRuntime(supabase, template.provider_account_id);
       resolvedRuntime = azure;
@@ -560,25 +560,33 @@ Deno.serve(async (req) => {
         { resource_group: rgResult.resourceGroup, created: rgResult.created },
       );
 
-      if (azure.subnetId) {
+      // Resolve the lab subnet: use the configured id, otherwise discover an
+      // existing VNet subnet or create the lab network from the admin defaults.
+      const regionHint = azure.defaultRegion || "eastus";
+      await trace.start(SOURCE, "subnet-resolve", "Resolving a network subnet for this lab VM");
+      subnetResolution = await ensureAzureSubnet(service, azure, regionHint, networkDefaults);
+      await trace.success(
+        SOURCE,
+        "subnet-resolve",
+        subnetResolution.source === "configured"
+          ? "Using the subnet configured on the resource provider"
+          : subnetResolution.created
+          ? `Created lab network ${networkDefaults.vnetName} (${networkDefaults.vnetCidr})`
+          : "Reused an existing virtual network subnet",
+        {
+          subnet_id: subnetResolution.subnetId,
+          source: subnetResolution.source,
+          created: subnetResolution.created,
+          vnet_id: subnetResolution.vnetId,
+          resource_group: subnetResolution.resourceGroup,
+          region: subnetResolution.region,
+          started_at: subnetResolution.startedAt,
+          resolved_at: subnetResolution.resolvedAt,
+          vnet_cidr: networkDefaults.vnetCidr,
+          subnet_cidr: networkDefaults.subnetCidr,
+        },
+      );
 
-        subnetResolution = { subnetId: azure.subnetId, created: false, source: "configured" };
-      } else {
-        // No subnet configured: reuse an existing VNet or create a lab VNet
-        // (using the admin network defaults), then persist the id back.
-        const regionHint = azure.defaultRegion || "eastus";
-        await trace.start(SOURCE, "subnet-resolve", "Resolving a network subnet for this lab VM");
-        subnetResolution = await ensureAzureSubnet(service, azure, regionHint, networkDefaults);
-        await trace.success(
-          SOURCE,
-          "subnet-resolve",
-          subnetResolution.created
-            ? `Created lab network ${networkDefaults.vnetName} (${networkDefaults.vnetCidr})`
-            : "Reused an existing virtual network subnet",
-          { subnet_id: subnetResolution.subnetId, source: subnetResolution.source,
-            vnet_cidr: networkDefaults.vnetCidr, subnet_cidr: networkDefaults.subnetCidr },
-        );
-      }
       assertVmProvisioningReady(azure);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Resource provider not configured";

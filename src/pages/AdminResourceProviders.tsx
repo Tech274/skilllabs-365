@@ -41,6 +41,20 @@ interface ProviderAccount {
 
 interface SubnetOption { id: string; label: string }
 
+interface SubnetReadiness {
+  plan: "configured" | "discovered" | "create";
+  subnetId: string | null;
+  discoveredSubnetId: string | null;
+  vnetCount: number;
+  resourceGroup: string;
+  region: string | null;
+  permissions: { read: boolean; write: boolean; join: boolean; resourceGroupWrite: boolean };
+  issues: { field: string; message: string; suggestion: string }[];
+  ok: boolean;
+  checkedAt: string;
+}
+
+
 interface AwsNetworkData {
   region: string;
   vpcs: { vpc_id: string; cidr: string; is_default: boolean; name: string | null }[];
@@ -107,6 +121,9 @@ export default function AdminResourceProviders() {
   const [deleteTarget, setDeleteTarget] = useState<ProviderAccount | null>(null);
   const [subnets, setSubnets] = useState<SubnetOption[]>([]);
   const [loadingSubnets, setLoadingSubnets] = useState(false);
+  const [checkingSubnet, setCheckingSubnet] = useState(false);
+  const [subnetReadiness, setSubnetReadiness] = useState<SubnetReadiness | null>(null);
+
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
   const call = async (payload: Record<string, unknown>) => {
@@ -212,6 +229,23 @@ export default function AdminResourceProviders() {
     }
     setLoadingSubnets(false);
   };
+
+  const checkSubnetReadiness = async () => {
+    if (!form.id) {
+      toast({ title: "Save the account first", description: "Permissions are checked with this account's credentials.", variant: "destructive" });
+      return;
+    }
+    setCheckingSubnet(true);
+    try {
+      const data = await call({ action: "check_subnet_readiness", id: form.id });
+      setSubnetReadiness(data.readiness as SubnetReadiness);
+    } catch (e) {
+      setSubnetReadiness(null);
+      toast({ title: "Readiness check failed", description: (e as Error).message, variant: "destructive" });
+    }
+    setCheckingSubnet(false);
+  };
+
 
   const validate = () => {
     const errors: Record<string, string> = {};
@@ -624,10 +658,70 @@ export default function AdminResourceProviders() {
                         onChange={(e) => setForm({ ...form, config: { ...form.config, subnet_id: e.target.value } })}
                       />
                       <p className="text-[11px] text-muted-foreground">
-                        Leave blank to let provisioning discover an existing subnet or create one using the
-                        network defaults in Admin → Settings.
+                        Optional. Leave blank and provisioning will reuse an existing virtual network subnet in
+                        this subscription, or create the lab network from the defaults in Admin → Settings →
+                        Network. The resolved subnet is saved back here automatically.
                       </p>
+
+                      <div className="rounded-lg border border-border bg-muted/30 p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium">
+                            {form.config.subnet_id?.trim()
+                              ? "Using the subnet configured above"
+                              : "Subnet will be auto-resolved at launch"}
+                          </span>
+                          <Button
+                            size="sm" variant="outline" className="h-7 gap-1 text-[11px]"
+                            onClick={checkSubnetReadiness} disabled={checkingSubnet}
+                          >
+                            {checkingSubnet ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldCheck className="h-3 w-3" />}
+                            Check permissions
+                          </Button>
+                        </div>
+                        {subnetReadiness ? (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant="outline" className={subnetReadiness.ok ? "border-success/40 text-success" : "border-destructive/40 text-destructive"}>
+                                {subnetReadiness.ok ? "Ready" : "Action needed"}
+                              </Badge>
+                              <Badge variant="outline" className="text-[10px]">
+                                {subnetReadiness.plan === "configured"
+                                  ? "configured subnet"
+                                  : subnetReadiness.plan === "discovered"
+                                  ? "will reuse existing subnet"
+                                  : "will create lab network"}
+                              </Badge>
+                              <span className="text-[10px] text-muted-foreground">
+                                {subnetReadiness.vnetCount} VNet{subnetReadiness.vnetCount === 1 ? "" : "s"} visible ·
+                                checked {new Date(subnetReadiness.checkedAt).toLocaleTimeString()}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-muted-foreground">
+                              permissions — read {subnetReadiness.permissions.read ? "✓" : "✗"} · create{" "}
+                              {subnetReadiness.permissions.write ? "✓" : "✗"} · join{" "}
+                              {subnetReadiness.permissions.join ? "✓" : "✗"} · resource group{" "}
+                              {subnetReadiness.permissions.resourceGroupWrite ? "✓" : "✗"}
+                            </p>
+                            {subnetReadiness.discoveredSubnetId && !form.config.subnet_id?.trim() && (
+                              <p className="break-all font-mono text-[10px] text-muted-foreground">
+                                candidate: {subnetReadiness.discoveredSubnetId}
+                              </p>
+                            )}
+                            {subnetReadiness.issues.map((issue, i) => (
+                              <p key={i} className="text-[10px] text-destructive">
+                                {issue.message} <span className="text-muted-foreground">{issue.suggestion}</span>
+                              </p>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-[10px] text-muted-foreground">
+                            Run the check to verify the service principal can list, create and join subnets.
+                          </p>
+                        )}
+                      </div>
+
                       {formErrors.subnet_id && <p className="text-[11px] text-destructive">{formErrors.subnet_id}</p>}
+
 
                     </div>
                   </>

@@ -3,10 +3,12 @@
 import { corsHeadersFor, requireAdmin, errorResponse, jsonResponse } from "../_shared/auth.ts";
 import { serviceClient, maskCredentials, testAccount, CREDENTIAL_FIELDS } from "../_shared/cloud-providers/accounts.ts";
 import {
-  azureRuntimeFromAccount, listAzureNetworks, listAzureGalleryImages, rotateVmAdminCredential,
-  validateAzureCredentials, vmProvisioningGaps,
+  azureRuntimeFromAccount, checkAzureSubnetReadiness, listAzureNetworks, listAzureGalleryImages,
+  rotateVmAdminCredential, validateAzureCredentials, vmProvisioningGaps,
 } from "../_shared/cloud-providers/azure-runtime.ts";
+import { loadAzureNetworkDefaults } from "../_shared/azure-network-settings.ts";
 import { diffRecords, recordAudit } from "../_shared/admin-audit.ts";
+
 
 const PROVIDERS = ["aws", "azure", "gcp", "oci", "ibm", "alibaba", "digitalocean", "other"];
 
@@ -153,7 +155,24 @@ Deno.serve(async (req) => {
       }
     }
 
+    if (action === "check_subnet_readiness") {
+      const id = String(body.id || "");
+      if (!id) return errorResponse("id is required", 400);
+      const { data: row } = await admin.from("cloud_provider_accounts").select("*").eq("id", id).maybeSingle();
+      if (!row) return errorResponse("Account not found", 404);
+      if (row.provider !== "azure") return errorResponse("Subnet readiness is only available for Azure accounts", 400);
+      try {
+        const runtime = azureRuntimeFromAccount(row as any);
+        const networkDefaults = await loadAzureNetworkDefaults(admin);
+        const readiness = await checkAzureSubnetReadiness(runtime, networkDefaults);
+        return jsonResponse({ readiness });
+      } catch (e) {
+        return errorResponse(e instanceof Error ? e.message : "Subnet readiness check failed", 400);
+      }
+    }
+
     if (action === "list_gallery_images") {
+
       const id = String(body.id || "");
       if (!id) return errorResponse("id is required", 400);
       const { data: row } = await admin.from("cloud_provider_accounts").select("*").eq("id", id).maybeSingle();
