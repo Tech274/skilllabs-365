@@ -56,7 +56,14 @@ const CONFIG_FIELDS: Record<string, { key: string; label: string; placeholder?: 
   aws: [
     { key: "default_role_arn", label: "Default Role ARN", placeholder: "arn:aws:iam::123456789012:role/LabAccess" },
     { key: "external_id", label: "External ID (optional)" },
+    { key: "gateway_cidr", label: "Guacamole gateway CIDR (optional)", placeholder: "203.0.113.10/32" },
+    { key: "default_instance_type", label: "Default instance type (optional)", placeholder: "t3.medium" },
+    { key: "default_ami_id", label: "Default AMI ID (optional)", placeholder: "ami-0123456789abcdef0" },
+    { key: "key_name", label: "EC2 key pair name (optional)" },
+    { key: "instance_profile_arn", label: "Instance profile ARN (optional)", placeholder: "arn:aws:iam::123456789012:instance-profile/LabInstance" },
+    { key: "cloudwatch_log_group", label: "CloudWatch log group (optional)", placeholder: "/skilllabs/labs" },
   ],
+
   gcp: [
     { key: "project_id", label: "Project ID" },
   ],
