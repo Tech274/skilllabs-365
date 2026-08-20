@@ -4,8 +4,9 @@ import { corsHeadersFor, requireAdmin, errorResponse, jsonResponse } from "../_s
 import { serviceClient, maskCredentials, testAccount, CREDENTIAL_FIELDS } from "../_shared/cloud-providers/accounts.ts";
 import {
   azureRuntimeFromAccount, checkAzureSubnetReadiness, listAzureNetworks, listAzureGalleryImages,
-  rotateVmAdminCredential, validateAzureCredentials, vmProvisioningGaps,
+  rotateVmAdminCredential, validateAzureCredentials, vmProvisioningGaps, dryRunAzureProvisioning,
 } from "../_shared/cloud-providers/azure-runtime.ts";
+import { verifyAzureSubscription } from "../_shared/azure-preflight.ts";
 import { loadAzureNetworkDefaults } from "../_shared/azure-network-settings.ts";
 import { diffRecords, recordAudit } from "../_shared/admin-audit.ts";
 
