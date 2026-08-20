@@ -4,6 +4,7 @@
 import type { ProvisioningTimeline } from "../provisioning-audit.ts";
 import { rollbackAwsProvision } from "./aws-rollback.ts";
 import type { RuleChange } from "./aws-network-guard.ts";
+import { selectAwsRegion, type RegionSelection } from "./aws-region-select.ts";
 import {
   awsCredentials, awsHourlyRate, AwsConfigError, buildLabTags, ensureAwsNetwork,
   instanceStatusEvents, normalizeAwsRegion, resolveAwsImage, resolveAwsRuntime,
@@ -42,6 +43,7 @@ export interface AwsProvisionResult {
   hourly_rate: number;
   tags: Record<string, string>;
   network_guidance: string[];
+  region_selection: RegionSelection;
 }
 
 export async function provisionAwsLab(opts: {
@@ -58,7 +60,6 @@ export async function provisionAwsLab(opts: {
 
   await trace.start(SOURCE, "resource-provider", "Resolving the AWS resource provider account for this lab");
   const runtime: AwsRuntime = await resolveAwsRuntime(supabase, template.provider_account_id);
-  const region = normalizeAwsRegion(template.region) || runtime.region;
 
   // Credentials first: this is where an expired AssumeRole surfaces, and the
   // helper refreshes automatically rather than failing mid-provision.
@@ -71,10 +72,45 @@ export async function provisionAwsLab(opts: {
     role_arn: runtime.roleArn || null,
   });
 
+  // --- Region strategy -----------------------------------------------------
+  // The template region is only a preference: pick the first candidate region
+  // that actually offers the instance type, and record why.
+  const plannedInstanceType = resolveInstanceType(template.vm_size, runtime);
+  await trace.start(SOURCE, "aws-region", `Selecting a region with capacity for ${plannedInstanceType}`);
+  let selection: RegionSelection;
+  try {
+    selection = await selectAwsRegion({
+      runtime,
+      instanceType: plannedInstanceType,
+      templateRegion: template.region,
+    });
+  } catch (e) {
+    await trace.failed(SOURCE, "aws-region", e instanceof Error ? e.message : "No region with capacity", {
+      instance_type: plannedInstanceType,
+      template_region: template.region ?? null,
+      account_default_region: runtime.region,
+    });
+    throw e;
+  }
+  const region = selection.region;
+  await trace.success(
+    SOURCE,
+    "aws-region",
+    selection.fallback_reason
+      ? `Region ${region} chosen (${selection.source}) — ${selection.fallback_reason}`
+      : `Region ${region} chosen (${selection.source})`,
+    {
+      region,
+      region_source: selection.source,
+      fallback_reason: selection.fallback_reason,
+      instance_type: plannedInstanceType,
+      zones: selection.zones,
+      regions_evaluated: selection.evaluated,
+    },
+  );
+
   // --- Network: VPC / subnet / security group ------------------------------
   await trace.start(SOURCE, "aws-network", "Selecting VPC, subnet and security group");
-  // Instance type drives zone eligibility, so resolve it before choosing a subnet.
-  const plannedInstanceType = resolveInstanceType(template.vm_size, runtime);
   const network = await ensureAwsNetwork(runtime, region, { instanceType: plannedInstanceType });
   await trace.success(
     SOURCE,
@@ -176,6 +212,14 @@ export async function provisionAwsLab(opts: {
         availability_zone: network.availabilityZone,
         source: network.source,
         guidance: network.guidance,
+        region_selection: {
+          region,
+          source: selection.source,
+          fallback_reason: selection.fallback_reason,
+          instance_type: plannedInstanceType,
+          zones: selection.zones,
+          evaluated: selection.evaluated,
+        },
       },
       expires_at: new Date(Date.now() + (template.duration ?? 60) * 60 * 1000).toISOString(),
     })
@@ -195,6 +239,7 @@ export async function provisionAwsLab(opts: {
 
   await trace.success(SOURCE, "vm-record", "Lab instance registered and queued for provisioning", {
     instance_type: instanceType, region, hourly_rate: hourlyRate,
+    region_source: selection.source, region_fallback_reason: selection.fallback_reason,
   });
 
   // --- Lab sign-in credentials ---------------------------------------------
@@ -342,6 +387,7 @@ systemctl restart sshd || systemctl restart ssh || true
     hourly_rate: hourlyRate,
     tags,
     network_guidance: network.guidance,
+    region_selection: selection,
   };
 }
 

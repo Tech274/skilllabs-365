@@ -35,6 +35,8 @@ export interface AwsRuntime {
   roleArn: string;
   externalId: string | null;
   region: string;
+  /** Optional whitelist of regions this account may launch into. */
+  allowedRegions: string[];
   /** Preselected network — blank means "discover automatically". */
   vpcId: string;
   subnetId: string;
@@ -90,6 +92,9 @@ export function awsRuntimeFromAccount(account: ProviderAccount): AwsRuntime {
     roleArn: str(cfg.default_role_arn),
     externalId: str(cfg.external_id) || null,
     region: normalizeAwsRegion(cfg.default_region) || normalizeAwsRegion(account.default_region) || "us-east-1",
+    allowedRegions: Array.isArray(cfg.allowed_regions)
+      ? (cfg.allowed_regions as unknown[]).map((r) => normalizeAwsRegion(r)).filter((r): r is string => Boolean(r))
+      : [],
     vpcId: str(cfg.vpc_id),
     subnetId: str(cfg.subnet_id),
     securityGroupId: str(cfg.security_group_id),

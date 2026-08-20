@@ -81,11 +81,7 @@ export async function selectAwsRegion(opts: {
   maxProbes?: number;
 }): Promise<RegionSelection> {
   const { runtime, instanceType } = opts;
-  const allowedRegions = (Array.isArray((runtime.config as Record<string, unknown>)?.allowed_regions)
-    ? ((runtime.config as Record<string, unknown>).allowed_regions as unknown[])
-    : [])
-    .map((r) => normalizeAwsRegion(r))
-    .filter((r): r is string => Boolean(r));
+  const allowedRegions = runtime.allowedRegions ?? [];
 
   const discovered = await listEnabledRegions(runtime);
   const candidates = buildCandidates({
