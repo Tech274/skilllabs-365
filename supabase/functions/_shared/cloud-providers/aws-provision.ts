@@ -7,7 +7,7 @@ import type { RuleChange } from "./aws-network-guard.ts";
 import {
   awsCredentials, awsHourlyRate, AwsConfigError, buildLabTags, ensureAwsNetwork,
   instanceStatusEvents, normalizeAwsRegion, resolveAwsImage, resolveAwsRuntime,
-  resolveInstanceType, runLabInstance, type AwsRuntime,
+  resolveInstanceType, runLabInstance, listSubnets, type AwsRuntime,
 } from "./aws-runtime.ts";
 import {
   gatewaySourceCidrs, healLabNetwork, labPortRules, validateLabNetwork,
@@ -190,13 +190,41 @@ export async function provisionAwsLab(opts: {
   await trace.start(SOURCE, "vm-create", `Launching EC2 ${instanceType} in ${region}`);
   let instance;
   try {
-    instance = await runLabInstance(runtime, {
-      region,
-      amiId: image.amiId,
-      instanceType,
-      network,
-      tags,
-    });
+    try {
+      instance = await runLabInstance(runtime, { region, amiId: image.amiId, instanceType, network, tags });
+    } catch (launchErr) {
+      // Some legacy zones (us-east-1e) do not offer modern instance families and EC2 only
+      // reports it at RunInstances time — retry in another zone of the same VPC.
+      const msg = launchErr instanceof Error ? launchErr.message : String(launchErr);
+      if (!/not supported in your requested Availability Zone|Unsupported.*Availability Zone/i.test(msg)) throw launchErr;
+      const zoneMatch = msg.match(/choosing ([a-z0-9\-, ]+)/i);
+      const suggested = (zoneMatch?.[1] ?? "").split(",").map((z) => z.trim().replace(/\.$/, "")).filter(Boolean);
+      const alternatives = (await listSubnets(runtime, network.vpcId, region))
+        .filter((s) => s.subnet_id !== network.subnetId && s.available_ips > 0)
+        .filter((s) => (suggested.length ? suggested.includes(s.availability_zone) : true))
+        .sort((a, b) => Number(b.map_public_ip) - Number(a.map_public_ip) || b.available_ips - a.available_ips)
+        .slice(0, 3);
+      if (!alternatives.length) throw launchErr;
+      let lastErr: unknown = launchErr;
+      for (const alt of alternatives) {
+        await trace.skipped(SOURCE, "vm-create-retry",
+          `${instanceType} is unavailable in ${network.availabilityZone ?? "the selected zone"}; retrying in ${alt.availability_zone}`,
+          { previous_subnet: network.subnetId, subnet_id: alt.subnet_id, zone: alt.availability_zone });
+        network.subnetId = alt.subnet_id;
+        network.availabilityZone = alt.availability_zone;
+        network.assignsPublicIp = alt.map_public_ip;
+        try {
+          instance = await runLabInstance(runtime, { region, amiId: image.amiId, instanceType, network, tags });
+          lastErr = null;
+          break;
+        } catch (retryErr) {
+          lastErr = retryErr;
+          if (!/not supported in your requested Availability Zone|Unsupported.*Availability Zone/i.test(
+            retryErr instanceof Error ? retryErr.message : String(retryErr))) throw retryErr;
+        }
+      }
+      if (lastErr) throw lastErr;
+    }
   } catch (e) {
     await trace.failed(SOURCE, "vm-create", e instanceof Error ? e.message : "EC2 launch failed", {
       region, instance_type: instanceType, subnet_id: network.subnetId,
