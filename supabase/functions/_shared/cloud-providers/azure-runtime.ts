@@ -195,8 +195,21 @@ export async function ensureAzureSubnet(
   runtime: AzureRuntime,
   region: string,
   networkDefaults: AzureNetworkDefaults = DEFAULT_AZURE_NETWORK,
-): Promise<{ subnetId: string; created: boolean; source: "configured" | "discovered" | "created" }> {
-  if (runtime.subnetId) return { subnetId: runtime.subnetId, created: false, source: "configured" };
+): Promise<SubnetResolution> {
+  const startedAt = new Date().toISOString();
+  if (runtime.subnetId) {
+    return {
+      subnetId: runtime.subnetId,
+      created: false,
+      source: "configured",
+      vnetId: vnetIdFromSubnetId(runtime.subnetId),
+      resourceGroup: resourceGroupFromId(runtime.subnetId) ?? runtime.resourceGroup,
+      region,
+      startedAt,
+      resolvedAt: new Date().toISOString(),
+    };
+  }
+
 
   const token = await armToken(runtime);
   const auth = { authorization: `Bearer ${token}` };
