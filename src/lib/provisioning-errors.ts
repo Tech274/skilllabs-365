@@ -82,6 +82,20 @@ export function parseProvisioningError(
     };
   }
 
+  if (/DisabledSubscription|ReadOnlyDisabledSubscription|subscription .* is disabled/i.test(raw)) {
+    return {
+      title: "Azure subscription is disabled",
+      detail: raw,
+      fields: [],
+      steps: [
+        "Re-enable the Azure subscription in the Azure portal (Subscriptions → Reactivate), or",
+        "Point this resource provider at an active subscription in Admin → Resource Providers.",
+      ],
+      adminPath: "/admin/resource-providers",
+      adminLabel: "Resource Providers",
+    };
+  }
+
   if (/quota|QuotaExceeded/i.test(raw)) {
     return {
       title: "Azure quota exhausted",
