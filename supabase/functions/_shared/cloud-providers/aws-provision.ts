@@ -63,7 +63,9 @@ export async function provisionAwsLab(opts: {
 
   // --- Network: VPC / subnet / security group ------------------------------
   await trace.start(SOURCE, "aws-network", "Selecting VPC, subnet and security group");
-  const network = await ensureAwsNetwork(runtime, region);
+  // Instance type drives zone eligibility, so resolve it before choosing a subnet.
+  const plannedInstanceType = resolveInstanceType(template.vm_size, runtime);
+  const network = await ensureAwsNetwork(runtime, region, { instanceType: plannedInstanceType });
   await trace.success(
     SOURCE,
     "aws-network",
@@ -135,7 +137,7 @@ export async function provisionAwsLab(opts: {
 
 
   // --- Image + size --------------------------------------------------------
-  const instanceType = resolveInstanceType(template.vm_size, runtime);
+  const instanceType = plannedInstanceType;
   await trace.start(SOURCE, "aws-image", "Resolving the AMI for this lab template");
   const image = await resolveAwsImage(runtime, region, {
     imageRef: template.gallery_image_id ?? null,
