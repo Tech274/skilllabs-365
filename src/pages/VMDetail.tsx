@@ -10,6 +10,8 @@ import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { SessionCostReport } from "@/components/SessionCostReport";
+import { AzurePreflightPanel } from "@/components/AzurePreflightPanel";
+import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 
 // Mock perf data — in production this would come from Azure Monitor
 const perfData = Array.from({ length: 30 }, (_, i) => ({
