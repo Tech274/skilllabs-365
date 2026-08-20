@@ -318,7 +318,24 @@ Deno.serve(async (req) => {
           vm_name: vm.azure_vm_id ?? null,
         },
       });
-      if (!vm.private_ip) throw new Error("VM has no private IP assigned");
+      // AWS instances live outside the gateway's VPC, so the public IP is the
+      // only reachable address; Azure labs stay on the private network.
+      const targetHost: string | null = vm.provider === "aws" ? vm.public_ip : vm.private_ip;
+      const poweredOn = ["running", "ready", "active"].includes(String(vm.status ?? "").toLowerCase());
+      if (!targetHost || !poweredOn) {
+        // The VM was stopped/deallocated (or has not booted): any session still
+        // marked active points at a dead address, so retire it before failing.
+        await supabase.from("sessions")
+          .update({ status: "ended", ended_at: new Date().toISOString(), disconnect_reason: "vm_not_reachable" })
+          .eq("vm_id", vm_id).eq("status", "active");
+        throw new Error(
+          !poweredOn
+            ? `This lab is currently ${vm.status ?? "not running"}. Start the VM from the Virtual Machines page, wait until it reports running, then connect again.`
+            : vm.provider === "aws"
+              ? "This AWS instance has no public IP right now (it was likely just restarted). Wait for it to report running, then reconnect."
+              : "This VM has no reachable IP address yet. Wait for provisioning to finish and reconnect.",
+        );
+      }
 
       if (vm.user_id !== user.id && !(await isAdmin())) {
         return new Response(JSON.stringify({ error: "Forbidden" }), {
