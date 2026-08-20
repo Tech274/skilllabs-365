@@ -139,6 +139,7 @@ interface ProviderAccount {
   status: string;
   is_default: boolean;
   default_region: string | null;
+  readiness?: { ready: boolean; missing: { field: string; label: string }[] } | null;
 }
 
 interface InstructorProfile {
@@ -170,6 +171,9 @@ export default function LabManagement() {
 
   // Every template must point at a Resource Provider account — provisioning is blocked otherwise.
   const [providerAccounts, setProviderAccounts] = useState<ProviderAccount[]>([]);
+  const [accountsLoading, setAccountsLoading] = useState(true);
+  const [accountsError, setAccountsError] = useState<string | null>(null);
+  const [seedingAws, setSeedingAws] = useState(false);
 
   // Compute Image Gallery images available on the selected Azure account.
   const [galleryImages, setGalleryImages] = useState<GalleryImageOption[]>([]);
@@ -258,16 +262,75 @@ export default function LabManagement() {
 
 
   const fetchProviderAccounts = async () => {
-    const { data } = await supabase.functions.invoke<{ accounts: ProviderAccount[] }>("cloud-provider-accounts", {
-      body: { action: "list" },
-    });
-    setProviderAccounts(
-      (data?.accounts ?? []).filter(a => (a.provider === "azure" || a.provider === "aws") && a.status === "active"),
-    );
+    setAccountsLoading(true);
+    setAccountsError(null);
+    try {
+      const { data, error } = await supabase.functions.invoke("cloud-provider-accounts", { body: { action: "list" } });
+      if (error || (data as any)?.error) throw new Error(await readFunctionError(error, data));
+      // Keep every account (including disabled / incomplete ones) so the picker can explain gaps.
+      setProviderAccounts(((data as any)?.accounts ?? []).filter(
+        (a: ProviderAccount) => a.provider === "azure" || a.provider === "aws",
+      ));
+    } catch (err: any) {
+      setProviderAccounts([]);
+      setAccountsError(err.message || "Failed to load resource provider accounts");
+    } finally {
+      setAccountsLoading(false);
+    }
   };
 
-  // Only accounts for the selected cloud can back this template.
-  const accountsForProvider = providerAccounts.filter(a => a.provider === form.provider);
+  // Only active accounts for the selected cloud can back this template.
+  const providerScoped = providerAccounts.filter(a => a.provider === form.provider);
+  const accountsForProvider = providerScoped.filter(a => a.status === "active" && a.readiness?.ready !== false);
+
+  /** Explain precisely why the account picker has nothing to offer for the selected cloud. */
+  const providerUnavailableReason = (): { title: string; detail: string; fixes: string[] } | null => {
+    if (accountsLoading || accountsForProvider.length > 0) return null;
+    const cloud = form.provider === "aws" ? "AWS" : "Azure";
+    if (accountsError) {
+      return {
+        title: `Couldn't load ${cloud} accounts`,
+        detail: accountsError,
+        fixes: ["Only admins can list resource providers — sign in with an admin account.", "Retry the load with the refresh action below."],
+      };
+    }
+    if (providerScoped.length === 0) {
+      return {
+        title: `No ${cloud} accounts registered`,
+        detail: `There is no ${cloud} resource provider account on this platform yet, so no template can target ${cloud}.`,
+        fixes: [`Go to Admin → Resource Providers and add a ${cloud} account.`,
+                form.provider === "aws"
+                  ? "AWS needs an Access Key ID, Secret Access Key, default Role ARN and a default region."
+                  : "Azure needs tenant/client/subscription IDs plus a subnet."],
+      };
+    }
+    const disabled = providerScoped.filter(a => a.status !== "active");
+    const incomplete = providerScoped.filter(a => a.status === "active" && a.readiness?.ready === false);
+    if (incomplete.length > 0) {
+      const missing = Array.from(new Set(incomplete.flatMap(a => (a.readiness?.missing ?? []).map(m => m.label))));
+      const regionGap = missing.some(m => /region/i.test(m));
+      return {
+        title: `${cloud} account is not ready`,
+        detail: `${incomplete.map(a => a.display_name).join(", ")} ${incomplete.length === 1 ? "is" : "are"} missing required configuration: ${missing.join(", ") || "unknown fields"}.`,
+        fixes: [
+          "Open Admin → Resource Providers and complete the highlighted fields.",
+          regionGap ? "Set a default region (for example us-east-1) — templates cannot resolve a launch region without it." : "Run “Test connection” to confirm the credentials have the required permissions.",
+        ],
+      };
+    }
+    if (disabled.length > 0) {
+      return {
+        title: `${cloud} accounts are disabled`,
+        detail: `${disabled.map(a => a.display_name).join(", ")} ${disabled.length === 1 ? "is" : "are"} marked disabled, so ${cloud} cannot be selected.`,
+        fixes: ["Re-enable the account under Admin → Resource Providers."],
+      };
+    }
+    return {
+      title: `No eligible ${cloud} accounts`,
+      detail: `No ${cloud} account is currently usable for provisioning.`,
+      fixes: ["Check Admin → Resource Providers for credential or permission errors."],
+    };
+  };
 
   const fetchLabs = async () => {
     const { data, error } = await supabase.from("lab_templates").select("*").order("created_at", { ascending: false });
