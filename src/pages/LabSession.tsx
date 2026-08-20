@@ -997,27 +997,71 @@ export default function LabSession() {
                   </div>
                 )}
                 <div
-                  className="relative h-full w-full"
-                  onMouseDown={() => iframeRef.current?.focus()}
-                  onMouseEnter={() => iframeRef.current?.focus()}
+                  className="relative h-full w-full cursor-text"
+                  role="application"
+                  aria-label="Remote lab display"
+                  tabIndex={-1}
+                  onPointerDown={() => grabKeyboard("viewport pointer down")}
+                  onClick={() => grabKeyboard("viewport click")}
+                  onMouseEnter={() => { if (captureMode === "capture") grabKeyboard("pointer entered viewport"); }}
                 >
                   {!keyboardActive && (
-                    <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-md bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow">
-                      Click inside the display to activate the keyboard
+                    <button
+                      type="button"
+                      onClick={() => grabKeyboard("focus hint clicked")}
+                      className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-md bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow hover:text-foreground"
+                    >
+                      Click here to activate the keyboard
+                    </button>
+                  )}
+                  <div className="absolute right-3 top-3 z-10 flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant={captureMode === "capture" ? "default" : "outline"}
+                      className="h-7 text-xs"
+                      onClick={(e) => { e.stopPropagation(); updateCaptureMode(captureMode === "capture" ? "click" : "capture"); }}
+                    >
+                      {captureMode === "capture" ? "Capture on" : "Capture off"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={(e) => { e.stopPropagation(); setShowInputDebug((v) => !v); }}
+                    >
+                      {showInputDebug ? "Hide debug" : "Input debug"}
+                    </Button>
+                  </div>
+                  {showInputDebug && (
+                    <div className="absolute right-3 top-12 z-20 w-[22rem] max-w-[90vw]">
+                      <TerminalInputDebugPanel
+                        focused={keyboardActive}
+                        captureMode={captureMode}
+                        onCaptureModeChange={updateCaptureMode}
+                        recaptureAttempts={recaptureAttempts}
+                        events={focusEvents}
+                        errors={[
+                          ...(connectionError ? [connectionError] : []),
+                          ...launchSteps.filter((s) => s.status === "failed" && s.message).map((s) => `${s.label}: ${s.message}`),
+                          ...(iframeLoadFailed ? ["The remote display iframe failed to load — keystrokes cannot reach the VM."] : []),
+                        ]}
+                        onRecaptureNow={() => grabKeyboard("manual recapture")}
+                        className="bg-card shadow-lg"
+                      />
                     </div>
                   )}
                   <iframe
                     ref={iframeRef}
                     src={guacamoleUrl}
                     className="h-full w-full border-0"
-                    style={{ objectFit: "contain" }}
+                    style={{ objectFit: "contain", pointerEvents: "auto" }}
                     allow="clipboard-read; clipboard-write; fullscreen"
                     title="Lab Session"
                     tabIndex={0}
                     onLoad={() => {
                       if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
                       // Guacamole only receives key events while the iframe holds focus.
-                      setTimeout(() => iframeRef.current?.focus(), 300);
+                      setTimeout(() => grabKeyboard("display loaded"), 300);
                       // Try to detect blank iframe (cross-origin will throw)
                       try {
                         const doc = iframeRef.current?.contentDocument;
@@ -1038,6 +1082,7 @@ export default function LabSession() {
                       setIframeLoadFailed(true);
                     }}
                   />
+
                 </div>
 
               </>
