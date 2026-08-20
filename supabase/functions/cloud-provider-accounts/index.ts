@@ -171,6 +171,78 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Subscription state probe: is the linked Azure subscription Enabled?
+    if (action === "subscription_status") {
+      const id = String(body.id || "");
+      if (!id) return errorResponse("id is required", 400);
+      const { data: row } = await admin.from("cloud_provider_accounts").select("*").eq("id", id).maybeSingle();
+      if (!row) return errorResponse("Account not found", 404);
+      if (row.provider !== "azure") return errorResponse("Subscription status is only available for Azure accounts", 400);
+      try {
+        const runtime = azureRuntimeFromAccount(row as any);
+        const probe = await verifyAzureSubscription({
+          tenantId: runtime.tenantId,
+          clientId: runtime.clientId,
+          clientSecret: runtime.clientSecret,
+          subscriptionId: runtime.subscriptionId,
+          accountName: runtime.displayName,
+        });
+        await admin.from("cloud_provider_accounts").update({
+          last_test_status: probe.ok ? "ok" : "failed",
+          last_test_message: probe.message.slice(0, 500),
+          last_tested_at: new Date().toISOString(),
+        }).eq("id", id);
+        return jsonResponse({
+          status: {
+            ok: probe.ok,
+            state: (probe.details as Record<string, unknown> | undefined)?.state ?? (probe.ok ? "Enabled" : null),
+            subscriptionId: runtime.subscriptionId,
+            displayName: (probe.details as Record<string, unknown> | undefined)?.display_name ?? null,
+            code: probe.code ?? null,
+            message: probe.message,
+            setting: probe.setting ?? null,
+            suggestion: probe.suggestion ?? null,
+            checkedAt: new Date().toISOString(),
+          },
+        });
+      } catch (e) {
+        return errorResponse(e instanceof Error ? e.message : "Subscription status check failed", 400);
+      }
+    }
+
+    // Dry-run provisioning: validates subscription, subnet plan, RBAC and
+    // subnet NSG/route configuration without creating any Azure resource.
+    if (action === "dry_run") {
+      const id = String(body.id || "");
+      if (!id) return errorResponse("id is required", 400);
+      const { data: row } = await admin.from("cloud_provider_accounts").select("*").eq("id", id).maybeSingle();
+      if (!row) return errorResponse("Account not found", 404);
+      if (row.provider !== "azure") return errorResponse("Dry-run provisioning is only available for Azure accounts", 400);
+      try {
+        const runtime = azureRuntimeFromAccount(row as any);
+        const networkDefaults = await loadAzureNetworkDefaults(admin);
+        const report = await dryRunAzureProvisioning(admin, runtime, networkDefaults);
+        for (const gap of vmProvisioningGaps(runtime)) {
+          report.ok = false;
+          report.blockers.push({
+            field: gap.field,
+            message: `${gap.label} is not configured on this account.`,
+            suggestion: "Complete this field on the provider account below.",
+          });
+        }
+        await recordAudit(admin, {
+          actorId: userId, action: "provider.dry_run", entityType: "cloud_provider_account",
+          entityId: id, entityLabel: row.display_name,
+          outcome: report.ok ? "success" : "failed", message: report.summary.slice(0, 500),
+          changes: { subnet_id: report.subnet?.subnetId ?? null, blockers: report.blockers },
+        });
+        return jsonResponse({ report });
+      } catch (e) {
+        return errorResponse(e instanceof Error ? e.message : "Dry run failed", 400);
+      }
+    }
+
+
     if (action === "list_gallery_images") {
 
       const id = String(body.id || "");
