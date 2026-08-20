@@ -2,11 +2,12 @@
 // checks / system log tail, resource tags and a live per-session cost snapshot.
 // Rendered only for AWS-backed VMs; Azure labs get their detail elsewhere.
 import { useCallback, useEffect, useState } from "react";
-import { Activity, DollarSign, Loader2, RefreshCw, Tag } from "lucide-react";
+import { Activity, AlertTriangle, DollarSign, Loader2, RefreshCw, Tag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { supabase } from "@/integrations/supabase/client";
+import { cn } from "@/lib/utils";
 
 interface AwsInsights {
   supported: boolean;
