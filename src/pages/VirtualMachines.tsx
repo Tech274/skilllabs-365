@@ -340,7 +340,7 @@ export default function VirtualMachines() {
                         aria-label="Select all"
                       />
                     </th>
-                    {['VM ID', 'User', 'Lab', 'Region', 'Private IP', 'Size', 'Status', 'Idle', 'Actions'].map(h => (
+                    {['VM ID', 'User', 'Lab', 'Region', 'Address', 'Size', 'Cost', 'Status', 'Idle', 'Actions'].map(h => (
                       <th key={h} className="px-5 py-3 text-xs font-medium text-muted-foreground uppercase tracking-wider">{h}</th>
                     ))}
                   </tr>
