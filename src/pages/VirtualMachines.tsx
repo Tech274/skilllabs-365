@@ -50,6 +50,24 @@ interface VMRow {
 
 const BILLING_STATES = new Set(["running", "idle", "provisioning", "starting"]);
 
+/** Safety limits so a bulk Start can't accidentally trigger a large cost spike. */
+const MAX_CONCURRENT_STARTS = 3;
+const MAX_BULK_START = 10;
+
+const STARTABLE_STATES = new Set(["stopped", "deallocated", "expired"]);
+
+type StartPhase = "queued" | "starting" | "running" | "failed";
+
+interface StartProgress {
+  vmId: string;
+  label: string;
+  provider: string;
+  region: string;
+  phase: StartPhase;
+  message?: string;
+  startedAt: number;
+}
+
 /** Per-session cost snapshot: hourly rate × uptime, frozen once the VM stops. */
 function formatCost(vm: VMRow): string {
   const rate = Number(vm.hourly_rate ?? 0);
@@ -98,6 +116,9 @@ export default function VirtualMachines() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkLoading, setBulkLoading] = useState(false);
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
+  const [showBulkStartConfirm, setShowBulkStartConfirm] = useState(false);
+  const [bulkStarting, setBulkStarting] = useState(false);
+  const [startProgress, setStartProgress] = useState<Record<string, StartProgress>>({});
 
   const fetchVMs = useCallback(async () => {
     setLoading(true);
@@ -140,21 +161,103 @@ export default function VirtualMachines() {
     }
   };
 
-  const handleStartVM = async (vmId: string) => {
-    setActionLoading(vmId);
+  /** Start one VM and report the outcome into the live progress panel. */
+  const startOne = useCallback(async (vm: VMRow) => {
+    setStartProgress((prev) => ({
+      ...prev,
+      [vm.id]: { ...prev[vm.id], phase: "starting", message: undefined },
+    }));
     try {
       const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
-        body: { action: "start-vm", vm_id: vmId },
+        body: { action: "start-vm", vm_id: vm.id },
       });
       if (error || data?.error) throw new Error(await readFunctionError(error, data));
-      toast({ title: "VM Starting", description: `VM ${vmId.slice(0, 8)}… is powering on. Connect once it reports running.` });
-      fetchVMs();
+      const running = data?.status === "running";
+      setStartProgress((prev) => ({
+        ...prev,
+        [vm.id]: {
+          ...prev[vm.id],
+          phase: running ? "running" : "starting",
+          message: running ? `Ready at ${data?.public_ip ?? "assigned address"}` : "Power-on requested",
+        },
+      }));
+      return true;
     } catch (err: any) {
-      toast({ title: "Failed to start VM", description: err.message, variant: "destructive" });
-    } finally {
-      setActionLoading(null);
+      setStartProgress((prev) => ({
+        ...prev,
+        [vm.id]: { ...prev[vm.id], phase: "failed", message: err?.message ?? "Start failed" },
+      }));
+      return false;
     }
+  }, []);
+
+  const handleStartVM = async (vmId: string) => {
+    const vm = vms.find((v) => v.id === vmId);
+    if (!vm) return;
+    setActionLoading(vmId);
+    setStartProgress((prev) => ({
+      ...prev,
+      [vm.id]: {
+        vmId: vm.id,
+        label: vm.labName || vm.id.slice(0, 8),
+        provider: vm.provider ?? "azure",
+        region: vm.region,
+        phase: "queued",
+        startedAt: Date.now(),
+      },
+    }));
+    const ok = await startOne(vm);
+    toast(
+      ok
+        ? { title: "VM Starting", description: `VM ${vmId.slice(0, 8)}… is powering on.` }
+        : { title: "Failed to start VM", description: "See the start progress panel for details.", variant: "destructive" },
+    );
+    setActionLoading(null);
+    fetchVMs();
   };
+
+  /** Bulk start with a hard cap on how many power-ons run at once. */
+  const runBulkStart = useCallback(async (targets: VMRow[]) => {
+    setShowBulkStartConfirm(false);
+    if (!targets.length) return;
+    setBulkStarting(true);
+    setStartProgress((prev) => {
+      const next = { ...prev };
+      for (const vm of targets) {
+        next[vm.id] = {
+          vmId: vm.id,
+          label: vm.labName || vm.id.slice(0, 8),
+          provider: vm.provider ?? "azure",
+          region: vm.region,
+          phase: "queued",
+          startedAt: Date.now(),
+        };
+      }
+      return next;
+    });
+
+    const queue = [...targets];
+    let ok = 0;
+    const worker = async () => {
+      while (queue.length) {
+        const vm = queue.shift();
+        if (!vm) break;
+        if (await startOne(vm)) ok++;
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(MAX_CONCURRENT_STARTS, targets.length) }, worker),
+    );
+
+    toast({
+      title: "Bulk Start Complete",
+      description: `${ok} of ${targets.length} labs accepted the power-on request.`,
+      variant: ok === targets.length ? undefined : "destructive",
+    });
+    setSelectedIds(new Set());
+    setBulkStarting(false);
+    fetchVMs();
+  }, [startOne, fetchVMs]);
 
   const handleDeleteVM = async (vmId: string) => {
     setActionLoading(vmId);
