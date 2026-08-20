@@ -284,7 +284,9 @@ Deno.serve(async (req) => {
 
       const { data: doomed } = await admin
         .from("cloud_provider_accounts").select("display_name, provider").eq("id", id).maybeSingle();
+      await admin.from("virtual_machines").update({ provider_account_id: null }).eq("provider_account_id", id);
       const { error } = await admin.from("cloud_provider_accounts").delete().eq("id", id);
+
       if (error) return errorResponse(error.message, 400);
       await recordAudit(admin, {
         actorId: userId, action: "provider.delete", entityType: "cloud_provider_account",
