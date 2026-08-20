@@ -9,15 +9,11 @@ import {
   normalizeAwsRegion, resolveAwsRuntime,
 } from "../_shared/cloud-providers/aws-runtime.ts";
 import {
-  gatewaySourceCidrs, healLabNetwork, labPortRules, planSecurityGroupRules, applySecurityGroupRules,
+  applySecurityGroupRules, gatewaySourceCidrs, healLabNetwork, labPortRules, planSecurityGroupRules,
   validateLabNetwork,
 } from "../_shared/cloud-providers/aws-network-guard.ts";
 import { runLabProbes } from "../_shared/cloud-providers/aws-probe.ts";
 import { evaluateFailover } from "../_shared/cloud-providers/aws-failover.ts";
-import {
-  applySecurityGroupRules, gatewaySourceCidrs, healLabNetwork, labPortRules, planSecurityGroupRules,
-  validateLabNetwork,
-} from "../_shared/cloud-providers/aws-network-guard.ts";
 
 Deno.serve(async (req) => {
   const corsHeaders = corsHeadersFor(req);
