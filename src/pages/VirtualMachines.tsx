@@ -50,6 +50,24 @@ interface VMRow {
 
 const BILLING_STATES = new Set(["running", "idle", "provisioning", "starting"]);
 
+/** Safety limits so a bulk Start can't accidentally trigger a large cost spike. */
+const MAX_CONCURRENT_STARTS = 3;
+const MAX_BULK_START = 10;
+
+const STARTABLE_STATES = new Set(["stopped", "deallocated", "expired"]);
+
+type StartPhase = "queued" | "starting" | "running" | "failed";
+
+interface StartProgress {
+  vmId: string;
+  label: string;
+  provider: string;
+  region: string;
+  phase: StartPhase;
+  message?: string;
+  startedAt: number;
+}
+
 /** Per-session cost snapshot: hourly rate × uptime, frozen once the VM stops. */
 function formatCost(vm: VMRow): string {
   const rate = Number(vm.hourly_rate ?? 0);
@@ -98,6 +116,9 @@ export default function VirtualMachines() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkLoading, setBulkLoading] = useState(false);
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
+  const [showBulkStartConfirm, setShowBulkStartConfirm] = useState(false);
+  const [bulkStarting, setBulkStarting] = useState(false);
+  const [startProgress, setStartProgress] = useState<Record<string, StartProgress>>({});
 
   const fetchVMs = useCallback(async () => {
     setLoading(true);
@@ -140,21 +161,103 @@ export default function VirtualMachines() {
     }
   };
 
-  const handleStartVM = async (vmId: string) => {
-    setActionLoading(vmId);
+  /** Start one VM and report the outcome into the live progress panel. */
+  const startOne = useCallback(async (vm: VMRow) => {
+    setStartProgress((prev) => ({
+      ...prev,
+      [vm.id]: { ...prev[vm.id], phase: "starting", message: undefined },
+    }));
     try {
       const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
-        body: { action: "start-vm", vm_id: vmId },
+        body: { action: "start-vm", vm_id: vm.id },
       });
       if (error || data?.error) throw new Error(await readFunctionError(error, data));
-      toast({ title: "VM Starting", description: `VM ${vmId.slice(0, 8)}… is powering on. Connect once it reports running.` });
-      fetchVMs();
+      const running = data?.status === "running";
+      setStartProgress((prev) => ({
+        ...prev,
+        [vm.id]: {
+          ...prev[vm.id],
+          phase: running ? "running" : "starting",
+          message: running ? `Ready at ${data?.public_ip ?? "assigned address"}` : "Power-on requested",
+        },
+      }));
+      return true;
     } catch (err: any) {
-      toast({ title: "Failed to start VM", description: err.message, variant: "destructive" });
-    } finally {
-      setActionLoading(null);
+      setStartProgress((prev) => ({
+        ...prev,
+        [vm.id]: { ...prev[vm.id], phase: "failed", message: err?.message ?? "Start failed" },
+      }));
+      return false;
     }
+  }, []);
+
+  const handleStartVM = async (vmId: string) => {
+    const vm = vms.find((v) => v.id === vmId);
+    if (!vm) return;
+    setActionLoading(vmId);
+    setStartProgress((prev) => ({
+      ...prev,
+      [vm.id]: {
+        vmId: vm.id,
+        label: vm.labName || vm.id.slice(0, 8),
+        provider: vm.provider ?? "azure",
+        region: vm.region,
+        phase: "queued",
+        startedAt: Date.now(),
+      },
+    }));
+    const ok = await startOne(vm);
+    toast(
+      ok
+        ? { title: "VM Starting", description: `VM ${vmId.slice(0, 8)}… is powering on.` }
+        : { title: "Failed to start VM", description: "See the start progress panel for details.", variant: "destructive" },
+    );
+    setActionLoading(null);
+    fetchVMs();
   };
+
+  /** Bulk start with a hard cap on how many power-ons run at once. */
+  const runBulkStart = useCallback(async (targets: VMRow[]) => {
+    setShowBulkStartConfirm(false);
+    if (!targets.length) return;
+    setBulkStarting(true);
+    setStartProgress((prev) => {
+      const next = { ...prev };
+      for (const vm of targets) {
+        next[vm.id] = {
+          vmId: vm.id,
+          label: vm.labName || vm.id.slice(0, 8),
+          provider: vm.provider ?? "azure",
+          region: vm.region,
+          phase: "queued",
+          startedAt: Date.now(),
+        };
+      }
+      return next;
+    });
+
+    const queue = [...targets];
+    let ok = 0;
+    const worker = async () => {
+      while (queue.length) {
+        const vm = queue.shift();
+        if (!vm) break;
+        if (await startOne(vm)) ok++;
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(MAX_CONCURRENT_STARTS, targets.length) }, worker),
+    );
+
+    toast({
+      title: "Bulk Start Complete",
+      description: `${ok} of ${targets.length} labs accepted the power-on request.`,
+      variant: ok === targets.length ? undefined : "destructive",
+    });
+    setSelectedIds(new Set());
+    setBulkStarting(false);
+    fetchVMs();
+  }, [startOne, fetchVMs]);
 
   const handleDeleteVM = async (vmId: string) => {
     setActionLoading(vmId);
@@ -255,6 +358,35 @@ export default function VirtualMachines() {
     };
   }, [fetchVMs]);
 
+  // Reconcile the live progress panel with the actual VM lifecycle state.
+  useEffect(() => {
+    setStartProgress((prev) => {
+      if (!Object.keys(prev).length) return prev;
+      let changed = false;
+      const next = { ...prev };
+      for (const vm of vms) {
+        const entry = next[vm.id];
+        if (!entry || entry.phase === "failed") continue;
+        if (["running", "idle"].includes(vm.status) && entry.phase !== "running") {
+          next[vm.id] = { ...entry, phase: "running", message: vm.public_ip ?? vm.private_ip ?? "Ready" };
+          changed = true;
+        } else if (["failed", "terminated"].includes(vm.status)) {
+          next[vm.id] = { ...entry, phase: "failed", message: `VM entered ${vm.status} state` };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [vms]);
+
+  // Keep refreshing while power-ons are still in flight.
+  useEffect(() => {
+    const pending = Object.values(startProgress).some((p) => p.phase === "queued" || p.phase === "starting");
+    if (!pending) return;
+    const id = setInterval(fetchVMs, 8000);
+    return () => clearInterval(id);
+  }, [startProgress, fetchVMs]);
+
   const filtered = vms.filter(vm => {
     const matchSearch =
       vm.id.toLowerCase().includes(search.toLowerCase()) ||
@@ -267,6 +399,12 @@ export default function VirtualMachines() {
   const allStatuses: VMStatus[] = ['running', 'idle', 'provisioning', 'starting', 'expired', 'stopped', 'deallocated', 'terminated', 'failed'];
   const isActiveStatus = (s: string) => ['running', 'idle', 'provisioning', 'starting'].includes(s);
   const hasSelection = selectedIds.size > 0;
+  const selectedVms = filtered.filter((vm) => selectedIds.has(vm.id));
+  const startableSelected = selectedVms.filter((vm) => STARTABLE_STATES.has(vm.status));
+  const startBatch = startableSelected.slice(0, MAX_BULK_START);
+  const startProgressList = Object.values(startProgress).sort((a, b) => a.startedAt - b.startedAt);
+  const startsInFlight = startProgressList.some((p) => p.phase === "queued" || p.phase === "starting");
+  const estimatedHourly = startBatch.reduce((sum, vm) => sum + Number(vm.hourly_rate ?? 0), 0);
 
   return (
     <DashboardLayout>
@@ -319,6 +457,59 @@ export default function VirtualMachines() {
                 {selectedIds.size} VM{selectedIds.size > 1 ? "s" : ""} selected
               </span>
               <div className="flex-1" />
+              <AlertDialog open={showBulkStartConfirm} onOpenChange={setShowBulkStartConfirm}>
+                <AlertDialogTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 text-success border-success/30 hover:bg-success/10"
+                    disabled={bulkLoading || bulkStarting || startableSelected.length === 0}
+                  >
+                    {bulkStarting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                    Start {startableSelected.length > 0 ? startableSelected.length : ""} Stopped
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Start {startBatch.length} lab{startBatch.length > 1 ? "s" : ""}?</AlertDialogTitle>
+                    <AlertDialogDescription asChild>
+                      <div className="space-y-2 text-sm">
+                        <p>
+                          Powering these labs back on resumes cloud billing immediately. At most{" "}
+                          <span className="font-medium text-foreground">{MAX_CONCURRENT_STARTS}</span> start at a time,
+                          and a single click is capped at{" "}
+                          <span className="font-medium text-foreground">{MAX_BULK_START}</span> labs.
+                        </p>
+                        {startableSelected.length > MAX_BULK_START && (
+                          <p className="text-warning">
+                            {startableSelected.length} stopped labs are selected — only the first {MAX_BULK_START} will start.
+                          </p>
+                        )}
+                        {estimatedHourly > 0 && (
+                          <p>
+                            Estimated combined run rate:{" "}
+                            <span className="font-mono text-foreground">USD {estimatedHourly.toFixed(3)}/hr</span>
+                          </p>
+                        )}
+                        <ul className="max-h-40 overflow-y-auto rounded border border-border bg-muted/30 p-2 text-xs font-mono">
+                          {startBatch.map((vm) => (
+                            <li key={vm.id} className="flex justify-between gap-3">
+                              <span>{vm.labName || vm.id.slice(0, 8)}</span>
+                              <span className="text-muted-foreground">{(vm.provider ?? "azure").toUpperCase()} · {vm.region}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => runBulkStart(startBatch)}>
+                      Start {startBatch.length} lab{startBatch.length > 1 ? "s" : ""}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
               <Button
                 variant="outline"
                 size="sm"
@@ -361,6 +552,58 @@ export default function VirtualMachines() {
               <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setSelectedIds(new Set())}>
                 <X className="h-3.5 w-3.5" />
               </Button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Live start progress */}
+        <AnimatePresence>
+          {startProgressList.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              className="rounded-xl border border-border bg-card p-4 space-y-3"
+            >
+              <div className="flex items-center gap-2">
+                <Play className="h-4 w-4 text-success" />
+                <p className="text-sm font-medium text-foreground">Start progress</p>
+                {startsInFlight && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+                <div className="flex-1" />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 text-xs"
+                  disabled={startsInFlight}
+                  onClick={() => setStartProgress({})}
+                >
+                  Clear
+                </Button>
+              </div>
+              <div className="space-y-1.5">
+                {startProgressList.map((p) => (
+                  <div key={p.vmId} className="flex items-center gap-3 rounded border border-border/60 px-3 py-2 text-xs">
+                    <span className="font-medium text-foreground truncate max-w-[180px]">{p.label}</span>
+                    <span className="font-mono text-muted-foreground">{p.provider.toUpperCase()} · {p.region}</span>
+                    <div className="flex-1" />
+                    {p.message && <span className="text-muted-foreground truncate max-w-[280px]">{p.message}</span>}
+                    <span
+                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium capitalize ${
+                        p.phase === "running"
+                          ? "bg-success/10 text-success"
+                          : p.phase === "failed"
+                          ? "bg-destructive/10 text-destructive"
+                          : p.phase === "starting"
+                          ? "bg-primary/10 text-primary"
+                          : "bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      {(p.phase === "queued" || p.phase === "starting") && <Loader2 className="h-3 w-3 animate-spin" />}
+                      {p.phase}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </motion.div>
           )}
         </AnimatePresence>

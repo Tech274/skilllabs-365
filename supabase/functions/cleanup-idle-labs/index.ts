@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { corsHeadersFor, corsHeaders, requireAdmin, requireUser, requireOwnerOrAdmin, errorResponse, jsonResponse } from "../_shared/auth.ts";
 import { correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
+import { recordAudit } from "../_shared/admin-audit.ts";
 import { claimIdempotency, completeIdempotency, idempotencyKeyFrom, releaseIdempotency } from "../_shared/idempotency.ts";
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
 import {
@@ -359,22 +360,57 @@ Deno.serve(async (req) => {
       }
 
       if (action === "start-vm") {
+        const startedAtMs = Date.now();
+        const auditStart = async (
+          outcome: "success" | "failed" | "blocked",
+          message: string,
+          extra: Record<string, unknown> = {},
+        ) => {
+          await recordAudit(supabase, {
+            actorId: auth.userId,
+            actorType: "user",
+            action: "vm.start",
+            entityType: "virtual_machine",
+            entityId: targetVmId,
+            entityLabel: vmName ?? targetVmId,
+            outcome,
+            message,
+            correlationId,
+            changes: {
+              provider: vm.provider ?? "azure",
+              region: vm.region ?? null,
+              from_status: vm.status,
+              requested_at: new Date(startedAtMs).toISOString(),
+              duration_ms: Date.now() - startedAtMs,
+              ...extra,
+            },
+          });
+        };
+
         if (!["stopped", "deallocated", "expired", "idle"].includes(vm.status)) {
+          await auditStart("blocked", `VM is ${vm.status} — start not allowed`);
           return errorResponse(`VM is ${vm.status} — only stopped or deallocated VMs can be started.`, 400);
         }
-        if (!vmName) return errorResponse("This VM has no cloud resource to start. Launch the lab again.", 400);
+        if (!vmName) {
+          await auditStart("blocked", "No cloud resource linked to this VM");
+          return errorResponse("This VM has no cloud resource to start. Launch the lab again.", 400);
+        }
         try {
           const started = await startCloudVm(vm);
           if (!started.ok) {
             if (started.alreadyGone) {
               await supabase.from("virtual_machines").update({ status: "terminated" }).eq("id", targetVmId);
+              await auditStart("failed", `${cloud} resource no longer exists`);
               return errorResponse(`${cloud} resource "${vmName}" no longer exists — launch the lab again.`, 410);
             }
+            await auditStart("failed", `${cloud} refused to start: ${started.error}`);
             return errorResponse(`${cloud} refused to start "${vmName}": ${started.error}`, 502);
           }
         } catch (e) {
+          const detail = e instanceof Error ? e.message : String(e);
+          await auditStart("failed", `Cloud credentials unavailable: ${detail}`);
           return errorResponse(
-            `Cloud credentials unavailable for this VM: ${e instanceof Error ? e.message : String(e)}. Check Admin → Resource Providers.`,
+            `Cloud credentials unavailable for this VM: ${detail}. Check Admin → Resource Providers.`,
             502,
           );
         }
@@ -402,7 +438,20 @@ Deno.serve(async (req) => {
           }
         }
         await supabase.from("virtual_machines").update(update).eq("id", targetVmId);
-        return jsonResponse({ success: true, action: "starting", vm_id: targetVmId, public_ip: refreshedIp });
+        await auditStart("success", `Start requested — VM is ${update.status}`, {
+          to_status: update.status,
+          public_ip: refreshedIp,
+        });
+        return jsonResponse({
+          success: true,
+          action: "starting",
+          vm_id: targetVmId,
+          status: update.status,
+          provider: vm.provider ?? "azure",
+          region: vm.region ?? null,
+          public_ip: refreshedIp,
+          correlation_id: correlationId,
+        });
       }
 
       if (action === "delete-vm") {
