@@ -26,6 +26,7 @@ import InstructorDashboard from "./pages/InstructorDashboard";
 import StudentDashboard from "./pages/StudentDashboard";
 import SessionPlayback from "./pages/SessionPlayback";
 import Login from "./pages/Login";
+import OAuthConsent from "./pages/OAuthConsent";
 import Signup from "./pages/Signup";
 import DailyReports from "./pages/DailyReports";
 import AccessCatalogue from "./pages/AccessCatalogue";
@@ -55,6 +56,7 @@ const App = () => (
               <Routes>
                 <Route path="/login" element={<Login />} />
                 <Route path="/signup" element={<Signup />} />
+                <Route path="/.lovable/oauth/consent" element={<OAuthConsent />} />
                 {/* Admin-only routes */}
                 <Route path="/" element={<RoleProtectedRoute allowedRoles={["admin"]}><Index /></RoleProtectedRoute>} />
                 <Route path="/vms" element={<RoleProtectedRoute allowedRoles={["admin"]}><VirtualMachines /></RoleProtectedRoute>} />
