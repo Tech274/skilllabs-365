@@ -628,6 +628,95 @@ export default function AdminResourceProviders() {
                   </>
                 )}
 
+                {form.provider === "aws" && (
+                  <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold">Network for Guacamole access</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Leave blank to let provisioning pick a public subnet and lab security group automatically.
+                        </p>
+                      </div>
+                      <div className="flex gap-1">
+                        <Button size="sm" variant="outline" className="h-7 gap-1 text-[11px]" onClick={() => loadAwsNetwork()} disabled={loadingAwsNet}>
+                          {loadingAwsNet ? <Loader2 className="h-3 w-3 animate-spin" /> : <PlugZap className="h-3 w-3" />}
+                          Load network
+                        </Button>
+                        <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={autoSelectAwsNetwork} disabled={loadingAwsNet}>
+                          Auto-select
+                        </Button>
+                      </div>
+                    </div>
+
+                    {awsNet && (
+                      <>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">VPC ({awsNet.region})</Label>
+                          <Select
+                            value={form.config.vpc_id ?? ""}
+                            onValueChange={(v) => {
+                              setForm({ ...form, config: { ...form.config, vpc_id: v, subnet_id: "", security_group_id: "" } });
+                              loadAwsNetwork(v);
+                            }}
+                          >
+                            <SelectTrigger><SelectValue placeholder="Automatic (default VPC)" /></SelectTrigger>
+                            <SelectContent>
+                              {awsNet.vpcs.map((v) => (
+                                <SelectItem key={v.vpc_id} value={v.vpc_id}>
+                                  {v.name ? `${v.name} — ` : ""}{v.vpc_id} · {v.cidr}{v.is_default ? " (default)" : ""}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">Subnet</Label>
+                          <Select
+                            value={form.config.subnet_id ?? ""}
+                            onValueChange={(v) => setForm({ ...form, config: { ...form.config, subnet_id: v } })}
+                          >
+                            <SelectTrigger><SelectValue placeholder="Automatic (first public subnet)" /></SelectTrigger>
+                            <SelectContent>
+                              {awsNet.subnets.map((s) => (
+                                <SelectItem key={s.subnet_id} value={s.subnet_id}>
+                                  {s.subnet_id} · {s.cidr} · {s.availability_zone} · {s.available_ips} IPs
+                                  {s.map_public_ip ? " · public" : " · private"}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">Security group</Label>
+                          <Select
+                            value={form.config.security_group_id ?? ""}
+                            onValueChange={(v) => setForm({ ...form, config: { ...form.config, security_group_id: v } })}
+                          >
+                            <SelectTrigger><SelectValue placeholder="Automatic (create skilllabs-lab-sg)" /></SelectTrigger>
+                            <SelectContent>
+                              {awsNet.security_groups.map((g) => (
+                                <SelectItem key={g.group_id} value={g.group_id}>
+                                  {g.group_name} · {g.group_id}
+                                  {g.allows_rdp ? " · RDP" : ""}{g.allows_ssh ? " · SSH" : ""}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        {awsNet.guidance.length > 0 && (
+                          <ul className="space-y-1 rounded-md border border-warning/30 bg-warning/5 p-2 text-[11px] text-warning">
+                            {awsNet.guidance.map((g) => <li key={g}>• {g}</li>)}
+                          </ul>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+
+
                 {providerConfig.map((f) => (
                   <div key={f.key} className="space-y-1.5">
                     <Label className="text-xs">{f.label}</Label>
