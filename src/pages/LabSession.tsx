@@ -257,6 +257,9 @@ export default function LabSession() {
       }));
       setConnectionState("connected");
       setConnectionError(null);
+      setRetryHint(null);
+      recordPhase("session ready", data.vm_ip ? `remote display at ${data.vm_ip}` : null);
+
       setIframeLoadFailed(false);
       pushStep("Loading remote display", "running");
       // Start a 15s timeout — if iframe doesn't load, show error
