@@ -155,6 +155,52 @@ Deno.serve(async (req) => {
     });
     const azureFor = makeAzureResolver(supabase);
 
+    // --- Provider-agnostic lifecycle helpers --------------------------------
+    // A VM row carries the cloud it lives on; AWS instances are stopped and
+    // terminated through EC2, Azure VMs through ARM. Everything below calls
+    // these helpers so both providers get cleaned up by the same rules.
+    const awsCache = new Map<string, Promise<AwsRuntime>>();
+    const awsFor = (accountId?: string | null): Promise<AwsRuntime> => {
+      const key = accountId ?? "__default__";
+      let entry = awsCache.get(key);
+      if (!entry) {
+        entry = resolveAwsRuntime(supabase, accountId ?? null);
+        awsCache.set(key, entry);
+      }
+      return entry;
+    };
+    interface CloudVmRow {
+      provider?: string | null;
+      azure_vm_id?: string | null;
+      provider_account_id?: string | null;
+      region?: string | null;
+    }
+    const cloudResourceName = (vm: CloudVmRow): string | null =>
+      vm.azure_vm_id ? (vm.provider === "aws" ? vm.azure_vm_id : extractVmName(vm.azure_vm_id)) : null;
+
+    const stopCloudVm = async (vm: CloudVmRow): Promise<AzureOpResult> => {
+      if (!vm.azure_vm_id) return { ok: true, alreadyGone: true };
+      if (vm.provider === "aws") {
+        const rt = await awsFor(vm.provider_account_id);
+        const res = await stopInstance(rt, vm.azure_vm_id, normalizeAwsRegion(vm.region) || rt.region);
+        return res.ok ? { ok: true, alreadyGone: res.missing } : { ok: false, error: res.error };
+      }
+      const az = await azureFor(vm.provider_account_id);
+      return await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
+    };
+
+    const deleteCloudVm = async (vm: CloudVmRow): Promise<AzureOpResult> => {
+      if (!vm.azure_vm_id) return { ok: true, alreadyGone: true };
+      if (vm.provider === "aws") {
+        const rt = await awsFor(vm.provider_account_id);
+        const res = await terminateInstance(rt, vm.azure_vm_id, normalizeAwsRegion(vm.region) || rt.region);
+        return res.ok ? { ok: true, alreadyGone: res.missing } : { ok: false, error: res.error };
+      }
+      const az = await azureFor(vm.provider_account_id);
+      return await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
+    };
+
+
     // Student-owned cancellation of a provisioning / running VM
     if (action === "cancel-provisioning") {
       if (!targetVmId) return errorResponse("vm_id required", 400);
