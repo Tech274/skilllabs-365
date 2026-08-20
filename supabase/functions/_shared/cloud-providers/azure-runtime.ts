@@ -264,6 +264,175 @@ export async function ensureAzureSubnet(
   return { subnetId, created, source: created ? "created" : "discovered" };
 }
 
+/** Azure RBAC permission blocks returned by the Authorization permissions API. */
+export interface AzurePermissionBlock {
+  actions?: string[];
+  notActions?: string[];
+}
+
+function matchesAction(pattern: string, action: string): boolean {
+  const re = new RegExp(`^${pattern.split("*").map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "i");
+  return re.test(action);
+}
+
+/** True when the RBAC permission blocks allow the given ARM action. */
+export function actionAllowed(blocks: AzurePermissionBlock[], action: string): boolean {
+  let allowed = false;
+  for (const block of blocks) {
+    if ((block.actions ?? []).some((p) => matchesAction(p, action))) allowed = true;
+  }
+  if (!allowed) return false;
+  for (const block of blocks) {
+    if ((block.notActions ?? []).some((p) => matchesAction(p, action))) return false;
+  }
+  return true;
+}
+
+export interface SubnetReadiness {
+  /** How the lab subnet will be obtained on the next provision. */
+  plan: "configured" | "discovered" | "create";
+  subnetId: string | null;
+  /** Candidate discovered when no subnet is configured. */
+  discoveredSubnetId: string | null;
+  vnetCount: number;
+  resourceGroup: string;
+  region: string | null;
+  permissions: { read: boolean; write: boolean; join: boolean; resourceGroupWrite: boolean };
+  issues: { field: string; message: string; suggestion: string }[];
+  ok: boolean;
+  checkedAt: string;
+}
+
+const NET_READ = "Microsoft.Network/virtualNetworks/read";
+const NET_WRITE = "Microsoft.Network/virtualNetworks/write";
+const NET_JOIN = "Microsoft.Network/virtualNetworks/subnets/join/action";
+const RG_WRITE = "Microsoft.Resources/subscriptions/resourceGroups/write";
+
+/**
+ * Inspect whether the service principal can discover (or create) a subnet for
+ * this subscription when the provider record leaves Subnet ID blank.
+ */
+export async function checkAzureSubnetReadiness(
+  runtime: AzureRuntime,
+  networkDefaults: AzureNetworkDefaults = DEFAULT_AZURE_NETWORK,
+): Promise<SubnetReadiness> {
+  const checkedAt = new Date().toISOString();
+  const resourceGroup = networkDefaults.resourceGroup || runtime.resourceGroup;
+  const issues: SubnetReadiness["issues"] = [];
+  const permissions = { read: false, write: false, join: false, resourceGroupWrite: false };
+
+  let token: string;
+  try {
+    token = await armToken(runtime);
+  } catch (e) {
+    return {
+      plan: runtime.subnetId ? "configured" : "create",
+      subnetId: runtime.subnetId || null,
+      discoveredSubnetId: null,
+      vnetCount: 0,
+      resourceGroup,
+      region: runtime.defaultRegion,
+      permissions,
+      issues: [{
+        field: "client_secret",
+        message: e instanceof Error ? e.message : "Azure sign-in failed",
+        suggestion: "Re-enter the Client Secret Value and confirm the tenant and client IDs.",
+      }],
+      ok: false,
+      checkedAt,
+    };
+  }
+  const auth = { authorization: `Bearer ${token}` };
+  const sub = runtime.subscriptionId;
+
+  // 1. RBAC permissions granted to this principal on the subscription.
+  const permRes = await fetch(
+    `https://management.azure.com/subscriptions/${sub}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01`,
+    { headers: auth },
+  );
+  if (permRes.ok) {
+    const blocks = ((await permRes.json()).value ?? []) as AzurePermissionBlock[];
+    permissions.read = actionAllowed(blocks, NET_READ);
+    permissions.write = actionAllowed(blocks, NET_WRITE);
+    permissions.join = actionAllowed(blocks, NET_JOIN);
+    permissions.resourceGroupWrite = actionAllowed(blocks, RG_WRITE);
+  } else {
+    issues.push({
+      field: "role_assignment",
+      message: `Could not read role assignments for this subscription (${permRes.status}).`,
+      suggestion: "Grant the service principal at least Reader on the subscription so permissions can be verified.",
+    });
+  }
+
+  // 2. Can we actually list virtual networks?
+  let vnetCount = 0;
+  let discoveredSubnetId: string | null = null;
+  const listRes = await fetch(
+    `https://management.azure.com/subscriptions/${sub}/providers/Microsoft.Network/virtualNetworks?api-version=${NET_API}`,
+    { headers: auth },
+  );
+  if (listRes.ok) {
+    permissions.read = true;
+    // deno-lint-ignore no-explicit-any -- ARM response shape
+    const vnets = ((await listRes.json()).value ?? []) as any[];
+    vnetCount = vnets.length;
+    const withSubnets = vnets.filter((v) => (v.properties?.subnets ?? []).length > 0);
+    const preferred = withSubnets.find((v) => v.location === runtime.defaultRegion) ?? withSubnets[0];
+    discoveredSubnetId = preferred?.properties?.subnets?.[0]?.id ?? null;
+  } else {
+    permissions.read = false;
+    issues.push({
+      field: "subnet_id",
+      message: `Listing virtual networks failed (${listRes.status}): ${(await listRes.text()).slice(0, 200)}`,
+      suggestion: "Assign Network Contributor (or Reader + Network Contributor) to the service principal on the subscription.",
+    });
+  }
+
+  const plan: SubnetReadiness["plan"] = runtime.subnetId
+    ? "configured"
+    : discoveredSubnetId
+    ? "discovered"
+    : "create";
+
+  if (plan === "create") {
+    if (!permissions.write) {
+      issues.push({
+        field: "subnet_id",
+        message: "The service principal cannot create virtual networks, and no existing VNet with a subnet was found.",
+        suggestion: `Assign Network Contributor on subscription ${sub}, or set the Subnet ID manually.`,
+      });
+    }
+    if (!permissions.resourceGroupWrite) {
+      issues.push({
+        field: "resource_group",
+        message: `The service principal cannot create the resource group "${resourceGroup}".`,
+        suggestion: "Assign Contributor on the subscription, or pre-create the resource group in Azure.",
+      });
+    }
+  }
+  if (plan !== "configured" && !permissions.join) {
+    issues.push({
+      field: "subnet_id",
+      message: "The service principal is missing the subnet join permission required to attach lab VMs.",
+      suggestion: "Assign Network Contributor so Microsoft.Network/virtualNetworks/subnets/join/action is allowed.",
+    });
+  }
+
+  return {
+    plan,
+    subnetId: runtime.subnetId || discoveredSubnetId,
+    discoveredSubnetId,
+    vnetCount,
+    resourceGroup,
+    region: runtime.defaultRegion,
+    permissions,
+    issues,
+    ok: issues.length === 0,
+    checkedAt,
+  };
+}
+
+
 /**
  * Make sure the resource group used for lab VMs exists. Azure returns
  * ResourceGroupNotFound during preflight when the provider record points at a
