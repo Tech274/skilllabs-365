@@ -246,6 +246,37 @@ export default function AdminResourceProviders() {
     setCheckingSubnet(false);
   };
 
+  const checkSubscription = async (id: string) => {
+    setSubBusyId(id);
+    try {
+      const data = await call({ action: "subscription_status", id });
+      setSubStatus((prev) => ({ ...prev, [id]: data.status as SubscriptionStatus }));
+      await load();
+    } catch (e) {
+      toast({ title: "Subscription check failed", description: (e as Error).message, variant: "destructive" });
+    }
+    setSubBusyId(null);
+  };
+
+  const runDryRun = async (id: string) => {
+    setDryRunBusyId(id);
+    try {
+      const data = await call({ action: "dry_run", id });
+      const report = data.report as DryRunReport;
+      setDryRuns((prev) => ({ ...prev, [id]: report }));
+      toast({
+        title: report.ok ? "Dry run passed" : "Dry run found blockers",
+        description: report.summary,
+        variant: report.ok ? undefined : "destructive",
+      });
+    } catch (e) {
+      toast({ title: "Dry run failed", description: (e as Error).message, variant: "destructive" });
+    }
+    setDryRunBusyId(null);
+  };
+
+
+
 
   const validate = () => {
     const errors: Record<string, string> = {};
