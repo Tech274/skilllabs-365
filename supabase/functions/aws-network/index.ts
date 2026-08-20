@@ -6,7 +6,7 @@ import { corsHeadersFor, requireAdmin, errorResponse, jsonResponse } from "../_s
 import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
 import {
   AwsConfigError, awsCredentials, ensureAwsNetwork, listSecurityGroups, listSubnets, listVpcs,
-  normalizeAwsRegion, resolveAwsRuntime,
+  normalizeAwsRegion, resolveAwsRuntime, resolveInstanceType,
 } from "../_shared/cloud-providers/aws-runtime.ts";
 import {
   applySecurityGroupRules, gatewaySourceCidrs, healLabNetwork, labPortRules, planSecurityGroupRules,

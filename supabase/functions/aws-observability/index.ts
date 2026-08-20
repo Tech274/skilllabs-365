@@ -11,6 +11,7 @@ import {
   awsCredentials, awsHourlyRate, cloudWatchLogTail, cloudWatchSnapshot, consoleOutputTail,
   describeInstance, instanceStatusEvents, normalizeAwsRegion, resolveAwsRuntime,
 } from "../_shared/cloud-providers/aws-runtime.ts";
+import { evaluateCostAnomaly, recordCostAnomaly } from "../_shared/cost-anomaly.ts";
 
 const SOURCE = "aws-observability";
 const BILLABLE_STATES = new Set(["running", "provisioning"]);
