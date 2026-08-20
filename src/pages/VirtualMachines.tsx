@@ -358,6 +358,35 @@ export default function VirtualMachines() {
     };
   }, [fetchVMs]);
 
+  // Reconcile the live progress panel with the actual VM lifecycle state.
+  useEffect(() => {
+    setStartProgress((prev) => {
+      if (!Object.keys(prev).length) return prev;
+      let changed = false;
+      const next = { ...prev };
+      for (const vm of vms) {
+        const entry = next[vm.id];
+        if (!entry || entry.phase === "failed") continue;
+        if (["running", "idle"].includes(vm.status) && entry.phase !== "running") {
+          next[vm.id] = { ...entry, phase: "running", message: vm.public_ip ?? vm.private_ip ?? "Ready" };
+          changed = true;
+        } else if (["failed", "terminated"].includes(vm.status) && entry.phase !== "failed") {
+          next[vm.id] = { ...entry, phase: "failed", message: `VM entered ${vm.status} state` };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [vms]);
+
+  // Keep refreshing while power-ons are still in flight.
+  useEffect(() => {
+    const pending = Object.values(startProgress).some((p) => p.phase === "queued" || p.phase === "starting");
+    if (!pending) return;
+    const id = setInterval(fetchVMs, 8000);
+    return () => clearInterval(id);
+  }, [startProgress, fetchVMs]);
+
   const filtered = vms.filter(vm => {
     const matchSearch =
       vm.id.toLowerCase().includes(search.toLowerCase()) ||
@@ -370,6 +399,12 @@ export default function VirtualMachines() {
   const allStatuses: VMStatus[] = ['running', 'idle', 'provisioning', 'starting', 'expired', 'stopped', 'deallocated', 'terminated', 'failed'];
   const isActiveStatus = (s: string) => ['running', 'idle', 'provisioning', 'starting'].includes(s);
   const hasSelection = selectedIds.size > 0;
+  const selectedVms = filtered.filter((vm) => selectedIds.has(vm.id));
+  const startableSelected = selectedVms.filter((vm) => STARTABLE_STATES.has(vm.status));
+  const startBatch = startableSelected.slice(0, MAX_BULK_START);
+  const startProgressList = Object.values(startProgress).sort((a, b) => a.startedAt - b.startedAt);
+  const startsInFlight = startProgressList.some((p) => p.phase === "queued" || p.phase === "starting");
+  const estimatedHourly = startBatch.reduce((sum, vm) => sum + Number(vm.hourly_rate ?? 0), 0);
 
   return (
     <DashboardLayout>
