@@ -670,11 +670,34 @@ export default function VirtualMachines() {
                       <td className="px-5 py-3 text-muted-foreground">{vm.labName}</td>
                       <td className="px-5 py-3 text-muted-foreground">{vm.region}</td>
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground">
-                        <div className="flex flex-col">
-                          <span>{vm.public_ip || vm.private_ip || "—"}</span>
+                        <div className="flex flex-col gap-1">
+                          <span>{reachableAddress(vm) || vm.public_ip || vm.private_ip || "—"}</span>
                           {vm.public_ip && vm.private_ip && <span className="text-[10px] opacity-70">{vm.private_ip} internal</span>}
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              {isAddressReady(vm) ? (
+                                <span className="inline-flex w-fit cursor-help items-center gap-1 rounded-full border border-success/30 bg-success/10 px-1.5 py-0.5 text-[10px] font-sans font-medium text-success">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  {(vm.provider ?? "azure") === "aws" ? "Public IP ready" : "Address ready"}
+                                </span>
+                              ) : (
+                                <span className="inline-flex w-fit cursor-help items-center gap-1 rounded-full border border-warning/30 bg-warning/10 px-1.5 py-0.5 text-[10px] font-sans font-medium text-warning">
+                                  <Clock className="h-3 w-3" />
+                                  {(vm.provider ?? "azure") === "aws" ? "Awaiting public IP" : "Awaiting address"}
+                                </span>
+                              )}
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-[240px] text-xs">
+                              {isAddressReady(vm)
+                                ? `Guacamole will dial ${reachableAddress(vm)}.`
+                                : (vm.provider ?? "azure") === "aws"
+                                  ? "EC2 assigns a new public IP on every start — Connect stays disabled until it is captured."
+                                  : "No reachable IP recorded for this VM yet."}
+                            </TooltipContent>
+                          </Tooltip>
                         </div>
                       </td>
+
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground">
                         <div className="flex flex-col">
                           <span>{vm.vm_size}</span>
