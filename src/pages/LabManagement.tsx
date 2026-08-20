@@ -266,6 +266,9 @@ export default function LabManagement() {
     );
   };
 
+  // Only accounts for the selected cloud can back this template.
+  const accountsForProvider = providerAccounts.filter(a => a.provider === form.provider);
+
   const fetchLabs = async () => {
     const { data, error } = await supabase.from("lab_templates").select("*").order("created_at", { ascending: false });
     if (error) {
