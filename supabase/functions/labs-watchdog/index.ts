@@ -5,6 +5,7 @@
 // Safe to run every minute: every action is guarded by a deterministic
 // idempotency key so repeated runs never delete twice or double-log.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { autoExtendAwsLabs } from "../_shared/cloud-providers/aws-extend.ts";
 import { corsHeadersFor, requireAdmin, jsonResponse, errorResponse } from "../_shared/auth.ts";
 import { correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
 import { claimIdempotency, completeIdempotency, releaseIdempotency } from "../_shared/idempotency.ts";
@@ -98,6 +99,14 @@ Deno.serve(async (req) => {
   const skipped: string[] = [];
 
   try {
+    // 0. Extend AWS labs that are about to expire but are still in active use,
+    // refreshing their STS credentials and re-validating the network first.
+    const extensions = dryRun ? [] : await autoExtendAwsLabs({ supabase, now });
+    for (const ext of extensions) {
+      const line = `vm ${ext.vm_id.slice(0, 8)}: ${ext.extended ? "auto-extended" : "not extended"} — ${ext.reason}`;
+      (ext.extended ? actions : skipped).push(line);
+    }
+
     // 1. Labs past expires_at, plus labs wedged in provisioning far too long.
     const { data: expiredVms } = await supabase
       .from("virtual_machines")

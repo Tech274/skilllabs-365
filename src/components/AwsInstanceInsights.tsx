@@ -2,11 +2,12 @@
 // checks / system log tail, resource tags and a live per-session cost snapshot.
 // Rendered only for AWS-backed VMs; Azure labs get their detail elsewhere.
 import { useCallback, useEffect, useState } from "react";
-import { Activity, DollarSign, Loader2, RefreshCw, Tag } from "lucide-react";
+import { Activity, AlertTriangle, DollarSign, Loader2, RefreshCw, Tag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { supabase } from "@/integrations/supabase/client";
+import { cn } from "@/lib/utils";
 
 interface AwsInsights {
   supported: boolean;
@@ -33,6 +34,16 @@ interface AwsInsights {
     estimated_cost: number;
     accruing: boolean;
     since: string;
+    allowed_minutes?: number;
+    anomaly?: {
+      anomalous: boolean;
+      severity: "ok" | "warning" | "critical";
+      expected_cost: number;
+      projected_cost: number;
+      ratio: number;
+      reasons: string[];
+      recommendation: string | null;
+    } | null;
   } | null;
 }
 
@@ -115,7 +126,27 @@ export function AwsInstanceInsights({ vmId, className }: { vmId: string; classNa
             </p>
             <p className="mt-1 text-[11px] text-muted-foreground">
               {cost.accruing ? "Accruing now" : "Final"} · since {new Date(cost.since).toLocaleString()}
+              {cost.anomaly ? ` · expected ${cost.currency} ${cost.anomaly.expected_cost.toFixed(2)}` : ""}
             </p>
+            {cost.anomaly?.anomalous && (
+              <div
+                className={cn(
+                  "mt-2 rounded-md border p-2 text-[11px]",
+                  cost.anomaly.severity === "critical"
+                    ? "border-destructive/50 bg-destructive/10 text-destructive"
+                    : "border-warning/50 bg-warning/10 text-warning",
+                )}
+              >
+                <p className="flex items-center gap-1 font-medium">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Cost anomaly ({cost.anomaly.severity}) · {cost.anomaly.ratio}x expected
+                </p>
+                {cost.anomaly.reasons.map((r, i) => <p key={i} className="mt-0.5">{r}</p>)}
+                {cost.anomaly.recommendation && (
+                  <p className="mt-0.5 font-medium">→ {cost.anomaly.recommendation}</p>
+                )}
+              </div>
+            )}
           </div>
         )}
 

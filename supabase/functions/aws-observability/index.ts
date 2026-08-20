@@ -11,6 +11,7 @@ import {
   awsCredentials, awsHourlyRate, cloudWatchLogTail, cloudWatchSnapshot, consoleOutputTail,
   describeInstance, instanceStatusEvents, normalizeAwsRegion, resolveAwsRuntime,
 } from "../_shared/cloud-providers/aws-runtime.ts";
+import { evaluateCostAnomaly, recordCostAnomaly } from "../_shared/cost-anomaly.ts";
 
 const SOURCE = "aws-observability";
 const BILLABLE_STATES = new Set(["running", "provisioning"]);
@@ -86,6 +87,39 @@ Deno.serve(async (req) => {
     const endRef = stillBilling ? new Date() : new Date(vm.updated_at ?? Date.now());
     const hours = Math.max(0, (endRef.getTime() - startedAt.getTime()) / 3_600_000);
 
+    // --- Cost anomaly detection ---------------------------------------------
+    // Expected spend = the lab template's allowed duration at this instance
+    // type's rate. Anything materially above that is flagged and (once per
+    // severity, per session) recorded as a capacity/cost alert.
+    let allowedMinutes = 60;
+    if (vm.lab_template_id) {
+      const { data: tpl } = await admin
+        .from("lab_templates")
+        .select("duration")
+        .eq("id", vm.lab_template_id)
+        .maybeSingle();
+      if (tpl?.duration) allowedMinutes = Number(tpl.duration);
+    }
+    const anomaly = evaluateCostAnomaly({
+      instanceType: instance?.instanceType || vm.vm_size,
+      region,
+      hourlyRate: rate,
+      actualHours: hours,
+      allowedMinutes,
+      quotedHourlyRate: Number(vm.hourly_rate ?? 0) || null,
+      tags: (instance?.tags ?? vm.resource_tags ?? {}) as Record<string, string>,
+      stillRunning: stillBilling,
+    });
+    if (anomaly.anomalous) {
+      await recordCostAnomaly({ admin, vmId: vm.id, region, verdict: anomaly });
+      await timeline.skipped(
+        SOURCE,
+        "aws-cost-anomaly",
+        `Cost anomaly (${anomaly.severity}): ${anomaly.reasons.join(" ")}`,
+        anomaly,
+      );
+    }
+
     return jsonResponse({
       provider: "aws",
       supported: true,
@@ -115,6 +149,8 @@ Deno.serve(async (req) => {
         estimated_cost: Number((rate * hours).toFixed(4)),
         accruing: stillBilling,
         since: startedAt.toISOString(),
+        allowed_minutes: allowedMinutes,
+        anomaly,
       },
       correlation_id: correlationId,
     });

@@ -2,6 +2,8 @@
 // provision-lab/index.ts. Kept in _shared so cleanup/status functions can reuse
 // the same runtime helpers.
 import type { ProvisioningTimeline } from "../provisioning-audit.ts";
+import { rollbackAwsProvision } from "./aws-rollback.ts";
+import type { RuleChange } from "./aws-network-guard.ts";
 import {
   awsCredentials, awsHourlyRate, AwsConfigError, buildLabTags, ensureAwsNetwork,
   instanceStatusEvents, normalizeAwsRegion, resolveAwsImage, resolveAwsRuntime,
@@ -80,7 +82,13 @@ export async function provisionAwsLab(opts: {
     runtime, region, vpcId: network.vpcId, subnetId: network.subnetId,
     securityGroupId: network.securityGroupId, ports, sourceCidrs,
   });
+  // Rules this attempt authorizes are tracked so a rollback can revoke exactly
+  // those and leave pre-existing ingress untouched.
+  const authorizedRules: RuleChange[] = [];
   if (report.auto_fixes.length) {
+    if (report.auto_fixes.includes("apply-sg-rules")) {
+      authorizedRules.push(...report.rule_plan.changes.filter((c) => c.action === "add"));
+    }
     const healed = await healLabNetwork({ runtime, region, report });
     for (const fix of healed.applied) await trace.success(SOURCE, "aws-network-selfheal", fix, { region });
     for (const err of healed.errors) await trace.failed(SOURCE, "aws-network-selfheal", err, { region });
@@ -110,6 +118,12 @@ export async function provisionAwsLab(opts: {
       `Lab network cannot reach the Guacamole gateway: ${blocking.map((c) => c.detail).join(" ")}`,
       { checks: blocking, rule_plan: report.rule_plan },
     );
+    await rollbackAwsProvision({
+      supabase,
+      trace,
+      plan: { runtime, region, securityGroupId: network.securityGroupId, authorizedRules },
+      reason: "preflight reachability validation failed",
+    });
     throw new AwsConfigError(
       `Lab network is not reachable from the Guacamole gateway: ${blocking.map((c) => c.detail).join(" ")}`,
       `Resource Providers → ${runtime.displayName} → Network (${region})`,
@@ -182,14 +196,36 @@ export async function provisionAwsLab(opts: {
       tags,
     });
   } catch (e) {
-    await supabase.from("virtual_machines").update({ status: "failed" }).eq("id", vmRecord.id);
     await trace.failed(SOURCE, "vm-create", e instanceof Error ? e.message : "EC2 launch failed", {
       region, instance_type: instanceType, subnet_id: network.subnetId,
+    });
+    await rollbackAwsProvision({
+      supabase,
+      trace,
+      plan: {
+        runtime, region, vmRecordId: vmRecord.id,
+        securityGroupId: network.securityGroupId, authorizedRules,
+      },
+      reason: e instanceof Error ? e.message : "EC2 launch failed",
     });
     throw e;
   }
 
-  await supabase.from("virtual_machines").update({
+  // Anything that fails from here on leaves a *running* instance behind, so the
+  // rollback must terminate it as well as undo the network changes.
+  const rollbackLaunched = (reason: string) =>
+    rollbackAwsProvision({
+      supabase,
+      trace,
+      plan: {
+        runtime, region, instanceId: instance.instanceId, vmRecordId: vmRecord.id,
+        securityGroupId: network.securityGroupId, authorizedRules,
+      },
+      reason,
+    });
+
+  try {
+    await supabase.from("virtual_machines").update({
     azure_vm_id: instance.instanceId,
     private_ip: instance.privateIp,
     public_ip: instance.publicIp,
@@ -204,11 +240,15 @@ export async function provisionAwsLab(opts: {
     tags,
   });
 
-  // Early AWS-side signal for the timeline (status checks usually still init).
-  for (const ev of await instanceStatusEvents(runtime, instance.instanceId, region)) {
-    if (ev.status === "failed") await trace.failed(SOURCE, ev.step, ev.message, ev.detail);
-    else if (ev.status === "success") await trace.success(SOURCE, ev.step, ev.message, ev.detail);
-    else await trace.skipped(SOURCE, ev.step, ev.message, ev.detail);
+    // Early AWS-side signal for the timeline (status checks usually still init).
+    for (const ev of await instanceStatusEvents(runtime, instance.instanceId, region)) {
+      if (ev.status === "failed") await trace.failed(SOURCE, ev.step, ev.message, ev.detail);
+      else if (ev.status === "success") await trace.success(SOURCE, ev.step, ev.message, ev.detail);
+      else await trace.skipped(SOURCE, ev.step, ev.message, ev.detail);
+    }
+  } catch (e) {
+    await rollbackLaunched(e instanceof Error ? e.message : "post-launch bookkeeping failed");
+    throw e;
   }
 
   return {

@@ -218,6 +218,29 @@ export async function applySecurityGroupRules(opts: {
   return { added, removed, errors };
 }
 
+/**
+ * Revoke a specific set of ingress rules — used by the provisioning rollback to
+ * undo exactly the rules a failed launch authorized, and nothing else.
+ */
+export async function revokeSecurityGroupRules(opts: {
+  runtime: AwsRuntime;
+  region: string;
+  groupId: string;
+  changes: RuleChange[];
+}): Promise<{ revoked: RuleChange[]; errors: string[] }> {
+  const { runtime, region, groupId, changes } = opts;
+  if (!changes.length) return { revoked: [], errors: [] };
+  try {
+    await ec2(runtime, "RevokeSecurityGroupIngress", ingressParams(changes, groupId), region);
+    return { revoked: changes, errors: [] };
+  } catch (e) {
+    if (e instanceof AwsApiError && /NotFound|Invalid.*NotFound/i.test(e.code)) {
+      return { revoked: changes, errors: [] };
+    }
+    return { revoked: [], errors: [e instanceof Error ? e.message : String(e)] };
+  }
+}
+
 /* ------------------------------------------------------ reachability check */
 
 export interface ReachabilityCheck {

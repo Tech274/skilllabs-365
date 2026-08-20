@@ -5,7 +5,7 @@
 // the least-privilege security group rule diff before anything is provisioned.
 import { useCallback, useState } from "react";
 import {
-  AlertTriangle, CheckCircle2, Loader2, Minus, Plus, ShieldCheck, Wand2, XCircle,
+  AlertTriangle, CheckCircle2, Globe2, Loader2, Minus, Plus, Radio, ShieldCheck, Wand2, XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +32,46 @@ interface ReachabilityCheck {
   auto_fix?: string;
 }
 
+interface TcpProbe {
+  id: string;
+  label: string;
+  host: string;
+  port: number;
+  reachable: boolean;
+  latency_ms: number | null;
+  error: string | null;
+  meaning: string;
+}
+
+interface ProbeReport {
+  ran_at: string;
+  gateway_host: string | null;
+  target_host: string | null;
+  probes: TcpProbe[];
+  gateway_up: boolean;
+  lab_ports_open: boolean | null;
+  summary: string;
+}
+
+interface RegionReadiness {
+  region: string;
+  label: string;
+  role: "primary" | "failover";
+  status: "ready" | "degraded" | "unavailable";
+  instance_type_offered: boolean | null;
+  hourly_rate: number | null;
+  findings: string[];
+  guidance: string[];
+}
+
+interface FailoverReport {
+  primary_region: string;
+  regions: RegionReadiness[];
+  recommended_failover: string | null;
+  failover_ready: boolean;
+  summary: string;
+}
+
 interface PreflightResult {
   supported: boolean;
   region?: string;
@@ -44,6 +84,8 @@ interface PreflightResult {
     source_cidrs: string[];
     rule_plan: { changes: RuleChange[]; compliant: boolean; warnings: string[] };
   };
+  probes?: ProbeReport | null;
+  failover?: FailoverReport | null;
   healed?: { applied: string[]; errors: string[] } | null;
   pricing?: { instance_type: string; hourly_rate: number; currency: string; price_model: string };
 }
@@ -88,6 +130,8 @@ export function AwsNetworkPreflight({
   }, [labTemplateId]);
 
   const report = data?.report;
+  const probes = data?.probes;
+  const failover = data?.failover;
   const changes = report?.rule_plan.changes ?? [];
   const adds = changes.filter((c) => c.action === "add");
   const removes = changes.filter((c) => c.action === "remove");
@@ -124,6 +168,20 @@ export function AwsNetworkPreflight({
             {report.reachable ? "Gateway reachable" : "Gateway blocked"}
           </Badge>
         )}
+        {probes && (
+          <Badge variant={probes.gateway_up ? "outline" : "destructive"} className="gap-1 text-[10px]">
+            <Radio className="h-3 w-3" />
+            {probes.gateway_up ? "Live probe OK" : "Live probe failed"}
+          </Badge>
+        )}
+        {failover && (
+          <Badge variant={failover.failover_ready ? "outline" : "secondary"} className="gap-1 text-[10px]">
+            <Globe2 className="h-3 w-3" />
+            {failover.failover_ready
+              ? `Failover: ${failover.recommended_failover}`
+              : "No failover region"}
+          </Badge>
+        )}
       </div>
 
       {error && <p className="text-xs text-destructive">{error}</p>}
@@ -150,6 +208,56 @@ export function AwsNetworkPreflight({
               </li>
             ))}
           </ul>
+
+          {probes && (
+            <div className="border-t border-border/60 pt-2">
+              <p className="mb-1 font-medium text-foreground">Live TCP probes</p>
+              <ul className="space-y-1">
+                {probes.probes.map((p) => (
+                  <li key={p.id} className="flex items-start gap-2">
+                    <span className="mt-0.5">{p.reachable ? STATUS_ICON.ok : STATUS_ICON.fail}</span>
+                    <span>
+                      <span className="font-medium text-foreground">{p.label}</span>
+                      {p.reachable
+                        ? <span className="text-muted-foreground"> — answered in {p.latency_ms}ms</span>
+                        : <span className="text-destructive"> — {p.error ?? "no response"}</span>}
+                      {!p.reachable && <span className="block text-muted-foreground/80">→ {p.meaning}</span>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1 text-muted-foreground">{probes.summary}</p>
+            </div>
+          )}
+
+          {failover && (
+            <div className="border-t border-border/60 pt-2">
+              <p className="mb-1 font-medium text-foreground">Cross-region failover</p>
+              <ul className="space-y-1">
+                {failover.regions.map((r) => (
+                  <li key={r.region} className="flex items-start gap-2">
+                    <span className="mt-0.5">
+                      {r.status === "ready" ? STATUS_ICON.ok : r.status === "degraded" ? STATUS_ICON.warn : STATUS_ICON.fail}
+                    </span>
+                    <span>
+                      <span className="font-medium text-foreground">{r.label} ({r.role})</span>
+                      <span className="text-muted-foreground">
+                        {" "}— {r.status}
+                        {r.hourly_rate != null && ` · USD ${r.hourly_rate.toFixed(4)}/h`}
+                      </span>
+                      {r.findings.map((f, i) => (
+                        <span key={i} className="block text-muted-foreground/80">{f}</span>
+                      ))}
+                      {r.guidance.map((g, i) => (
+                        <span key={i} className="block text-muted-foreground/80">→ {g}</span>
+                      ))}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1 text-muted-foreground">{failover.summary}</p>
+            </div>
+          )}
 
           <div className="border-t border-border/60 pt-2">
             <p className="mb-1 font-medium text-foreground">
