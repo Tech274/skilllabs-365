@@ -531,30 +531,52 @@ export default function LabManagement() {
                 <Textarea value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} placeholder="Lab description..." rows={2} />
               </div>
               <div className="space-y-2">
-                <Label>Resource Provider (Azure account)</Label>
+                <Label>Cloud Provider</Label>
+                <Select
+                  value={form.provider}
+                  onValueChange={v => {
+                    const provider = v as CloudProvider;
+                    setForm(f => ({ ...f, ...providerDefaults(provider) }));
+                    setPinnedImage(null);
+                    setGalleryImages([]);
+                    setGalleryError(null);
+                    setGalleryFetchedAt(null);
+                  }}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="azure">Microsoft Azure</SelectItem>
+                    <SelectItem value="aws">Amazon Web Services (EC2)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Resource Provider ({form.provider === "aws" ? "AWS" : "Azure"} account)</Label>
                 <Select
                   value={form.provider_account_id}
                   onValueChange={v => {
                     setForm({ ...form, provider_account_id: v, gallery_image_id: '', gallery_image_label: '' });
                     setPinnedImage(null);
-                    loadGalleryImages(v);
+                    if (form.provider === "azure") loadGalleryImages(v);
                   }}
                 >
                   <SelectTrigger><SelectValue placeholder="Select a resource provider account" /></SelectTrigger>
                   <SelectContent>
-                    {providerAccounts.map(a => (
+                    {accountsForProvider.map(a => (
                       <SelectItem key={a.id} value={a.id}>
                         {a.display_name}{a.is_default ? " (default)" : ""}
+                        {a.default_region ? ` · ${a.default_region}` : ""}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
-                {providerAccounts.length === 0 && (
+                {accountsForProvider.length === 0 && (
                   <p className="text-xs text-muted-foreground">
-                    No active Azure accounts yet — add one under Admin → Resource Providers.
+                    No active {form.provider === "aws" ? "AWS" : "Azure"} accounts yet — add one under Admin → Resource Providers.
                   </p>
                 )}
               </div>
+
 
               {/* Compute Image Gallery */}
               <div className="space-y-2">
