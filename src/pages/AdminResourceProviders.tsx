@@ -141,10 +141,20 @@ export default function AdminResourceProviders() {
   const validate = () => {
     const errors: Record<string, string> = {};
     if (!form.display_name.trim()) errors.display_name = "Name is required.";
+    const existing = accounts.find((a) => a.id === form.id);
+    const credSet = (k: string) => Boolean(form.credentials[k]?.trim() || existing?.credential_keys?.[k]);
+    if (form.provider === "aws") {
+      if (!credSet("access_key_id")) errors.access_key_id = "AWS Access Key ID is required.";
+      if (!credSet("secret_access_key")) errors.secret_access_key = "AWS Secret Access Key is required.";
+      if (!form.config.default_role_arn?.trim()) {
+        errors.default_role_arn = "Default Role ARN is required so lab sessions can assume a scoped role.";
+      } else if (!/^arn:aws[a-z-]*:iam::\d{12}:role\/.+/.test(form.config.default_role_arn.trim())) {
+        errors.default_role_arn = "Enter a full role ARN, e.g. arn:aws:iam::123456789012:role/LabAccess.";
+      }
+      if (!form.default_region.trim()) errors.default_region = "Default region is required (e.g. us-east-1).";
+    }
     if (form.provider === "azure") {
       const cfg = form.config;
-      const existing = accounts.find((a) => a.id === form.id);
-      const credSet = (k: string) => Boolean(form.credentials[k]?.trim() || existing?.credential_keys?.[k]);
       if (!cfg.subscription_id?.trim()) errors.subscription_id = "Subscription ID is required.";
       if (!credSet("tenant_id")) errors.tenant_id = "Directory (tenant) ID is required.";
       if (!credSet("client_id")) errors.client_id = "Application (client) ID is required.";

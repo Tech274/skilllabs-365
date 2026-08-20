@@ -13,6 +13,16 @@ const PROVIDERS = ["aws", "azure", "gcp", "oci", "ibm", "alibaba", "digitalocean
 function publicRow(row: any) {
   const { credentials, ...rest } = row;
   let readiness: { ready: boolean; missing: { field: string; label: string }[] } | null = null;
+  if (row.provider === "aws") {
+    const creds = (credentials ?? {}) as Record<string, string>;
+    const cfg = (row.config ?? {}) as Record<string, unknown>;
+    const missing: { field: string; label: string }[] = [];
+    if (!creds.access_key_id) missing.push({ field: "access_key_id", label: "AWS Access Key ID" });
+    if (!creds.secret_access_key) missing.push({ field: "secret_access_key", label: "AWS Secret Access Key" });
+    if (!cfg.default_role_arn) missing.push({ field: "default_role_arn", label: "Default Role ARN" });
+    if (!row.default_region) missing.push({ field: "default_region", label: "Default region (e.g. us-east-1)" });
+    readiness = { ready: missing.length === 0, missing };
+  }
   if (row.provider === "azure") {
     try {
       const runtime = azureRuntimeFromAccount({ ...row, credentials: credentials ?? {} });
