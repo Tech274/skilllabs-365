@@ -300,19 +300,73 @@ export default function LabSession() {
       return () => clearTimeout(timer);
     }
   }, [vmId, createGuacSession]);
+  /** Append an entry to the on-screen focus activity log (newest first). */
+  const logFocusEvent = useCallback((label: string, detail?: string | null) => {
+    setFocusEvents((prev) => [
+      { id: `${label}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, at: Date.now(), label, detail },
+      ...prev,
+    ].slice(0, 40));
+  }, []);
+
+  /** Focus the remote display and record the attempt for diagnostics. */
+  const grabKeyboard = useCallback((reason: string) => {
+    const el = iframeRef.current;
+    if (!el) return;
+    try {
+      el.focus({ preventScroll: true });
+      el.contentWindow?.focus();
+    } catch {
+      /* cross-origin focus() on contentWindow can throw in some browsers */
+    }
+    setRecaptureAttempts((n) => n + 1);
+    logFocusEvent("Keyboard recaptured", reason);
+  }, [logFocusEvent]);
+
   // Track whether the remote display currently owns the keyboard. When an
   // iframe takes focus the parent window blurs and activeElement becomes it.
   useEffect(() => {
-    const check = () => setKeyboardActive(document.activeElement === iframeRef.current);
+    const check = () => {
+      const active = document.activeElement === iframeRef.current;
+      setKeyboardActive(active);
+      if (active !== focusStateRef.current) {
+        focusStateRef.current = active;
+        logFocusEvent(active ? "Display gained focus" : "Display lost focus", document.hasFocus() ? "page focused" : "window blurred");
+      }
+    };
     window.addEventListener("blur", check);
     window.addEventListener("focus", check);
     document.addEventListener("click", check);
+    document.addEventListener("focusin", check);
+    const poll = setInterval(check, 1500);
     return () => {
       window.removeEventListener("blur", check);
       window.removeEventListener("focus", check);
       document.removeEventListener("click", check);
+      document.removeEventListener("focusin", check);
+      clearInterval(poll);
     };
-  }, []);
+  }, [logFocusEvent]);
+
+  // Automatic focus-recapture loop: in explicit capture mode, keep re-grabbing
+  // keyboard focus whenever the display loses it after load or a reconnect.
+  useEffect(() => {
+    if (captureMode !== "capture") return;
+    if (connectionState !== "connected" || !guacIframeUrl) return;
+    const timer = setInterval(() => {
+      if (!document.hasFocus()) return; // user switched tabs — don't steal focus back
+      if (document.activeElement === iframeRef.current) return;
+      grabKeyboard("auto-recapture loop");
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [captureMode, connectionState, guacIframeUrl, grabKeyboard]);
+
+  const updateCaptureMode = useCallback((mode: CaptureMode) => {
+    setCaptureMode(mode);
+    localStorage.setItem("guac.captureMode", mode);
+    logFocusEvent("Capture mode changed", mode === "capture" ? "explicit capture" : "click to focus");
+    if (mode === "capture") grabKeyboard("capture mode enabled");
+  }, [grabKeyboard, logFocusEvent]);
+
 
 
   // Idle activity tracking: detect mouse/keyboard near iframe and update last_activity_at
