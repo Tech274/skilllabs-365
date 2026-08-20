@@ -3,6 +3,9 @@ import { corsHeadersFor, corsHeaders, requireAdmin, requireUser, requireOwnerOrA
 import { correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
 import { claimIdempotency, completeIdempotency, idempotencyKeyFrom, releaseIdempotency } from "../_shared/idempotency.ts";
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
+import {
+  normalizeAwsRegion, resolveAwsRuntime, stopInstance, terminateInstance, type AwsRuntime,
+} from "../_shared/cloud-providers/aws-runtime.ts";
 
 /**
  * Azure credentials always come from the Resource Providers registry — one VM
@@ -155,6 +158,52 @@ Deno.serve(async (req) => {
     });
     const azureFor = makeAzureResolver(supabase);
 
+    // --- Provider-agnostic lifecycle helpers --------------------------------
+    // A VM row carries the cloud it lives on; AWS instances are stopped and
+    // terminated through EC2, Azure VMs through ARM. Everything below calls
+    // these helpers so both providers get cleaned up by the same rules.
+    const awsCache = new Map<string, Promise<AwsRuntime>>();
+    const awsFor = (accountId?: string | null): Promise<AwsRuntime> => {
+      const key = accountId ?? "__default__";
+      let entry = awsCache.get(key);
+      if (!entry) {
+        entry = resolveAwsRuntime(supabase, accountId ?? null);
+        awsCache.set(key, entry);
+      }
+      return entry;
+    };
+    interface CloudVmRow {
+      provider?: string | null;
+      azure_vm_id?: string | null;
+      provider_account_id?: string | null;
+      region?: string | null;
+    }
+    const cloudResourceName = (vm: CloudVmRow): string | null =>
+      vm.azure_vm_id ? (vm.provider === "aws" ? vm.azure_vm_id : extractVmName(vm.azure_vm_id)) : null;
+
+    const stopCloudVm = async (vm: CloudVmRow): Promise<AzureOpResult> => {
+      if (!vm.azure_vm_id) return { ok: true, alreadyGone: true };
+      if (vm.provider === "aws") {
+        const rt = await awsFor(vm.provider_account_id);
+        const res = await stopInstance(rt, vm.azure_vm_id, normalizeAwsRegion(vm.region) || rt.region);
+        return res.ok ? { ok: true, alreadyGone: res.missing } : { ok: false, error: res.error };
+      }
+      const az = await azureFor(vm.provider_account_id);
+      return await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
+    };
+
+    const deleteCloudVm = async (vm: CloudVmRow): Promise<AzureOpResult> => {
+      if (!vm.azure_vm_id) return { ok: true, alreadyGone: true };
+      if (vm.provider === "aws") {
+        const rt = await awsFor(vm.provider_account_id);
+        const res = await terminateInstance(rt, vm.azure_vm_id, normalizeAwsRegion(vm.region) || rt.region);
+        return res.ok ? { ok: true, alreadyGone: res.missing } : { ok: false, error: res.error };
+      }
+      const az = await azureFor(vm.provider_account_id);
+      return await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
+    };
+
+
     // Student-owned cancellation of a provisioning / running VM
     if (action === "cancel-provisioning") {
       if (!targetVmId) return errorResponse("vm_id required", 400);
@@ -211,13 +260,13 @@ Deno.serve(async (req) => {
 
         if (vm.azure_vm_id) {
           try {
-            const az = await azureFor(vm.provider_account_id);
-            await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
+            await deleteCloudVm(vm);
           } catch (e) {
-            console.error("cancel-provisioning: azure delete failed", e);
-            await timeline.failed(SOURCE, "azure-delete", e instanceof Error ? e.message : "Azure delete failed");
+            console.error("cancel-provisioning: cloud delete failed", e);
+            await timeline.failed(SOURCE, "cloud-delete", e instanceof Error ? e.message : "Cloud delete failed");
           }
         }
+
 
         await supabase.from("virtual_machines").update({ status: "terminated" }).eq("id", targetVmId);
         const response = { success: true, action: "cancelled", vm_id: targetVmId, correlation_id: correlationId };
@@ -239,7 +288,7 @@ Deno.serve(async (req) => {
     if ((action === "stop-vm" || action === "delete-vm") && targetVmId) {
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("id, azure_vm_id, status, provider_account_id, user_id")
+        .select("id, azure_vm_id, status, provider, region, provider_account_id, user_id")
         .eq("id", targetVmId)
         .maybeSingle();
 
@@ -256,46 +305,51 @@ Deno.serve(async (req) => {
         .eq("vm_id", targetVmId)
         .eq("status", "active");
 
-      const vmName = vm.azure_vm_id ? extractVmName(vm.azure_vm_id) : null;
-      // Azure failures must surface as readable errors instead of a generic
-      // "Edge Function error" in the UI.
-      let az: AzureCtx | null = null;
-      if (vmName) {
-        try {
-          az = await azureFor(vm.provider_account_id);
-        } catch (e) {
-          return errorResponse(
-            `Cloud credentials unavailable for this VM: ${e instanceof Error ? e.message : String(e)}. Check Admin → Resource Providers.`,
-            502,
-          );
-        }
-      }
+      const vmName = cloudResourceName(vm);
+      const cloud = vm.provider === "aws" ? "AWS" : "Azure";
 
       if (action === "stop-vm") {
-        if (vmName && az) {
-          const stop = await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
-          if (!stop.ok) return errorResponse(`Azure refused to stop "${vmName}": ${stop.error}`, 502);
+        if (vmName) {
+          try {
+            const stop = await stopCloudVm(vm);
+            if (!stop.ok) return errorResponse(`${cloud} refused to stop "${vmName}": ${stop.error}`, 502);
+          } catch (e) {
+            return errorResponse(
+              `Cloud credentials unavailable for this VM: ${e instanceof Error ? e.message : String(e)}. Check Admin → Resource Providers.`,
+              502,
+            );
+          }
         }
         await supabase.from("virtual_machines").update({ status: "deallocated" }).eq("id", targetVmId);
         return jsonResponse({ success: true, action: "stopped", vm_id: targetVmId });
       }
 
       if (action === "delete-vm") {
-        if (vmName && az) {
-          const del = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
-          // A lab that failed mid-provision may have no usable Azure resource;
-          // it must never stay stuck — terminate the record regardless.
-          const failedMidProvision = vm.status === "failed" || vm.status === "provisioning";
-          if (!del.ok && !failedMidProvision) {
-            return errorResponse(`Azure refused to delete "${vmName}": ${del.error}`, 502);
-          }
-          if (!del.ok) {
-            console.warn(`Force-terminating ${vmName} (status ${vm.status}) after Azure error: ${del.error}`);
+        // A lab that failed mid-provision may have no usable cloud resource;
+        // it must never stay stuck — terminate the record regardless.
+        const failedMidProvision = vm.status === "failed" || vm.status === "provisioning";
+        if (vmName) {
+          try {
+            const del = await deleteCloudVm(vm);
+            if (!del.ok && !failedMidProvision) {
+              return errorResponse(`${cloud} refused to delete "${vmName}": ${del.error}`, 502);
+            }
+            if (!del.ok) {
+              console.warn(`Force-terminating ${vmName} (status ${vm.status}) after ${cloud} error: ${del.error}`);
+            }
+          } catch (e) {
+            if (!failedMidProvision) {
+              return errorResponse(
+                `Cloud credentials unavailable for this VM: ${e instanceof Error ? e.message : String(e)}. Check Admin → Resource Providers.`,
+                502,
+              );
+            }
           }
         }
         await supabase.from("virtual_machines").update({ status: "terminated" }).eq("id", targetVmId);
         return jsonResponse({ success: true, action: "deleted", vm_id: targetVmId });
       }
+
     }
 
     // Handle clear-guacamole: remove all connections from Guacamole gateway
@@ -388,17 +442,16 @@ Deno.serve(async (req) => {
       // First clean up any Azure resources that might still exist
       const { data: purgeVMs } = await supabase
         .from("virtual_machines")
-        .select("id, azure_vm_id, status, provider_account_id")
+        .select("id, azure_vm_id, status, provider, region, provider_account_id")
         .in("status", ["failed", "terminated"]);
 
       let purged = 0;
       if (purgeVMs?.length) {
         for (const vm of purgeVMs) {
           if (vm.azure_vm_id) {
-            const vmName = extractVmName(vm.azure_vm_id);
+            const vmName = cloudResourceName(vm) ?? vm.azure_vm_id;
             try {
-              const az = await azureFor(vm.provider_account_id);
-              await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
+              await deleteCloudVm(vm);
             } catch (e) {
               console.error("purge-failed: azure delete skipped", e);
             }
@@ -432,7 +485,7 @@ Deno.serve(async (req) => {
     // separately by the stuck-provisioning check (10min timeout)
     const { data: orphanVMs } = await supabase
       .from("virtual_machines")
-      .select("id, azure_vm_id, status, provider_account_id")
+      .select("id, azure_vm_id, status, provider, region, provider_account_id")
       .eq("status", "running")
       .not("azure_vm_id", "is", null);
 
@@ -451,7 +504,7 @@ Deno.serve(async (req) => {
     // 3. Find expired VMs
     const { data: expiredVMs } = await supabase
       .from("virtual_machines")
-      .select("id, azure_vm_id, status, expires_at, provider_account_id")
+      .select("id, azure_vm_id, status, expires_at, provider, region, provider_account_id")
       .in("status", ["running", "provisioning"])
       .not("azure_vm_id", "is", null)
       .lt("expires_at", now.toISOString());
@@ -475,14 +528,13 @@ Deno.serve(async (req) => {
           // Get VM details
           const { data: vm } = await supabase
             .from("virtual_machines")
-            .select("azure_vm_id, provider_account_id")
+            .select("azure_vm_id, provider, region, provider_account_id")
             .eq("id", session.vm_id)
             .maybeSingle();
 
           if (vm?.azure_vm_id) {
-            const vmName = extractVmName(vm.azure_vm_id);
-            const az = await azureFor(vm.provider_account_id);
-            const deallocated = await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
+            const vmName = cloudResourceName(vm) ?? vm.azure_vm_id;
+            const deallocated = await stopCloudVm(vm);
             if (deallocated.ok) {
               await supabase.from("virtual_machines").update({ status: "deallocated" }).eq("id", session.vm_id);
               results.push(`Idle session ${session.id}: deallocated VM ${vmName}`);
@@ -498,9 +550,8 @@ Deno.serve(async (req) => {
         if (activeSessionVmIds.has(vm.id)) continue; // VM still has active session
         if (!vm.azure_vm_id) continue;
 
-        const vmName = extractVmName(vm.azure_vm_id);
-        const az = await azureFor(vm.provider_account_id);
-        const deallocated = await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
+        const vmName = cloudResourceName(vm) ?? vm.azure_vm_id;
+        const deallocated = await stopCloudVm(vm);
         if (deallocated.ok) {
           await supabase.from("virtual_machines").update({ status: "deallocated" }).eq("id", vm.id);
           results.push(`Orphan VM ${vmName}: deallocated`);
@@ -520,9 +571,8 @@ Deno.serve(async (req) => {
           .eq("vm_id", vm.id)
           .eq("status", "active");
 
-        const vmName = extractVmName(vm.azure_vm_id);
-        const az = await azureFor(vm.provider_account_id);
-        const deleted = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
+        const vmName = cloudResourceName(vm) ?? vm.azure_vm_id;
+        const deleted = await deleteCloudVm(vm);
         if (deleted.ok) {
           await supabase.from("virtual_machines").update({ status: "terminated" }).eq("id", vm.id);
           results.push(`Expired VM ${vmName}: deleted`);
@@ -533,7 +583,7 @@ Deno.serve(async (req) => {
     // 4. Mark VMs stuck in 'provisioning' for 10+ minutes as 'failed'
     const { data: stuckVMs } = await supabase
       .from("virtual_machines")
-      .select("id, azure_vm_id, created_at, provider_account_id")
+      .select("id, azure_vm_id, created_at, provider, region, provider_account_id")
       .eq("status", "provisioning")
       .lt("created_at", stuckCutoff);
 
@@ -541,9 +591,8 @@ Deno.serve(async (req) => {
       for (const vm of stuckVMs) {
         // If it has an Azure VM, try to clean it up
         if (vm.azure_vm_id) {
-          const vmName = extractVmName(vm.azure_vm_id);
-          const az = await azureFor(vm.provider_account_id);
-          await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
+          const vmName = cloudResourceName(vm) ?? vm.azure_vm_id;
+          await deleteCloudVm(vm);
         }
         // End any sessions tied to this VM
         await supabase

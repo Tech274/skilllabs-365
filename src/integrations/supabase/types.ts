@@ -1649,14 +1649,20 @@ export type Database = {
       virtual_machines: {
         Row: {
           azure_vm_id: string | null
+          cost_currency: string
           created_at: string
           expires_at: string | null
+          hourly_rate: number | null
           id: string
           idle_minutes: number
           lab_template_id: string | null
+          network_info: Json
           private_ip: string | null
+          provider: string
           provider_account_id: string | null
+          public_ip: string | null
           region: string
+          resource_tags: Json
           status: Database["public"]["Enums"]["vm_status"]
           updated_at: string
           user_id: string | null
@@ -1664,14 +1670,20 @@ export type Database = {
         }
         Insert: {
           azure_vm_id?: string | null
+          cost_currency?: string
           created_at?: string
           expires_at?: string | null
+          hourly_rate?: number | null
           id?: string
           idle_minutes?: number
           lab_template_id?: string | null
+          network_info?: Json
           private_ip?: string | null
+          provider?: string
           provider_account_id?: string | null
+          public_ip?: string | null
           region?: string
+          resource_tags?: Json
           status?: Database["public"]["Enums"]["vm_status"]
           updated_at?: string
           user_id?: string | null
@@ -1679,14 +1691,20 @@ export type Database = {
         }
         Update: {
           azure_vm_id?: string | null
+          cost_currency?: string
           created_at?: string
           expires_at?: string | null
+          hourly_rate?: number | null
           id?: string
           idle_minutes?: number
           lab_template_id?: string | null
+          network_info?: Json
           private_ip?: string | null
+          provider?: string
           provider_account_id?: string | null
+          public_ip?: string | null
           region?: string
+          resource_tags?: Json
           status?: Database["public"]["Enums"]["vm_status"]
           updated_at?: string
           user_id?: string | null

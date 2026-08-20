@@ -31,16 +31,42 @@ interface VMRow {
   user_id: string | null;
   region: string;
   private_ip: string | null;
+  public_ip: string | null;
+  provider: string | null;
   vm_size: string;
   status: string;
   idle_minutes: number;
   azure_vm_id: string | null;
   lab_template_id: string | null;
   created_at: string;
+  updated_at?: string | null;
   expires_at: string | null;
+  hourly_rate: number | null;
+  cost_currency: string | null;
+  resource_tags: Record<string, string> | null;
   userName?: string;
   labName?: string;
 }
+
+const BILLING_STATES = new Set(["running", "idle", "provisioning", "starting"]);
+
+/** Per-session cost snapshot: hourly rate × uptime, frozen once the VM stops. */
+function formatCost(vm: VMRow): string {
+  const rate = Number(vm.hourly_rate ?? 0);
+  if (!rate) return "—";
+  const start = new Date(vm.created_at).getTime();
+  const end = BILLING_STATES.has(vm.status)
+    ? Date.now()
+    : new Date(vm.updated_at ?? vm.created_at).getTime();
+  const hours = Math.max(0, (end - start) / 3_600_000);
+  return `${vm.cost_currency ?? "USD"} ${(rate * hours).toFixed(2)}`;
+}
+
+function tagSummary(vm: VMRow): string {
+  const tags = vm.resource_tags ?? {};
+  return Object.entries(tags).slice(0, 4).map(([k, v]) => `${k}=${v}`).join(", ");
+}
+
 
 /** Human-readable reason why the Connect action is unavailable for a VM. */
 function connectBlockedReason(vm: VMRow): string {
@@ -340,7 +366,7 @@ export default function VirtualMachines() {
                         aria-label="Select all"
                       />
                     </th>
-                    {['VM ID', 'User', 'Lab', 'Region', 'Private IP', 'Size', 'Status', 'Idle', 'Actions'].map(h => (
+                    {['VM ID', 'User', 'Lab', 'Region', 'Address', 'Size', 'Cost', 'Status', 'Idle', 'Actions'].map(h => (
                       <th key={h} className="px-5 py-3 text-xs font-medium text-muted-foreground uppercase tracking-wider">{h}</th>
                     ))}
                   </tr>
@@ -364,8 +390,31 @@ export default function VirtualMachines() {
                       <td className="px-5 py-3 text-foreground">{vm.userName}</td>
                       <td className="px-5 py-3 text-muted-foreground">{vm.labName}</td>
                       <td className="px-5 py-3 text-muted-foreground">{vm.region}</td>
-                      <td className="px-5 py-3 font-mono text-xs text-muted-foreground">{vm.private_ip || "—"}</td>
-                      <td className="px-5 py-3 font-mono text-xs text-muted-foreground">{vm.vm_size}</td>
+                      <td className="px-5 py-3 font-mono text-xs text-muted-foreground">
+                        <div className="flex flex-col">
+                          <span>{vm.public_ip || vm.private_ip || "—"}</span>
+                          {vm.public_ip && vm.private_ip && <span className="text-[10px] opacity-70">{vm.private_ip} internal</span>}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3 font-mono text-xs text-muted-foreground">
+                        <div className="flex flex-col">
+                          <span>{vm.vm_size}</span>
+                          <span className="text-[10px] uppercase opacity-70">{vm.provider ?? "azure"}</span>
+                        </div>
+                      </td>
+                      <td className="px-5 py-3 font-mono text-xs text-muted-foreground">
+                        {vm.hourly_rate ? (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className="cursor-help">{formatCost(vm)}</span>
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-xs text-xs">
+                              {`${vm.cost_currency ?? "USD"} ${Number(vm.hourly_rate).toFixed(4)}/hr · ${tagSummary(vm) || "no tags"}`}
+                            </TooltipContent>
+                          </Tooltip>
+                        ) : "—"}
+                      </td>
+
                       <td className="px-5 py-3">
                         <div className="flex flex-col items-start gap-1">
                           <StatusBadge status={vm.status as VMStatus} />

@@ -12,7 +12,9 @@ import {
   resolveVmAdminPassword, vmProvisioningGaps, normalizeAzureRegion, type AzureRuntime,
 } from "../_shared/cloud-providers/azure-runtime.ts";
 import { loadAzureNetworkDefaults } from "../_shared/azure-network-settings.ts";
+import { AwsConfigError, provisionAwsLab } from "../_shared/cloud-providers/aws-provision.ts";
 import { checkConnectivity } from "../_shared/connectivity-check.ts";
+
 
 const SOURCE = "provision-lab";
 
@@ -458,19 +460,83 @@ Deno.serve(async (req) => {
     providerCtx.owner = user.email ?? userId;
 
     // --- Resource Provider ------------------------------------------------
-    // Every lab template must resolve to an active Azure account in the
-    // Resource Providers registry (explicit selection or the provider default).
+    // Every lab template must resolve to an active account in the Resource
+    // Providers registry (explicit selection or the provider default).
     // Without one we refuse to provision — no ambient/legacy credentials exist.
+    if (template.provider === "aws") {
+      providerCtx.userId = userId;
+      providerCtx.templateId = template.id;
+      providerCtx.templateName = template.name;
+      try {
+        const awsResult = await provisionAwsLab({
+          supabase: service,
+          trace,
+          userId,
+          userEmail: user.email ?? null,
+          template,
+          correlationId,
+        });
+        providerCtx.region = awsResult.region;
+        providerCtx.vmName = awsResult.instance_id;
+
+        const result = { ...awsResult, correlation_id: correlationId };
+        await completeIdempotency(service, { key: idem.key, userId, action: "provision-lab", response: result });
+        idem = null;
+
+        await recordAudit(service, {
+          actorId: userId, action: "lab.launch", entityType: "lab_template",
+          entityId: template.id, entityLabel: template.name, outcome: "success", correlationId,
+          changes: {
+            vm_id: awsResult.vm_id, provider: "aws", region: awsResult.region,
+            instance_id: awsResult.instance_id, subnet_id: awsResult.subnet_id,
+            security_group_id: awsResult.security_group_id,
+          },
+          message: `Launched AWS lab instance ${awsResult.instance_id}`,
+        });
+
+        return new Response(JSON.stringify(result), { status: 200, headers: traceHeaders });
+      } catch (e) {
+        const message = e instanceof Error ? e.message : "AWS provisioning failed";
+        const setting = e instanceof AwsConfigError ? e.setting : "Resource Providers";
+        const suggestion = e instanceof AwsConfigError ? e.suggestion : undefined;
+        await trace.failed(SOURCE, "aws-provisioning", message, { setting });
+        if (idem) {
+          await releaseIdempotency(service, { key: idem.key, userId, action: "provision-lab" });
+          idem = null;
+        }
+        await recordAudit(service, {
+          actorId: userId, action: "lab.launch", entityType: "lab_template",
+          entityId: template.id, entityLabel: template.name, outcome: "failed",
+          correlationId, message, changes: { provider: "aws" },
+        });
+        return new Response(
+          JSON.stringify({
+            error: message,
+            provider: "aws",
+            phase: e instanceof AwsConfigError ? "configuration" : "aws-provisioning",
+            setting,
+            suggestion,
+            missing_fields: e instanceof AwsConfigError ? e.fields : undefined,
+            lab_name: template.name,
+            owner: user.email ?? userId,
+            correlation_id: correlationId,
+          }),
+          { status: 400, headers: traceHeaders },
+        );
+      }
+    }
+
     if (template.provider && template.provider !== "azure") {
       return new Response(
         JSON.stringify({
-          error: `Lab VM provisioning currently supports Azure resource providers only (template is set to ${template.provider}).`,
+          error: `Lab VM provisioning currently supports Azure and AWS resource providers only (template is set to ${template.provider}).`,
           setting: "Lab template → Resource provider",
           correlation_id: correlationId,
         }),
         { status: 400, headers: traceHeaders },
       );
     }
+
 
     await trace.start(SOURCE, "resource-provider", "Resolving resource provider account for this lab");
     const networkDefaults = await loadAzureNetworkDefaults(service);

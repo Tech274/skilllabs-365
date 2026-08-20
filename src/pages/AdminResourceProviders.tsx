@@ -41,6 +41,17 @@ interface ProviderAccount {
 
 interface SubnetOption { id: string; label: string }
 
+interface AwsNetworkData {
+  region: string;
+  vpcs: { vpc_id: string; cidr: string; is_default: boolean; name: string | null }[];
+  selected_vpc: string | null;
+  subnets: { subnet_id: string; cidr: string; availability_zone: string; available_ips: number; map_public_ip: boolean; name: string | null }[];
+  security_groups: { group_id: string; group_name: string; allows_rdp: boolean; allows_ssh: boolean }[];
+  guidance: string[];
+  credential_source?: string;
+}
+
+
 type CredField = { key: string; label: string; required: boolean };
 
 const CONFIG_FIELDS: Record<string, { key: string; label: string; placeholder?: string }[]> = {
@@ -56,7 +67,14 @@ const CONFIG_FIELDS: Record<string, { key: string; label: string; placeholder?: 
   aws: [
     { key: "default_role_arn", label: "Default Role ARN", placeholder: "arn:aws:iam::123456789012:role/LabAccess" },
     { key: "external_id", label: "External ID (optional)" },
+    { key: "gateway_cidr", label: "Guacamole gateway CIDR (optional)", placeholder: "203.0.113.10/32" },
+    { key: "default_instance_type", label: "Default instance type (optional)", placeholder: "t3.medium" },
+    { key: "default_ami_id", label: "Default AMI ID (optional)", placeholder: "ami-0123456789abcdef0" },
+    { key: "key_name", label: "EC2 key pair name (optional)" },
+    { key: "instance_profile_arn", label: "Instance profile ARN (optional)", placeholder: "arn:aws:iam::123456789012:instance-profile/LabInstance" },
+    { key: "cloudwatch_log_group", label: "CloudWatch log group (optional)", placeholder: "/skilllabs/labs" },
   ],
+
   gcp: [
     { key: "project_id", label: "Project ID" },
   ],
@@ -82,6 +100,9 @@ export default function AdminResourceProviders() {
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [credBusyId, setCredBusyId] = useState<string | null>(null);
+  const [awsNet, setAwsNet] = useState<AwsNetworkData | null>(null);
+  const [loadingAwsNet, setLoadingAwsNet] = useState(false);
+
   const [testingId, setTestingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProviderAccount | null>(null);
   const [subnets, setSubnets] = useState<SubnetOption[]>([]);
@@ -115,6 +136,60 @@ export default function AdminResourceProviders() {
       return acc;
     }, {});
   }, [accounts]);
+
+  const loadAwsNetwork = async (vpcOverride?: string) => {
+    if (!form.id) {
+      toast({ title: "Save the account first", description: "The VPC list is read using this account's credentials.", variant: "destructive" });
+      return;
+    }
+    setLoadingAwsNet(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("aws-network", {
+        body: {
+          action: "overview",
+          account_id: form.id,
+          region: form.default_region || undefined,
+          vpc_id: vpcOverride ?? form.config.vpc_id ?? undefined,
+        },
+      });
+      if (error) throw new Error(error.message);
+      if (data?.error) throw new Error(String(data.error));
+      setAwsNet(data as AwsNetworkData);
+      if (!data.vpcs?.length) {
+        toast({ title: "No VPCs found", description: `Region ${data.region} has no VPC — create one or pick another region.`, variant: "destructive" });
+      }
+    } catch (e) {
+      toast({ title: "Could not read AWS network", description: (e as Error).message, variant: "destructive" });
+    }
+    setLoadingAwsNet(false);
+  };
+
+  /** Run the same automatic selection provisioning uses, and store the result. */
+  const autoSelectAwsNetwork = async () => {
+    if (!form.id) {
+      toast({ title: "Save the account first", variant: "destructive" });
+      return;
+    }
+    setLoadingAwsNet(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("aws-network", {
+        body: { action: "ensure", account_id: form.id, region: form.default_region || undefined, vpc_id: form.config.vpc_id || undefined },
+      });
+      if (error) throw new Error(error.message);
+      if (data?.error) throw new Error(String(data.error));
+      const net = data.network as { vpcId: string; subnetId: string; securityGroupId: string; guidance: string[] };
+      setForm((f) => ({
+        ...f,
+        config: { ...f.config, vpc_id: net.vpcId, subnet_id: net.subnetId, security_group_id: net.securityGroupId },
+      }));
+      toast({ title: "Network selected", description: net.guidance?.[0] ?? `Subnet ${net.subnetId} with security group ${net.securityGroupId}.` });
+      await loadAwsNetwork(net.vpcId);
+    } catch (e) {
+      toast({ title: "Auto-select failed", description: (e as Error).message, variant: "destructive" });
+    }
+    setLoadingAwsNet(false);
+  };
+
 
   const loadSubnets = async () => {
     if (!form.id) {
@@ -172,7 +247,7 @@ export default function AdminResourceProviders() {
     return Object.keys(errors).length === 0;
   };
 
-  const openCreate = () => { setForm({ ...emptyForm, config: { vm_auth_mode: "password" }, credentials: {} }); setSubnets([]); setFormErrors({}); setDialogOpen(true); };
+  const openCreate = () => { setForm({ ...emptyForm, config: { vm_auth_mode: "password" }, credentials: {} }); setSubnets([]); setAwsNet(null); setFormErrors({}); setDialogOpen(true); };
 
   const openEdit = (a: ProviderAccount) => {
     setForm({
@@ -187,6 +262,8 @@ export default function AdminResourceProviders() {
       credentials: {},
     });
     setSubnets([]);
+    setAwsNet(null);
+
     setFormErrors({});
     setDialogOpen(true);
   };
@@ -550,6 +627,95 @@ export default function AdminResourceProviders() {
                     </div>
                   </>
                 )}
+
+                {form.provider === "aws" && (
+                  <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold">Network for Guacamole access</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Leave blank to let provisioning pick a public subnet and lab security group automatically.
+                        </p>
+                      </div>
+                      <div className="flex gap-1">
+                        <Button size="sm" variant="outline" className="h-7 gap-1 text-[11px]" onClick={() => loadAwsNetwork()} disabled={loadingAwsNet}>
+                          {loadingAwsNet ? <Loader2 className="h-3 w-3 animate-spin" /> : <PlugZap className="h-3 w-3" />}
+                          Load network
+                        </Button>
+                        <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={autoSelectAwsNetwork} disabled={loadingAwsNet}>
+                          Auto-select
+                        </Button>
+                      </div>
+                    </div>
+
+                    {awsNet && (
+                      <>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">VPC ({awsNet.region})</Label>
+                          <Select
+                            value={form.config.vpc_id ?? ""}
+                            onValueChange={(v) => {
+                              setForm({ ...form, config: { ...form.config, vpc_id: v, subnet_id: "", security_group_id: "" } });
+                              loadAwsNetwork(v);
+                            }}
+                          >
+                            <SelectTrigger><SelectValue placeholder="Automatic (default VPC)" /></SelectTrigger>
+                            <SelectContent>
+                              {awsNet.vpcs.map((v) => (
+                                <SelectItem key={v.vpc_id} value={v.vpc_id}>
+                                  {v.name ? `${v.name} — ` : ""}{v.vpc_id} · {v.cidr}{v.is_default ? " (default)" : ""}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">Subnet</Label>
+                          <Select
+                            value={form.config.subnet_id ?? ""}
+                            onValueChange={(v) => setForm({ ...form, config: { ...form.config, subnet_id: v } })}
+                          >
+                            <SelectTrigger><SelectValue placeholder="Automatic (first public subnet)" /></SelectTrigger>
+                            <SelectContent>
+                              {awsNet.subnets.map((s) => (
+                                <SelectItem key={s.subnet_id} value={s.subnet_id}>
+                                  {s.subnet_id} · {s.cidr} · {s.availability_zone} · {s.available_ips} IPs
+                                  {s.map_public_ip ? " · public" : " · private"}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">Security group</Label>
+                          <Select
+                            value={form.config.security_group_id ?? ""}
+                            onValueChange={(v) => setForm({ ...form, config: { ...form.config, security_group_id: v } })}
+                          >
+                            <SelectTrigger><SelectValue placeholder="Automatic (create skilllabs-lab-sg)" /></SelectTrigger>
+                            <SelectContent>
+                              {awsNet.security_groups.map((g) => (
+                                <SelectItem key={g.group_id} value={g.group_id}>
+                                  {g.group_name} · {g.group_id}
+                                  {g.allows_rdp ? " · RDP" : ""}{g.allows_ssh ? " · SSH" : ""}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        {awsNet.guidance.length > 0 && (
+                          <ul className="space-y-1 rounded-md border border-warning/30 bg-warning/5 p-2 text-[11px] text-warning">
+                            {awsNet.guidance.map((g) => <li key={g}>• {g}</li>)}
+                          </ul>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+
 
                 {providerConfig.map((f) => (
                   <div key={f.key} className="space-y-1.5">

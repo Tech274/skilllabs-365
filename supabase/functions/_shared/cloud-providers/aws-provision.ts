@@ -1,0 +1,181 @@
+// AWS lab provisioning flow — the EC2 counterpart of the Azure path in
+// provision-lab/index.ts. Kept in _shared so cleanup/status functions can reuse
+// the same runtime helpers.
+import type { ProvisioningTimeline } from "../provisioning-audit.ts";
+import {
+  awsCredentials, awsHourlyRate, AwsConfigError, buildLabTags, ensureAwsNetwork,
+  instanceStatusEvents, normalizeAwsRegion, resolveAwsImage, resolveAwsRuntime,
+  resolveInstanceType, runLabInstance, type AwsRuntime,
+} from "./aws-runtime.ts";
+
+const SOURCE = "provision-lab";
+
+export interface AwsProvisionResult {
+  vm_id: string;
+  instance_id: string;
+  private_ip: string | null;
+  public_ip: string | null;
+  status: string;
+  provider: "aws";
+  region: string;
+  vpc_id: string;
+  subnet_id: string;
+  security_group_id: string;
+  ami_id: string;
+  instance_type: string;
+  hourly_rate: number;
+  tags: Record<string, string>;
+  network_guidance: string[];
+}
+
+export async function provisionAwsLab(opts: {
+  // deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
+  supabase: any;
+  trace: ProvisioningTimeline;
+  userId: string;
+  userEmail: string | null;
+  // deno-lint-ignore no-explicit-any -- lab_templates row
+  template: any;
+  correlationId: string;
+}): Promise<AwsProvisionResult> {
+  const { supabase, trace, userId, userEmail, template } = opts;
+
+  await trace.start(SOURCE, "resource-provider", "Resolving the AWS resource provider account for this lab");
+  const runtime: AwsRuntime = await resolveAwsRuntime(supabase, template.provider_account_id);
+  const region = normalizeAwsRegion(template.region) || runtime.region;
+
+  // Credentials first: this is where an expired AssumeRole surfaces, and the
+  // helper refreshes automatically rather than failing mid-provision.
+  const creds = await awsCredentials(runtime);
+  await trace.success(SOURCE, "resource-provider", `Using AWS provider "${runtime.displayName}" in ${region}`, {
+    account_id: runtime.accountId,
+    region,
+    credential_source: creds.source,
+    credentials_expire_at: creds.expiresAt,
+    role_arn: runtime.roleArn || null,
+  });
+
+  // --- Network: VPC / subnet / security group ------------------------------
+  await trace.start(SOURCE, "aws-network", "Selecting VPC, subnet and security group");
+  const network = await ensureAwsNetwork(runtime, region);
+  await trace.success(
+    SOURCE,
+    "aws-network",
+    `Network ready: ${network.vpcId} / ${network.subnetId} / ${network.securityGroupId}`,
+    { ...network },
+  );
+  for (const note of network.guidance) {
+    await trace.skipped(SOURCE, "aws-network-guidance", note, { region });
+  }
+
+  // --- Image + size --------------------------------------------------------
+  const instanceType = resolveInstanceType(template.vm_size, runtime);
+  await trace.start(SOURCE, "aws-image", "Resolving the AMI for this lab template");
+  const image = await resolveAwsImage(runtime, region, {
+    imageRef: template.gallery_image_id ?? null,
+    osImage: template.os_image ?? null,
+  });
+  await trace.success(SOURCE, "aws-image", `Using AMI ${image.amiId} (${image.source})`, image);
+
+  // --- DB record -----------------------------------------------------------
+  const hourlyRate = awsHourlyRate(instanceType, region);
+  const { data: vmRecord, error: vmInsertError } = await supabase
+    .from("virtual_machines")
+    .insert({
+      user_id: userId,
+      lab_template_id: template.id,
+      provider: "aws",
+      provider_account_id: runtime.accountId,
+      region,
+      vm_size: instanceType,
+      status: "provisioning",
+      hourly_rate: hourlyRate,
+      network_info: {
+        vpc_id: network.vpcId,
+        subnet_id: network.subnetId,
+        security_group_id: network.securityGroupId,
+        availability_zone: network.availabilityZone,
+        source: network.source,
+        guidance: network.guidance,
+      },
+      expires_at: new Date(Date.now() + (template.duration ?? 60) * 60 * 1000).toISOString(),
+    })
+    .select()
+    .single();
+  if (vmInsertError) throw new Error(`Failed to register VM: ${vmInsertError.message}`);
+  trace.attach({ vmId: vmRecord.id });
+
+  const tags = buildLabTags({
+    labName: `${template.name} — ${(userEmail || userId).split("@")[0]}`,
+    templateId: template.id,
+    vmRecordId: vmRecord.id,
+    ownerEmail: userEmail,
+    ownerId: userId,
+    extra: { ...runtime.extraTags, "skilllabs:region": region, "skilllabs:instance-type": instanceType },
+  });
+
+  await trace.success(SOURCE, "vm-record", "Lab instance registered and queued for provisioning", {
+    instance_type: instanceType, region, hourly_rate: hourlyRate,
+  });
+
+  // --- Launch --------------------------------------------------------------
+  await trace.start(SOURCE, "vm-create", `Launching EC2 ${instanceType} in ${region}`);
+  let instance;
+  try {
+    instance = await runLabInstance(runtime, {
+      region,
+      amiId: image.amiId,
+      instanceType,
+      network,
+      tags,
+    });
+  } catch (e) {
+    await supabase.from("virtual_machines").update({ status: "failed" }).eq("id", vmRecord.id);
+    await trace.failed(SOURCE, "vm-create", e instanceof Error ? e.message : "EC2 launch failed", {
+      region, instance_type: instanceType, subnet_id: network.subnetId,
+    });
+    throw e;
+  }
+
+  await supabase.from("virtual_machines").update({
+    azure_vm_id: instance.instanceId,
+    private_ip: instance.privateIp,
+    public_ip: instance.publicIp,
+    resource_tags: tags,
+    status: "provisioning",
+  }).eq("id", vmRecord.id);
+
+  await trace.success(SOURCE, "vm-create", `EC2 instance ${instance.instanceId} launched`, {
+    instance_id: instance.instanceId,
+    private_ip: instance.privateIp,
+    availability_zone: instance.availabilityZone,
+    tags,
+  });
+
+  // Early AWS-side signal for the timeline (status checks usually still init).
+  for (const ev of await instanceStatusEvents(runtime, instance.instanceId, region)) {
+    if (ev.status === "failed") await trace.failed(SOURCE, ev.step, ev.message, ev.detail);
+    else if (ev.status === "success") await trace.success(SOURCE, ev.step, ev.message, ev.detail);
+    else await trace.skipped(SOURCE, ev.step, ev.message, ev.detail);
+  }
+
+  return {
+    vm_id: vmRecord.id,
+    instance_id: instance.instanceId,
+    private_ip: instance.privateIp,
+    public_ip: instance.publicIp,
+    status: "provisioning",
+    provider: "aws",
+    region,
+    vpc_id: network.vpcId,
+    subnet_id: network.subnetId,
+    security_group_id: network.securityGroupId,
+    ami_id: image.amiId,
+    instance_type: instanceType,
+    hourly_rate: hourlyRate,
+    tags,
+    network_guidance: network.guidance,
+  };
+}
+
+export { AwsConfigError };
