@@ -295,6 +295,77 @@ Deno.serve(async (req) => {
     if (!lab_template_id) throw new Error("lab_template_id is required");
     trace.attach({ labTemplateId: lab_template_id });
 
+    // --- Dry run ------------------------------------------------------------
+    // Validate subscription state, subnet discovery/creation and Azure network
+    // permissions without creating any resource or DB row.
+    if (body.dry_run === true) {
+      const { data: dryTemplate } = await supabase
+        .from("lab_templates").select("*").eq("id", lab_template_id).maybeSingle();
+      if (!dryTemplate) throw new Error(`Lab template not found: ${lab_template_id}`);
+      if (dryTemplate.provider && dryTemplate.provider !== "azure") {
+        return new Response(
+          JSON.stringify({
+            error: `Dry-run provisioning is currently available for Azure templates only (this template uses ${dryTemplate.provider}).`,
+            correlation_id: correlationId,
+          }),
+          { status: 400, headers: traceHeaders },
+        );
+      }
+      await trace.start(SOURCE, "dry-run", "Validating Azure provisioning prerequisites (no resources created)");
+      try {
+        const runtime = await resolveAzureRuntime(supabase, dryTemplate.provider_account_id);
+        const defaults = await loadAzureNetworkDefaults(service);
+        const report = await dryRunAzureProvisioning(service, runtime, defaults);
+        const gaps = vmProvisioningGaps(runtime);
+        if (gaps.length) {
+          report.ok = false;
+          for (const gap of gaps) {
+            report.blockers.push({
+              field: gap.field,
+              message: `${gap.label} is not configured on resource provider "${runtime.displayName}".`,
+              suggestion: "Complete this field under Admin → Resource Providers.",
+            });
+          }
+          report.summary = `Dry run found ${report.blockers.length} blocking issue(s) — provisioning would fail.`;
+        }
+        if (report.ok) {
+          await trace.success(SOURCE, "dry-run", report.summary, {
+            subnet_id: report.subnet?.subnetId,
+            subnet_source: report.subnet?.source,
+            reuse_reason: report.subnet?.reuseReason,
+            dry_run: true,
+          });
+        } else {
+          await trace.failed(SOURCE, "dry-run", report.summary, {
+            blockers: report.blockers,
+            dry_run: true,
+          });
+        }
+        await recordAudit(service, {
+          actorId: userId, action: "lab.dry_run", entityType: "lab_template",
+          entityId: dryTemplate.id, entityLabel: dryTemplate.name,
+          outcome: report.ok ? "success" : "failed", correlationId, message: report.summary,
+          changes: { subnet_id: report.subnet?.subnetId ?? null, blockers: report.blockers },
+        });
+        return new Response(
+          JSON.stringify({ dry_run: true, correlation_id: correlationId, report }),
+          { status: 200, headers: traceHeaders },
+        );
+      } catch (e) {
+        const message = e instanceof Error ? e.message : "Dry run failed";
+        await trace.failed(SOURCE, "dry-run", message, { dry_run: true });
+        return new Response(
+          JSON.stringify({
+            dry_run: true, error: message, correlation_id: correlationId,
+            setting: e instanceof ProviderConfigError ? e.setting : "Resource Providers",
+            suggestion: e instanceof ProviderConfigError ? e.suggestion : undefined,
+          }),
+          { status: 400, headers: traceHeaders },
+        );
+      }
+    }
+
+
     // --- Idempotency -------------------------------------------------------
     // 1. Explicit key (header `Idempotency-Key` or body `idempotency_key`):
     //    replays return the original response instead of provisioning again.
