@@ -29,6 +29,7 @@ import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 import { GuacDiagnostics, type BlockReason } from "@/components/GuacDiagnostics";
 import { GuacSessionTimeline, type GuacLaunchStep } from "@/components/GuacSessionTimeline";
 import { AwsInstanceInsights } from "@/components/AwsInstanceInsights";
+import { SessionCostReport } from "@/components/SessionCostReport";
 import { SessionHealthBadge, useSessionHealth, type SessionHealthSnapshot } from "@/components/SessionHealthBadge";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -695,6 +696,7 @@ export default function LabSession() {
               />
               {vmId && <ProvisioningTimeline vmId={vmId} className="mb-6 w-full max-w-md text-left" />}
               {vmId && <AwsInstanceInsights vmId={vmId} className="mb-6 w-full max-w-md text-left" />}
+              {vmId && <SessionCostReport vmId={vmId} sessionId={dbSessionId} className="mb-6 w-full max-w-md text-left" />}
               <div className="flex gap-3">
                 <Button variant="outline" onClick={() => navigate("/labs")}>
                   Back to Labs
@@ -769,6 +771,7 @@ export default function LabSession() {
                     className="w-full max-w-md"
                   />
                   {vmId && <AwsInstanceInsights vmId={vmId} className="w-full max-w-md text-left" />}
+                  {vmId && <SessionCostReport vmId={vmId} sessionId={dbSessionId} className="w-full max-w-md text-left" />}
                   <div className="flex items-center gap-3">
                     <Switch id="auto-new-tab" checked={autoNewTab} onCheckedChange={updateAutoNewTab} />
                     <Label htmlFor="auto-new-tab" className="text-xs text-muted-foreground">
