@@ -9,6 +9,7 @@ import { motion } from "framer-motion";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { SessionCostReport } from "@/components/SessionCostReport";
 
 // Mock perf data — in production this would come from Azure Monitor
 const perfData = Array.from({ length: 30 }, (_, i) => ({
@@ -115,7 +116,8 @@ export default function VMDetail() {
               <p className="text-sm text-muted-foreground mt-0.5">{vm.labName} · {vm.userName} · {vm.region}</p>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <SessionCostReport vmId={vm.id} />
             <Button variant="outline" size="sm">Stop VM</Button>
             <Button variant="destructive" size="sm">Delete VM</Button>
           </div>
