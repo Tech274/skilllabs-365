@@ -31,16 +31,42 @@ interface VMRow {
   user_id: string | null;
   region: string;
   private_ip: string | null;
+  public_ip: string | null;
+  provider: string | null;
   vm_size: string;
   status: string;
   idle_minutes: number;
   azure_vm_id: string | null;
   lab_template_id: string | null;
   created_at: string;
+  updated_at?: string | null;
   expires_at: string | null;
+  hourly_rate: number | null;
+  cost_currency: string | null;
+  resource_tags: Record<string, string> | null;
   userName?: string;
   labName?: string;
 }
+
+const BILLING_STATES = new Set(["running", "idle", "provisioning", "starting"]);
+
+/** Per-session cost snapshot: hourly rate × uptime, frozen once the VM stops. */
+function formatCost(vm: VMRow): string {
+  const rate = Number(vm.hourly_rate ?? 0);
+  if (!rate) return "—";
+  const start = new Date(vm.created_at).getTime();
+  const end = BILLING_STATES.has(vm.status)
+    ? Date.now()
+    : new Date(vm.updated_at ?? vm.created_at).getTime();
+  const hours = Math.max(0, (end - start) / 3_600_000);
+  return `${vm.cost_currency ?? "USD"} ${(rate * hours).toFixed(2)}`;
+}
+
+function tagSummary(vm: VMRow): string {
+  const tags = vm.resource_tags ?? {};
+  return Object.entries(tags).slice(0, 4).map(([k, v]) => `${k}=${v}`).join(", ");
+}
+
 
 /** Human-readable reason why the Connect action is unavailable for a VM. */
 function connectBlockedReason(vm: VMRow): string {
