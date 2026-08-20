@@ -41,6 +41,17 @@ interface ProviderAccount {
 
 interface SubnetOption { id: string; label: string }
 
+interface AwsNetworkData {
+  region: string;
+  vpcs: { vpc_id: string; cidr: string; is_default: boolean; name: string | null }[];
+  selected_vpc: string | null;
+  subnets: { subnet_id: string; cidr: string; availability_zone: string; available_ips: number; map_public_ip: boolean; name: string | null }[];
+  security_groups: { group_id: string; group_name: string; allows_rdp: boolean; allows_ssh: boolean }[];
+  guidance: string[];
+  credential_source?: string;
+}
+
+
 type CredField = { key: string; label: string; required: boolean };
 
 const CONFIG_FIELDS: Record<string, { key: string; label: string; placeholder?: string }[]> = {
