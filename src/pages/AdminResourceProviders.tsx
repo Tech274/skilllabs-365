@@ -100,6 +100,9 @@ export default function AdminResourceProviders() {
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [credBusyId, setCredBusyId] = useState<string | null>(null);
+  const [awsNet, setAwsNet] = useState<AwsNetworkData | null>(null);
+  const [loadingAwsNet, setLoadingAwsNet] = useState(false);
+
   const [testingId, setTestingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProviderAccount | null>(null);
   const [subnets, setSubnets] = useState<SubnetOption[]>([]);
