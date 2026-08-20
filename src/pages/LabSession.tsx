@@ -457,6 +457,49 @@ export default function LabSession() {
     }
   };
 
+  reconnectRef.current = handleReconnect;
+
+  /**
+   * Automatic reconnect loop: after a Start (or when the user arms it), keep
+   * retrying the remote session with backoff until it connects or the window
+   * expires — a freshly started VM needs a minute before RDP/SSH answers.
+   */
+  useEffect(() => {
+    if (!autoRetryUntil) { setAutoRetryCountdown(null); return; }
+    if (connectionState === "connected") {
+      setAutoRetryUntil(null);
+      setAutoRetryCountdown(null);
+      return;
+    }
+    if (retrying || connectionState === "connecting") { setAutoRetryCountdown(null); return; }
+    if (Date.now() >= autoRetryUntil) {
+      setAutoRetryUntil(null);
+      setAutoRetryCountdown(null);
+      pushStep("Automatic reconnect", "failed", "Timed out — the lab never became reachable.");
+      toast({
+        title: "Auto-reconnect timed out",
+        description: "The lab did not become reachable in time. Check the session audit trail below.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const delayMs = Math.min(30000, 5000 * (autoRetryAttempts + 1));
+    setAutoRetryCountdown(Math.ceil(delayMs / 1000));
+    const tick = setInterval(() => {
+      setAutoRetryCountdown((c) => (c === null ? null : Math.max(0, c - 1)));
+    }, 1000);
+    const timer = setTimeout(() => {
+      setAutoRetryAttempts((n) => n + 1);
+      pushStep("Automatic reconnect", "running", `Attempt ${autoRetryAttempts + 1}`);
+      reconnectRef.current?.();
+    }, delayMs);
+
+    return () => { clearTimeout(timer); clearInterval(tick); };
+  }, [autoRetryUntil, autoRetryAttempts, connectionState, retrying, pushStep]);
+
+
+
 
   const handleClipboardSync = () => {
     toast({ title: "Clipboard synced", description: "Clipboard content sent to remote session." });
