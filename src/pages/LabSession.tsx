@@ -231,7 +231,15 @@ export default function LabSession() {
         headers: idempotencyHeaders(`guac-session:${targetVmId}`),
       });
 
-      if (error || data?.error) throw new Error(await readFunctionError(error, data));
+      if (error || data?.error) {
+        const payload = await readFunctionErrorPayload(error, data);
+        const failure = new Error(formatFunctionError(payload, error)) as Error & {
+          payload?: EdgeFunctionErrorBody | null;
+        };
+        failure.payload = payload;
+        throw failure;
+      }
+
 
       pushStep("Requesting Guacamole session", "success", `Session ${data.session_id}`);
       setGuacIframeUrl(data.iframe_url);
