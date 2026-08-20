@@ -506,7 +506,7 @@ Deno.serve(async (req) => {
         session_id: session.id,
         iframe_url: iframeUrl,
         protocol: protocol.toUpperCase(),
-        vm_ip: vm.private_ip,
+        vm_ip: targetHost,
         gateway_base: publicBase,
         correlation_id: correlationId,
       };
