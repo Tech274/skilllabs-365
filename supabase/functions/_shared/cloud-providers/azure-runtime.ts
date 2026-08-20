@@ -5,6 +5,7 @@
 // subscription and service principal from public.cloud_provider_accounts.
 import { resolveAccount, type ProviderAccount } from "./accounts.ts";
 import { DEFAULT_AZURE_NETWORK, type AzureNetworkDefaults } from "../azure-network-settings.ts";
+import { verifyAzureSubscription } from "../azure-preflight.ts";
 
 export interface AzureRuntime {
   accountId: string;
@@ -1181,3 +1182,119 @@ export async function rotateVmAdminCredential(
   return { mode: "password", expiresAt: null };
 }
 
+
+// --------------------------------------------------------------------------
+// Dry-run provisioning
+// --------------------------------------------------------------------------
+
+export interface AzureDryRunReport {
+  ok: boolean;
+  accountId: string;
+  accountName: string;
+  region: string;
+  startedAt: string;
+  finishedAt: string;
+  subscription: {
+    ok: boolean;
+    state?: unknown;
+    code?: string;
+    message: string;
+    setting?: string;
+    suggestion?: string;
+  };
+  subnet: SubnetResolution | null;
+  readiness: SubnetReadiness | null;
+  networkPolicy: SubnetNetworkPolicy | null;
+  /** Every blocking problem found, in the order provisioning would hit them. */
+  blockers: { field: string; message: string; suggestion: string }[];
+  warnings: string[];
+  summary: string;
+}
+
+/**
+ * Validate everything a real launch needs — subscription state, subnet
+ * discovery/creation plan, RBAC and subnet NSG/route configuration — without
+ * creating a single Azure resource.
+ */
+export async function dryRunAzureProvisioning(
+  // deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
+  admin: any,
+  runtime: AzureRuntime,
+  networkDefaults: AzureNetworkDefaults = DEFAULT_AZURE_NETWORK,
+): Promise<AzureDryRunReport> {
+  const startedAt = new Date().toISOString();
+  const region = runtime.defaultRegion || "eastus";
+  const blockers: AzureDryRunReport["blockers"] = [];
+  const warnings: string[] = [];
+
+  const probe = await verifyAzureSubscription({
+    tenantId: runtime.tenantId,
+    clientId: runtime.clientId,
+    clientSecret: runtime.clientSecret,
+    subscriptionId: runtime.subscriptionId,
+    resourceGroup: runtime.resourceGroup,
+    accountName: runtime.displayName,
+  });
+  const subscription = {
+    ok: probe.ok,
+    state: (probe.details as Record<string, unknown> | undefined)?.state,
+    code: probe.code,
+    message: probe.message,
+    setting: probe.setting,
+    suggestion: probe.suggestion,
+  };
+  if (!probe.ok) {
+    blockers.push({
+      field: "subscription_id",
+      message: probe.message,
+      suggestion: probe.suggestion ?? "Fix the subscription under Admin → Resource Providers.",
+    });
+    return {
+      ok: false, accountId: runtime.accountId, accountName: runtime.displayName, region,
+      startedAt, finishedAt: new Date().toISOString(),
+      subscription, subnet: null, readiness: null, networkPolicy: null, blockers, warnings,
+      summary: `Dry run stopped: ${probe.message}`,
+    };
+  }
+
+  const readiness = await checkAzureSubnetReadiness(runtime, networkDefaults);
+  for (const issue of readiness.issues) blockers.push(issue);
+
+  let subnet: SubnetResolution | null = null;
+  let networkPolicy: SubnetNetworkPolicy | null = null;
+  try {
+    subnet = await ensureAzureSubnet(admin, runtime, region, networkDefaults, { dryRun: true });
+    if (subnet.source !== "created") {
+      networkPolicy = await checkSubnetNetworkPolicy(runtime, subnet.subnetId);
+      for (const issue of networkPolicy.issues) blockers.push(issue);
+      warnings.push(...networkPolicy.warnings);
+    } else {
+      warnings.push("The lab network does not exist yet — it will be created on the first real launch.");
+    }
+  } catch (e) {
+    blockers.push({
+      field: "subnet_id",
+      message: e instanceof Error ? e.message : "Subnet resolution failed",
+      suggestion: "Set a Subnet ID manually, or grant Network Contributor to the service principal.",
+    });
+  }
+
+  const ok = blockers.length === 0;
+  return {
+    ok,
+    accountId: runtime.accountId,
+    accountName: runtime.displayName,
+    region,
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    subscription,
+    subnet,
+    readiness,
+    networkPolicy,
+    blockers,
+    warnings,
+    summary: ok
+      ? `Dry run passed — subscription enabled, subnet ${subnet?.source ?? "resolved"} (${subnet?.subnetId ?? "n/a"}). No resources were created.`
+      : `Dry run found ${blockers.length} blocking issue(s) — provisioning would fail.`,
+  };
+}
