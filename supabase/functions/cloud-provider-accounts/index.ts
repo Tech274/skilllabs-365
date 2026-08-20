@@ -20,7 +20,6 @@ function publicRow(row: any) {
     if (!creds.access_key_id) missing.push({ field: "access_key_id", label: "AWS Access Key ID" });
     if (!creds.secret_access_key) missing.push({ field: "secret_access_key", label: "AWS Secret Access Key" });
     if (!cfg.default_role_arn) missing.push({ field: "default_role_arn", label: "Default Role ARN" });
-    if (!row.default_region) missing.push({ field: "default_region", label: "Default region (e.g. us-east-1)" });
     readiness = { ready: missing.length === 0, missing };
   }
   if (row.provider === "azure") {

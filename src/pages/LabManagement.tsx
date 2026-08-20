@@ -300,7 +300,7 @@ export default function LabManagement() {
         detail: `There is no ${cloud} resource provider account on this platform yet, so no template can target ${cloud}.`,
         fixes: [`Go to Admin → Resource Providers and add a ${cloud} account.`,
                 form.provider === "aws"
-                  ? "AWS needs an Access Key ID, Secret Access Key, default Role ARN and a default region."
+                  ? "AWS needs an Access Key ID, Secret Access Key and a default Role ARN. The default region is optional."
                   : "Azure needs tenant/client/subscription IDs plus a subnet."],
       };
     }
@@ -314,7 +314,7 @@ export default function LabManagement() {
         detail: `${incomplete.map(a => a.display_name).join(", ")} ${incomplete.length === 1 ? "is" : "are"} missing required configuration: ${missing.join(", ") || "unknown fields"}.`,
         fixes: [
           "Open Admin → Resource Providers and complete the highlighted fields.",
-          regionGap ? "Set a default region (for example us-east-1) — templates cannot resolve a launch region without it." : "Run “Test connection” to confirm the credentials have the required permissions.",
+          regionGap ? "Optionally set a default region (for example us-east-1); otherwise the template region or an available default is used." : "Run “Test connection” to confirm the credentials have the required permissions.",
         ],
       };
     }
