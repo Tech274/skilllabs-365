@@ -7,7 +7,7 @@ import type { RuleChange } from "./aws-network-guard.ts";
 import { selectAwsRegion, type RegionSelection } from "./aws-region-select.ts";
 import {
   awsCredentials, awsHourlyRate, AwsConfigError, buildLabTags, ensureAwsNetwork,
-  instanceStatusEvents, normalizeAwsRegion, resolveAwsImage, resolveAwsRuntime,
+  instanceStatusEvents, resolveAwsImage, resolveAwsRuntime,
   resolveInstanceType, runLabInstance, listSubnets, type AwsRuntime,
 } from "./aws-runtime.ts";
 import {
