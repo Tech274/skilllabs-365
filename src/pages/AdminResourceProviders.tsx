@@ -262,6 +262,8 @@ export default function AdminResourceProviders() {
       credentials: {},
     });
     setSubnets([]);
+    setAwsNet(null);
+
     setFormErrors({});
     setDialogOpen(true);
   };
