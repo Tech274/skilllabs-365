@@ -185,6 +185,18 @@ export default function LabSession() {
     });
   }, []);
 
+  /** Record a session/provisioning phase transition (deduped on the phase name). */
+  const recordPhase = useCallback((phase: string, detail?: string | null) => {
+    setPhaseTimeline((prev) => {
+      if (prev.length && prev[prev.length - 1].phase === phase) return prev;
+      return [
+        ...prev,
+        { id: `${phase}-${Date.now()}`, at: Date.now(), phase, detail: detail ?? null },
+      ].slice(-25);
+    });
+  }, []);
+
+
   // Guacamole URL from search params (legacy) or from edge function
   const guacamoleUrl = guacIframeUrl || searchParams.get("guac_url") || "";
 
