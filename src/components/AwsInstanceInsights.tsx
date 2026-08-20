@@ -63,7 +63,8 @@ export function AwsInstanceInsights({ vmId, className }: { vmId: string; classNa
     return () => clearInterval(t);
   }, [load]);
 
-  if (!loading && (error || !data?.supported)) {
+  if (loading && !data) return null;
+  if (error || !data?.supported) {
     if (!error) return null;
     return (
       <Card className={className}>
