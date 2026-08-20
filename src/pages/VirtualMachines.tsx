@@ -726,7 +726,7 @@ export default function VirtualMachines() {
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground">{vm.idle_minutes > 0 ? `${vm.idle_minutes}m` : '—'}</td>
                       <td className="px-5 py-3">
                         <div className="flex gap-1">
-                          {vm.lab_template_id && ['running', 'idle'].includes(vm.status) ? (
+                          {canConnect(vm) ? (
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <Link
@@ -737,6 +737,20 @@ export default function VirtualMachines() {
                                 </Link>
                               </TooltipTrigger>
                               <TooltipContent>Open the Guacamole session for this VM</TooltipContent>
+                            </Tooltip>
+                          ) : vm.lab_template_id && ['provisioning', 'starting', 'running', 'idle'].includes(vm.status) ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Link
+                                  to={`/labs/session/${vm.lab_template_id}?vm_id=${vm.id}&await_ready=1`}
+                                  className="inline-flex items-center gap-1 rounded border border-warning/30 bg-warning/10 px-2 py-1 text-[11px] font-medium text-warning hover:bg-warning/20 transition-colors"
+                                >
+                                  <Clock className="h-3.5 w-3.5" /> Connect when ready
+                                </Link>
+                              </TooltipTrigger>
+                              <TooltipContent className="max-w-[240px]">
+                                {`${connectBlockedReason(vm)} Opening this keeps retrying automatically until the session comes up.`}
+                              </TooltipContent>
                             </Tooltip>
                           ) : (
                             <Tooltip>
@@ -753,6 +767,7 @@ export default function VirtualMachines() {
                               </TooltipContent>
                             </Tooltip>
                           )}
+
                           {['stopped', 'deallocated', 'expired'].includes(vm.status) && (
                             <Tooltip>
                               <TooltipTrigger asChild>
