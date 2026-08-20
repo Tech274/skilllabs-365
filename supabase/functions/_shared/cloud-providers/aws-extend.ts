@@ -166,7 +166,7 @@ export async function autoExtendAwsLabs(opts: {
         .eq("id", vm.id)
         .eq("expires_at", vm.expires_at);
 
-      await supabase.from("sessions").update({ expires_at: newExpiry }).eq("id", session.id);
+      // `sessions` has no expiry of its own — the VM row owns the lab window.
 
       record(true, `Extended by ${EXTENSION_MINUTES} minutes after refreshing credentials and re-validating the network.`, {
         new_expires_at: newExpiry,

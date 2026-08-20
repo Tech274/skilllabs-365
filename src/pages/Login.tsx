@@ -1,22 +1,28 @@
 import { useState } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
+import { safeNextPath } from "@/lib/auth-redirect";
 import { toast } from "sonner";
 import { Monitor, Lock, Mail } from "lucide-react";
 
 const Login = () => {
   const { session, loading } = useAuth();
+  const location = useLocation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  // Honour ?next= so the OAuth consent flow returns where it started.
+  const next = safeNextPath(location.search);
+
   if (loading) return null;
-  if (session) return <Navigate to="/" replace />;
+  if (session) return <Navigate to={next} replace />;
+
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
