@@ -612,70 +612,21 @@ Deno.serve(async (req) => {
     await trace.start(SOURCE, "resource-provider", "Resolving resource provider account for this lab");
     const networkDefaults = await loadAzureNetworkDefaults(service);
     let azure: AzureRuntime;
-    let resolvedRuntime: AzureRuntime | null = null;
     let subnetResolution: SubnetResolution | null = null;
     try {
       azure = await resolveAzureRuntime(supabase, template.provider_account_id);
-      resolvedRuntime = azure;
-
-      // Make sure the resource group exists before anything else touches ARM.
-      const rgRegion = azure.defaultRegion || "eastus";
-      await trace.start(SOURCE, "resource-group", "Verifying the Azure resource group");
-      const rgResult = await ensureAzureResourceGroup(service, azure, rgRegion, networkDefaults);
-      await trace.success(
-        SOURCE,
-        "resource-group",
-        rgResult.created
-          ? `Created resource group "${rgResult.resourceGroup}" in ${rgRegion}`
-          : `Resource group "${rgResult.resourceGroup}" exists`,
-        { resource_group: rgResult.resourceGroup, created: rgResult.created },
-      );
-
-      // Resolve the lab subnet: use the configured id, otherwise discover an
-      // existing VNet subnet or create the lab network from the admin defaults.
-      const regionHint = azure.defaultRegion || "eastus";
-      await trace.start(SOURCE, "subnet-resolve", "Resolving a network subnet for this lab VM");
-      subnetResolution = await ensureAzureSubnet(service, azure, regionHint, networkDefaults);
-      await trace.success(
-        SOURCE,
-        "subnet-resolve",
-        subnetResolution.source === "configured"
-          ? "Using the subnet configured on the resource provider"
-          : subnetResolution.created
-          ? `Created lab network ${networkDefaults.vnetName} (${networkDefaults.vnetCidr})`
-          : "Reused an existing virtual network subnet",
-        {
-          subnet_id: subnetResolution.subnetId,
-          source: subnetResolution.source,
-          created: subnetResolution.created,
-          vnet_id: subnetResolution.vnetId,
-          resource_group: subnetResolution.resourceGroup,
-          region: subnetResolution.region,
-          started_at: subnetResolution.startedAt,
-          resolved_at: subnetResolution.resolvedAt,
-          vnet_cidr: networkDefaults.vnetCidr,
-          subnet_cidr: networkDefaults.subnetCidr,
-        },
-      );
-
-      assertVmProvisioningReady(azure);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Resource provider not configured";
       const setting = e instanceof ProviderConfigError ? e.setting : "Resource Providers";
       const suggestion = e instanceof ProviderConfigError ? e.suggestion : undefined;
-      const missingFields = resolvedRuntime ? vmProvisioningGaps(resolvedRuntime).map((g) => g.field) : [];
       await trace.failed(SOURCE, "resource-provider", message, { setting });
       await notifyConfigIssue(service, {
-        provider: "azure",
-        code: "ResourceProviderNotConfigured",
-        setting,
-        message,
-        suggestion,
+        provider: "azure", code: "ResourceProviderNotConfigured", setting, message, suggestion,
         context: "lab provisioning",
       });
       return new Response(
         JSON.stringify({
-          error: message, setting, suggestion, missing_fields: missingFields,
+          error: message, setting, suggestion, missing_fields: [],
           correlation_id: correlationId, stage: "resource-provider",
         }),
         { status: 400, headers: traceHeaders },
@@ -700,8 +651,8 @@ Deno.serve(async (req) => {
       subscription_id: azure.subscriptionId,
       resource_group: azure.resourceGroup,
       subnet_id: azure.subnetId,
-      subnet_source: subnetResolution?.source ?? "configured",
     });
+
 
     // Preflight: confirm the subscription exists and the service principal can
     // reach it before we create any DB row or Azure resource.
