@@ -13,6 +13,8 @@ import {
 import {
   gatewaySourceCidrs, healLabNetwork, labPortRules, validateLabNetwork,
 } from "../_shared/cloud-providers/aws-network-guard.ts";
+import { runLabProbes } from "../_shared/cloud-providers/aws-probe.ts";
+import { evaluateFailover } from "../_shared/cloud-providers/aws-failover.ts";
 
 Deno.serve(async (req) => {
   const corsHeaders = corsHeadersFor(req);
@@ -61,6 +63,24 @@ Deno.serve(async (req) => {
 
     const instanceType = resolveInstanceType(template.vm_size, runtime);
 
+    // Live TCP probes: the gateway itself, plus the lab ports on an existing
+    // instance when the caller passes one (re-checking a running session).
+    const probes = await runLabProbes({
+      admin,
+      ports,
+      targetHost: body.target_host ? String(body.target_host) : null,
+    });
+
+    // Cross-region failover posture (skippable — it costs a few extra AWS calls).
+    const failover = body.include_failover === false
+      ? null
+      : await evaluateFailover({
+        runtime,
+        primaryRegion: region,
+        instanceType,
+        candidateRegions: Array.isArray(body.failover_regions) ? body.failover_regions.map(String) : null,
+      });
+
     return jsonResponse({
       provider: "aws",
       supported: true,
@@ -68,6 +88,8 @@ Deno.serve(async (req) => {
       provider_name: runtime.displayName,
       network,
       report,
+      probes,
+      failover,
       healed,
       pricing: {
         instance_type: instanceType,

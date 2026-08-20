@@ -9,6 +9,12 @@ import {
   normalizeAwsRegion, resolveAwsRuntime,
 } from "../_shared/cloud-providers/aws-runtime.ts";
 import {
+  gatewaySourceCidrs, healLabNetwork, labPortRules, planSecurityGroupRules, applySecurityGroupRules,
+  validateLabNetwork,
+} from "../_shared/cloud-providers/aws-network-guard.ts";
+import { runLabProbes } from "../_shared/cloud-providers/aws-probe.ts";
+import { evaluateFailover } from "../_shared/cloud-providers/aws-failover.ts";
+import {
   applySecurityGroupRules, gatewaySourceCidrs, healLabNetwork, labPortRules, planSecurityGroupRules,
   validateLabNetwork,
 } from "../_shared/cloud-providers/aws-network-guard.ts";
@@ -102,6 +108,29 @@ Deno.serve(async (req) => {
         return jsonResponse({ region, network, report, healed });
       }
 
+
+      case "probe": {
+        const ports = labPortRules({ protocol: body.protocol, osImage: body.os_image });
+        return jsonResponse({
+          region,
+          probes: await runLabProbes({
+            admin,
+            ports,
+            targetHost: body.target_host ? String(body.target_host) : null,
+          }),
+        });
+      }
+
+      case "failover":
+        return jsonResponse({
+          region,
+          failover: await evaluateFailover({
+            runtime,
+            primaryRegion: region,
+            instanceType: resolveInstanceType(body.instance_type ?? body.vm_size, runtime),
+            candidateRegions: Array.isArray(body.failover_regions) ? body.failover_regions.map(String) : null,
+          }),
+        });
 
       case "overview":
       default: {
