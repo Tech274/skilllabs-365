@@ -159,8 +159,15 @@ export default function LabSession() {
 
   // Check for vm_id param to create a real Guacamole session
   const vmId = searchParams.get("vm_id");
+  // Opened right after a Start: keep retrying the connection until it succeeds.
+  const awaitReady = searchParams.get("await_ready") === "1";
   // The route param is the lab template this session belongs to.
   const labTemplateId = sessionId ?? null;
+
+  useEffect(() => {
+    if (awaitReady) setAutoRetryUntil(Date.now() + AUTO_RETRY_WINDOW_MS);
+  }, [awaitReady]);
+
 
   // Live session health (connected / reconnecting / idle / ended)
   const health = useSessionHealth(vmId);
