@@ -27,7 +27,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 import { GuacDiagnostics, type BlockReason } from "@/components/GuacDiagnostics";
-import { readFunctionError } from "@/lib/function-error";
+import { readFunctionError, readFunctionErrorPayload, formatFunctionError, type EdgeFunctionErrorBody } from "@/lib/function-error";
 import { GuacSessionTimeline, type GuacLaunchStep } from "@/components/GuacSessionTimeline";
 import { AwsInstanceInsights } from "@/components/AwsInstanceInsights";
 import { SessionCostReport } from "@/components/SessionCostReport";
@@ -39,7 +39,10 @@ import {
   TerminalInputDebugPanel,
   type CaptureMode,
   type FocusEvent as TerminalFocusEvent,
+  type KeyTraceEntry,
+  type PhaseTransition,
 } from "@/components/TerminalInputDebugPanel";
+
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
 
