@@ -54,6 +54,30 @@ interface SubnetReadiness {
   checkedAt: string;
 }
 
+interface SubscriptionStatus {
+  ok: boolean;
+  state: string | null;
+  subscriptionId: string;
+  displayName: string | null;
+  code: string | null;
+  message: string;
+  setting: string | null;
+  suggestion: string | null;
+  checkedAt: string;
+}
+
+interface DryRunReport {
+  ok: boolean;
+  summary: string;
+  region: string;
+  subscription: { ok: boolean; state?: unknown; message: string };
+  subnet: { subnetId: string; source: string; reuseReason: string } | null;
+  networkPolicy: { nsgId: string | null; routeTableId: string | null; warnings: string[] } | null;
+  blockers: { field: string; message: string; suggestion: string }[];
+  warnings: string[];
+  finishedAt: string;
+}
+
 
 interface AwsNetworkData {
   region: string;
