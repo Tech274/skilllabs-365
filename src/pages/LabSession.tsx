@@ -35,6 +35,11 @@ import { SessionHealthBadge, useSessionHealth, type SessionHealthSnapshot } from
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { SessionAuditTrail } from "@/components/SessionAuditTrail";
+import {
+  TerminalInputDebugPanel,
+  type CaptureMode,
+  type FocusEvent as TerminalFocusEvent,
+} from "@/components/TerminalInputDebugPanel";
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
 
