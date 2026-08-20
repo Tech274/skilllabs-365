@@ -114,6 +114,9 @@ export default function LabSession() {
 
   const [dbSessionId, setDbSessionId] = useState<string | null>(null);
   const [iframeLoadFailed, setIframeLoadFailed] = useState(false);
+  // True while the remote display iframe holds focus — Guacamole only receives
+  // keystrokes then, so we surface a hint whenever it does not.
+  const [keyboardActive, setKeyboardActive] = useState(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [autoNewTab, setAutoNewTab] = useState(false);
   const [prefUserId, setPrefUserId] = useState<string | null>(null);
