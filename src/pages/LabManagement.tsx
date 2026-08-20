@@ -832,17 +832,36 @@ export default function LabManagement() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label>VM Size</Label>
+                  <Label>{form.provider === "aws" ? "Instance Type" : "VM Size"}</Label>
                   <Select value={form.vm_size} onValueChange={v => setForm({ ...form, vm_size: v })}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="Standard_B2s">B2s (2 vCPU, 4 GB)</SelectItem>
-                      <SelectItem value="Standard_B2ms">B2ms (2 vCPU, 8 GB)</SelectItem>
-                      <SelectItem value="Standard_B4ms">B4ms (4 vCPU, 16 GB)</SelectItem>
-                      <SelectItem value="Standard_D2s_v3">D2s v3 (2 vCPU, 8 GB)</SelectItem>
+                      {VM_SIZES[form.provider].map(o => (
+                        <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
+              </div>
+              <div className="space-y-2">
+                <Label>OS Image</Label>
+                <Select
+                  value={form.os_image}
+                  onValueChange={v => {
+                    const opt = OS_IMAGES[form.provider].find(o => o.value === v);
+                    setForm({ ...form, os_image: v, protocol: opt?.protocol ?? form.protocol });
+                  }}
+                >
+                  <SelectTrigger><SelectValue placeholder="Select an OS image" /></SelectTrigger>
+                  <SelectContent>
+                    {OS_IMAGES[form.provider].map(o => (
+                      <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                    ))}
+                    {!OS_IMAGES[form.provider].some(o => o.value === form.os_image) && form.os_image && (
+                      <SelectItem value={form.os_image}>{form.os_image}</SelectItem>
+                    )}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
@@ -859,9 +878,9 @@ export default function LabManagement() {
                 <Select value={form.region} onValueChange={v => setForm({ ...form, region: v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="All Regions">All Regions</SelectItem>
-                    <SelectItem value="East US">East US</SelectItem>
-                    <SelectItem value="Central India">Central India</SelectItem>
+                    {REGIONS[form.provider].map(o => (
+                      <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
