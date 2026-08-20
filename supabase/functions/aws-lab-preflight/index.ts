@@ -42,7 +42,9 @@ Deno.serve(async (req) => {
 
     const runtime = await resolveAwsRuntime(admin, template.provider_account_id);
     const region = normalizeAwsRegion(template.region) || runtime.region;
-    const network = await ensureAwsNetwork(runtime, region);
+    const network = await ensureAwsNetwork(runtime, region, {
+      instanceType: resolveInstanceType(template.vm_size, runtime),
+    });
     const ports = labPortRules({ protocol: template.protocol, osImage: template.os_image });
     const sourceCidrs = gatewaySourceCidrs(runtime);
 
