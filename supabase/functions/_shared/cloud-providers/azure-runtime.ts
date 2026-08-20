@@ -110,7 +110,8 @@ export function azureRuntimeFromAccount(account: ProviderAccount): AzureRuntime 
 /** Extra requirements that only VM provisioning needs. */
 export function vmProvisioningGaps(runtime: AzureRuntime): { field: string; label: string }[] {
   const gaps: { field: string; label: string }[] = [];
-  if (!runtime.subnetId) gaps.push({ field: "subnet_id", label: "Subnet ID (fully qualified ARM resource id)" });
+  // Subnet is optional: provisioning discovers or creates one when it is not set.
+
   if (runtime.authMode === "password" && !runtime.adminPassword) {
     gaps.push({ field: "vm_admin_password", label: "VM admin password" });
   }

@@ -233,7 +233,7 @@ export default function AdminResourceProviders() {
       if (!credSet("tenant_id")) errors.tenant_id = "Directory (tenant) ID is required.";
       if (!credSet("client_id")) errors.client_id = "Application (client) ID is required.";
       if (!credSet("client_secret")) errors.client_secret = "Client Secret Value is required.";
-      if (!cfg.subnet_id?.trim()) errors.subnet_id = "Subnet ID is required before labs can launch. Use “Load subnets”.";
+      // Subnet ID is optional — provisioning discovers or creates a subnet when it is blank.
       const mode = cfg.vm_auth_mode || "password";
       if (mode === "password" && !credSet("vm_admin_password")) {
         errors.vm_admin_password = "VM Admin Password is required for password auth mode.";
@@ -598,7 +598,8 @@ export default function AdminResourceProviders() {
 
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <Label className="text-xs">Subnet</Label>
+                        <Label className="text-xs">Subnet <span className="text-muted-foreground">(optional)</span></Label>
+
                         <Button size="sm" variant="outline" className="h-7 gap-1 text-[11px]" onClick={loadSubnets} disabled={loadingSubnets}>
                           {loadingSubnets ? <Loader2 className="h-3 w-3 animate-spin" /> : <PlugZap className="h-3 w-3" />}
                           Load subnets
@@ -622,7 +623,12 @@ export default function AdminResourceProviders() {
                         placeholder="/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Network/virtualNetworks/<vnet>/subnets/<subnet>"
                         onChange={(e) => setForm({ ...form, config: { ...form.config, subnet_id: e.target.value } })}
                       />
+                      <p className="text-[11px] text-muted-foreground">
+                        Leave blank to let provisioning discover an existing subnet or create one using the
+                        network defaults in Admin → Settings.
+                      </p>
                       {formErrors.subnet_id && <p className="text-[11px] text-destructive">{formErrors.subnet_id}</p>}
+
                     </div>
                   </>
                 )}
