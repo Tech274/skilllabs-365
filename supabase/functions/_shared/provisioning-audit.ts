@@ -4,7 +4,7 @@
 // Guacamole connect, cancellation, cleanup) is written to
 // public.provisioning_events with a correlation id so the UI can stream a live
 // timeline and support can correlate a user report with function logs.
-import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.58.0";
 
 export type StepStatus = "running" | "success" | "failed" | "skipped";
 
