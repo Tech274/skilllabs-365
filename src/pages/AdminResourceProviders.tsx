@@ -149,6 +149,10 @@ export default function AdminResourceProviders() {
   const [subnetReadiness, setSubnetReadiness] = useState<SubnetReadiness | null>(null);
 
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [subStatus, setSubStatus] = useState<Record<string, SubscriptionStatus>>({});
+  const [subBusyId, setSubBusyId] = useState<string | null>(null);
+  const [dryRuns, setDryRuns] = useState<Record<string, DryRunReport>>({});
+  const [dryRunBusyId, setDryRunBusyId] = useState<string | null>(null);
 
   const call = async (payload: Record<string, unknown>) => {
     const { data, error } = await supabase.functions.invoke("cloud-provider-accounts", { body: payload });
