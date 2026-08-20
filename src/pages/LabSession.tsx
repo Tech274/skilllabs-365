@@ -122,6 +122,14 @@ export default function LabSession() {
   // True while the remote display iframe holds focus — Guacamole only receives
   // keystrokes then, so we surface a hint whenever it does not.
   const [keyboardActive, setKeyboardActive] = useState(false);
+  // Keyboard input diagnostics: capture mode, focus-loss history, recaptures.
+  const [captureMode, setCaptureMode] = useState<CaptureMode>(
+    () => (localStorage.getItem("guac.captureMode") as CaptureMode) || "click",
+  );
+  const [showInputDebug, setShowInputDebug] = useState(false);
+  const [focusEvents, setFocusEvents] = useState<TerminalFocusEvent[]>([]);
+  const [recaptureAttempts, setRecaptureAttempts] = useState(0);
+  const focusStateRef = useRef(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [autoNewTab, setAutoNewTab] = useState(false);
   const [prefUserId, setPrefUserId] = useState<string | null>(null);
