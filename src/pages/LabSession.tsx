@@ -288,9 +288,17 @@ export default function LabSession() {
             toast({ title: "Session restored", description: "Reconnected to your existing lab session." });
           } catch {
             clearPersistedSession(vmId);
-            createGuacSession(vmId);
+            if (!awaitReady) createGuacSession(vmId);
           }
         })();
+        return;
+      }
+      if (awaitReady) {
+        // The lab was just launched/started: the VM is still provisioning, so
+        // connecting now always fails. Let the auto-reconnect loop poll until
+        // it reports running with a reachable address.
+        setConnectionState("connecting");
+        pushStep("Waiting for VM", "running", "Waiting for the lab to finish provisioning...");
         return;
       }
       createGuacSession(vmId);
@@ -299,7 +307,8 @@ export default function LabSession() {
       const timer = setTimeout(() => setConnectionState("connected"), 2500);
       return () => clearTimeout(timer);
     }
-  }, [vmId, createGuacSession]);
+  }, [vmId, createGuacSession, awaitReady, pushStep]);
+
   /** Append an entry to the on-screen focus activity log (newest first). */
   const logFocusEvent = useCallback((label: string, detail?: string | null) => {
     setFocusEvents((prev) => [
@@ -483,7 +492,7 @@ export default function LabSession() {
       pushStep("Checking VM status", "running");
       const { data: vmRow, error: vmErr } = await supabase
         .from("virtual_machines")
-        .select("status, private_ip")
+        .select("status, private_ip, public_ip, provider")
         .eq("id", vmId)
         .maybeSingle();
       if (vmErr) {
@@ -491,10 +500,22 @@ export default function LabSession() {
       } else if (!vmRow) {
         pushStep("Checking VM status", "failed", "VM record not found — it may have been terminated.");
       } else {
-        pushStep("Checking VM status", "success", `Status: ${vmRow.status}${vmRow.private_ip ? ` · ${vmRow.private_ip}` : ""}`);
-        if (!["running", "idle", "starting"].includes(vmRow.status)) {
-          setConnectionState("error");
+        const address = vmRow.provider === "aws" ? vmRow.public_ip : vmRow.private_ip;
+        pushStep("Checking VM status", "success", `Status: ${vmRow.status}${address ? ` · ${address}` : ""}`);
+        const ready = ["running", "ready", "active", "idle"].includes(String(vmRow.status ?? "").toLowerCase()) && !!address;
+        if (!ready) {
+          // Provisioning/starting is expected right after a launch — keep the
+          // auto-retry loop armed instead of failing the whole page.
+          const transient = ["provisioning", "creating", "pending", "starting", "booting", "queued"]
+            .includes(String(vmRow.status ?? "").toLowerCase());
+          pushStep("Waiting for VM", transient ? "running" : "failed",
+            `VM is "${vmRow.status}"${address ? "" : " and has no reachable address yet"}.`);
           setRetrying(false);
+          if (transient || autoRetryUntil) {
+            setConnectionState("connecting");
+            return;
+          }
+          setConnectionState("error");
           toast({
             title: "VM is not ready",
             description: `The VM is currently "${vmRow.status}". Wait for it to reach running before reconnecting.`,
@@ -503,6 +524,7 @@ export default function LabSession() {
           return;
         }
       }
+
     }
 
     try {
