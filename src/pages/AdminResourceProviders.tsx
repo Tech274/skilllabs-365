@@ -41,6 +41,20 @@ interface ProviderAccount {
 
 interface SubnetOption { id: string; label: string }
 
+interface SubnetReadiness {
+  plan: "configured" | "discovered" | "create";
+  subnetId: string | null;
+  discoveredSubnetId: string | null;
+  vnetCount: number;
+  resourceGroup: string;
+  region: string | null;
+  permissions: { read: boolean; write: boolean; join: boolean; resourceGroupWrite: boolean };
+  issues: { field: string; message: string; suggestion: string }[];
+  ok: boolean;
+  checkedAt: string;
+}
+
+
 interface AwsNetworkData {
   region: string;
   vpcs: { vpc_id: string; cidr: string; is_default: boolean; name: string | null }[];
