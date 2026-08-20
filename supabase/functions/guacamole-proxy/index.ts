@@ -386,7 +386,7 @@ Deno.serve(async (req) => {
             iframe_url: `${publicBase}/#/client/${encodeURIComponent(reusedClientId)}?token=${scoped.token}`,
             gateway_base: publicBase,
             protocol: (labTemplateProtocol(vm) === "ssh" ? "SSH" : "RDP"),
-            vm_ip: vm.private_ip,
+            vm_ip: (vm.provider === "aws" ? (vm.public_ip || vm.private_ip) : vm.private_ip),
             reused_existing: true,
             correlation_id: correlationId,
           };
@@ -429,14 +429,31 @@ Deno.serve(async (req) => {
         if (labTemplate?.file_transfer_enabled) connParams["enable-drive"] = "true";
       }
 
-      // VM sign-in credentials belong to the Resource Provider account that created the VM.
-      const vmProvider = await resolveAzureRuntime(supabase, vm.provider_account_id ?? null);
-      const VM_ADMIN_USERNAME = vmProvider.adminUsername;
-      const VM_ADMIN_PASSWORD = vmProvider.adminPassword;
+      // VM sign-in credentials: AWS labs bootstrap a per-instance user at launch,
+      // Azure labs reuse the Resource Provider admin account.
+      let VM_ADMIN_USERNAME: string;
+      let VM_ADMIN_PASSWORD: string;
+      if (vm.provider === "aws") {
+        const { data: labCreds } = await supabase
+          .from("vm_access_credentials").select("username, password").eq("vm_id", vm.id).maybeSingle();
+        if (!labCreds?.username || !labCreds?.password) {
+          throw new Error("This AWS lab has no sign-in credentials recorded. Relaunch the lab to provision them.");
+        }
+        VM_ADMIN_USERNAME = labCreds.username;
+        VM_ADMIN_PASSWORD = labCreds.password;
+      } else {
+        const vmProvider = await resolveAzureRuntime(supabase, vm.provider_account_id ?? null);
+        VM_ADMIN_USERNAME = vmProvider.adminUsername;
+        VM_ADMIN_PASSWORD = vmProvider.adminPassword;
+      }
+
+      // AWS instances live outside the gateway's VPC, so the public IP is the
+      // only reachable address; Azure labs stay on the private network.
+      const targetHost = vm.provider === "aws" ? (vm.public_ip || vm.private_ip) : vm.private_ip;
 
       const connectionName = `session-${vm_id}-${Date.now()}`;
       const connectionId = await createGuacConnection(guacBaseUrl, adminToken, dataSource, {
-        name: connectionName, protocol, hostname: vm.private_ip, port,
+        name: connectionName, protocol, hostname: targetHost, port,
         username: VM_ADMIN_USERNAME, password: VM_ADMIN_PASSWORD, parameters: connParams,
       });
 
