@@ -413,6 +413,31 @@ export async function listVpcs(runtime: AwsRuntime, region?: string) {
   }));
 }
 
+/**
+ * Availability zones in `region` that actually offer `instanceType`.
+ * Older zones (e.g. us-east-1e) do not support modern families like t3/m6i, and EC2 only
+ * fails at RunInstances time — so we filter candidate subnets up front.
+ */
+export async function listInstanceTypeZones(
+  runtime: AwsRuntime,
+  region: string,
+  instanceType: string,
+): Promise<string[]> {
+  const p = new URLSearchParams();
+  applyFilters(p, [{ Name: "instance-type", Values: [instanceType] }]);
+  const params: Record<string, string> = { LocationType: "availability-zone" };
+  for (const [k, v] of p) params[k] = v;
+  try {
+    const res = await ec2(runtime, "DescribeInstanceTypeOfferings", params, region);
+    return items(res?.DescribeInstanceTypeOfferingsResponse?.instanceTypeOfferingSet)
+      .map((o) => String(o.location ?? ""))
+      .filter(Boolean);
+  } catch {
+    // Missing ec2:DescribeInstanceTypeOfferings permission → skip the filter rather than block.
+    return [];
+  }
+}
+
 export async function listSubnets(runtime: AwsRuntime, vpcId?: string, region?: string) {
   const params: Record<string, string> = {};
   if (vpcId) {
@@ -490,7 +515,7 @@ async function createLabSecurityGroup(runtime: AwsRuntime, vpcId: string, region
 export async function ensureAwsNetwork(
   runtime: AwsRuntime,
   region: string,
-  overrides?: { vpcId?: string; subnetId?: string; securityGroupId?: string },
+  overrides?: { vpcId?: string; subnetId?: string; securityGroupId?: string; instanceType?: string },
 ): Promise<AwsNetwork> {
   const guidance: string[] = [];
   const source: Record<string, string> = {};
@@ -516,6 +541,17 @@ export async function ensureAwsNetwork(
     assignsPublicIp = found.map_public_ip;
     source.subnet = "configured";
     source.vpc = "from-subnet";
+    if (overrides?.instanceType) {
+      const zones = await listInstanceTypeZones(runtime, region, overrides.instanceType);
+      if (zones.length && !zones.includes(found.availability_zone)) {
+        throw new AwsConfigError(
+          `Instance type ${overrides.instanceType} is not offered in ${found.availability_zone} (subnet ${subnetId}).`,
+          `Resource Providers → ${runtime.displayName}`,
+          `Pick a subnet in one of: ${zones.slice(0, 6).join(", ")}, or change the template's instance type.`,
+          ["subnet_id"],
+        );
+      }
+    }
   } else {
     if (!vpcId) {
       const vpcs = await listVpcs(runtime, region);
@@ -535,7 +571,28 @@ export async function ensureAwsNetwork(
       source.vpc = "configured";
     }
 
-    const subnets = (await listSubnets(runtime, vpcId, region)).filter((s) => s.available_ips > 0);
+    let subnets = (await listSubnets(runtime, vpcId, region)).filter((s) => s.available_ips > 0);
+    if (subnets.length && overrides?.instanceType) {
+      const zones = await listInstanceTypeZones(runtime, region, overrides.instanceType);
+      if (zones.length) {
+        const supported = subnets.filter((s) => zones.includes(s.availability_zone));
+        if (supported.length) {
+          if (supported.length !== subnets.length) {
+            guidance.push(
+              `Restricted subnet choice to zones offering ${overrides.instanceType}: ${zones.join(", ")}.`,
+            );
+          }
+          subnets = supported;
+        } else {
+          throw new AwsConfigError(
+            `No subnet in VPC ${vpcId} sits in an availability zone that offers ${overrides.instanceType} (${region}).`,
+            `Resource Providers → ${runtime.displayName}`,
+            `Create a subnet in one of: ${zones.slice(0, 6).join(", ")}, or choose a different instance type on the template.`,
+            ["subnet_id"],
+          );
+        }
+      }
+    }
     if (!subnets.length) {
       throw new AwsConfigError(
         `VPC ${vpcId} has no subnet with free IP addresses in ${region}.`,

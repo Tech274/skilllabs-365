@@ -1727,6 +1727,35 @@ export type Database = {
           },
         ]
       }
+      vm_access_credentials: {
+        Row: {
+          created_at: string
+          password: string
+          username: string
+          vm_id: string
+        }
+        Insert: {
+          created_at?: string
+          password: string
+          username: string
+          vm_id: string
+        }
+        Update: {
+          created_at?: string
+          password?: string
+          username?: string
+          vm_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "vm_access_credentials_vm_id_fkey"
+            columns: ["vm_id"]
+            isOneToOne: true
+            referencedRelation: "virtual_machines"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
