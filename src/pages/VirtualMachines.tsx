@@ -229,9 +229,15 @@ export default function VirtualMachines() {
     const ok = await startOne(vm);
     toast(
       ok
-        ? { title: "VM Starting", description: `VM ${vmId.slice(0, 8)}… is powering on.` }
+        ? {
+            title: "VM Starting",
+            description: vm.lab_template_id
+              ? `VM ${vmId.slice(0, 8)}… is powering on. Use “Connect when ready” to auto-retry the session until it comes up.`
+              : `VM ${vmId.slice(0, 8)}… is powering on.`,
+          }
         : { title: "Failed to start VM", description: "See the start progress panel for details.", variant: "destructive" },
     );
+
     setActionLoading(null);
     fetchVMs();
   };
