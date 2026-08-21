@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   ArrowLeft, Trash2, Archive, CheckCircle2, Plus, Clock, CreditCard,
-  Calendar, Cloud, Layers, Users as UsersIcon, BarChart3, UserPlus, X,
+  Calendar, Cloud, Layers, Users as UsersIcon, BarChart3, UserPlus, X, KeyRound,
 } from "lucide-react";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
@@ -23,7 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import {
-  PROVIDER_META, TEMPLATE_STATUS_STYLE, SESSION_STATUS_STYLE, formatDuration, formatCredit,
+  PROVIDER_META, TEMPLATE_STATUS_STYLE, SESSION_STATUS_STYLE, formatDuration, formatCredit, bindingFieldsFor,
   type AccessTemplate, type TemplateBatch, type TemplateWorkspaceBatch, type CloudProvider,
   type AccessSession, type TemplateAssignment,
 } from "@/lib/cloud-access";
@@ -38,6 +38,8 @@ export default function AccessTemplateDetail() {
   const navigate = useNavigate();
 
   const [tpl, setTpl] = useState<AccessTemplate | null>(null);
+  const [binding, setBinding] = useState<Record<string, string>>({});
+  const [savingBinding, setSavingBinding] = useState(false);
   const [loading, setLoading] = useState(true);
   const [batches, setBatches] = useState<TemplateBatch[]>([]);
   const [wsBatches, setWsBatches] = useState<TemplateWorkspaceBatch[]>([]);
@@ -81,6 +83,12 @@ export default function AccessTemplateDetail() {
 
   useEffect(() => { fetchAll(); }, [id]);
 
+  useEffect(() => {
+    if (!tpl) return;
+    const cfg = (tpl.provider_config ?? {}) as Record<string, unknown>;
+    setBinding(Object.fromEntries(Object.entries(cfg).map(([k, v]) => [k, String(v ?? "")])));
+  }, [tpl]);
+
   const meta = tpl ? PROVIDER_META[tpl.provider as CloudProvider] : null;
 
   const updateStatus = async (status: "draft" | "published" | "archived") => {
@@ -103,6 +111,19 @@ export default function AccessTemplateDetail() {
   const toggleField = async (field: "self_enroll" | "refresh_allowed", value: boolean) => {
     if (!id) return;
     await supabase.from("access_templates").update({ [field]: value }).eq("id", id);
+    fetchAll();
+  };
+
+  const saveBinding = async () => {
+    if (!id || !tpl) return;
+    setSavingBinding(true);
+    const provider_config = Object.fromEntries(
+      Object.entries(binding).filter(([, v]) => v && v.trim()),
+    );
+    const { error } = await supabase.from("access_templates").update({ provider_config }).eq("id", id);
+    setSavingBinding(false);
+    if (error) return toast({ title: "Failed to save binding", description: error.message, variant: "destructive" });
+    toast({ title: "Access binding saved" });
     fetchAll();
   };
 
@@ -285,8 +306,41 @@ export default function AccessTemplateDetail() {
             <TabsTrigger value="batch">Batch ({batches.length})</TabsTrigger>
             <TabsTrigger value="assignments">Assignments ({assignments.length})</TabsTrigger>
             <TabsTrigger value="workspace">Workspace Batch ({wsBatches.length})</TabsTrigger>
+            <TabsTrigger value="binding"><KeyRound className="h-3.5 w-3.5 mr-1" />Access Binding</TabsTrigger>
             <TabsTrigger value="reports"><BarChart3 className="h-3.5 w-3.5 mr-1" />Reports</TabsTrigger>
           </TabsList>
+
+          {/* ACCESS BINDING TAB */}
+          <TabsContent value="binding" className="mt-4">
+            <div className="rounded-xl border border-border bg-card p-5 space-y-4 max-w-2xl">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">
+                  {meta.label} access binding
+                </h3>
+                <p className="text-xs text-muted-foreground mt-1">
+                  The platform orchestrates every session: it authenticates to {meta.label} with the linked resource
+                  provider account, issues time-boxed credentials scoped by these settings, and revokes them when the
+                  session ends. Blank fields inherit the resource provider account defaults.
+                </p>
+              </div>
+              {bindingFieldsFor(tpl.provider).map((f) => (
+                <div key={f.key} className="space-y-1">
+                  <Label className="text-xs">{f.label}</Label>
+                  <Input
+                    value={binding[f.key] ?? ""}
+                    placeholder={f.placeholder}
+                    onChange={(e) => setBinding((b) => ({ ...b, [f.key]: e.target.value }))}
+                  />
+                  {f.hint && <p className="text-[11px] text-muted-foreground">{f.hint}</p>}
+                </div>
+              ))}
+              <div className="flex justify-end">
+                <Button onClick={saveBinding} disabled={savingBinding}>
+                  {savingBinding ? "Saving..." : "Save binding"}
+                </Button>
+              </div>
+            </div>
+          </TabsContent>
 
           {/* BATCH TAB */}
           <TabsContent value="batch" className="mt-4">

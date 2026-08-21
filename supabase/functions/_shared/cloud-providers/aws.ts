@@ -217,8 +217,15 @@ export async function createSession(ctx: CreateCtx): Promise<Result> {
     scope: {
       role_arn: roleArn,
       destination,
+      region: ctx.region || "us-east-1",
       expires_at: creds.Expiration,
+      // Programmatic auth details for CLI/SDK use — expire with the session.
+      access_key_id: creds.AccessKeyId,
+      secret_access_key: creds.SecretAccessKey,
+      session_token: creds.SessionToken,
+      cli_hint: `export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… AWS_SESSION_TOKEN=… AWS_DEFAULT_REGION=${ctx.region || "us-east-1"}`,
     },
+
   };
 }
 

@@ -31,6 +31,7 @@ async function logEvent(supabase: any, session_id: string, event_type: string, a
 
 interface DispatchCtx {
   userId: string;
+  userEmail?: string | null;
   templateConfig: Record<string, unknown>;
   region: string | null;
   durationMinutes: number;
@@ -57,11 +58,14 @@ async function loadProviderExtras(
     accountConfig: account?.config ?? null,
     accountId: account?.id ?? null,
   };
-  if (provider === "azure") {
+  if (provider === "azure" || provider === "gcp") {
     const { data: profile } = await supabase
-      .from("profiles").select("azure_object_id").eq("user_id", userId).maybeSingle();
-    extras.azureObjectId = profile?.azure_object_id ?? null;
-    extras.azureDefaults = account?.config ?? null;
+      .from("profiles").select("azure_object_id, email").eq("user_id", userId).maybeSingle();
+    extras.userEmail = profile?.email ?? null;
+    if (provider === "azure") {
+      extras.azureObjectId = profile?.azure_object_id ?? null;
+      extras.azureDefaults = account?.config ?? null;
+    }
   }
   return extras;
 }
@@ -69,15 +73,18 @@ async function loadProviderExtras(
 async function dispatchCreate(provider: Provider, ctx: DispatchCtx): Promise<ProviderResult> {
   if (provider === "aws") return awsCreate(ctx);
   if (provider === "azure") return azureCreate(ctx);
-  return gcpCreate(ctx);
+  if (provider === "gcp") return gcpCreate(ctx);
+  throw new Error(`Provider "${provider}" is not supported yet. Supported providers: AWS, Azure, GCP.`);
 }
 
 async function dispatchRevoke(provider: Provider, ref: string | null, credentials?: Record<string, string> | null): Promise<void> {
   if (!ref) return;
   if (provider === "aws") return awsRevoke(ref);
   if (provider === "azure") return azureRevoke(ref, credentials as any);
-  return gcpRevoke(ref);
+  if (provider === "gcp") return gcpRevoke(ref, credentials as any);
+  return;
 }
+
 
 Deno.serve(async (req) => {
   const corsHeaders = corsHeadersFor(req);

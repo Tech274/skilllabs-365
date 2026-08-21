@@ -30,8 +30,9 @@ export const PROVIDER_META: Record<CloudProvider, { label: string; color: string
     color: "text-emerald-400",
     bg: "bg-emerald-500/10 border-emerald-500/30",
     tagline: "Google Cloud Platform",
-    implemented: false,
+    implemented: true,
   },
+
   oci: {
     label: "OCI",
     color: "text-red-400",
@@ -107,4 +108,32 @@ export function formatCredit(value: number | null | undefined): string {
   const n = Number(value || 0);
   if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
   return n.toString();
+}
+
+/**
+ * Provider-specific "access binding" fields stored on access_templates.provider_config.
+ * These tell the orchestrator what to hand out when a learner generates a session:
+ * which role/scope to assume, and where to land them in the cloud console.
+ * Anything left blank falls back to the linked Resource Provider account defaults.
+ */
+export const ACCESS_BINDING_FIELDS: Record<string, { key: string; label: string; placeholder?: string; hint?: string }[]> = {
+  aws: [
+    { key: "role_arn", label: "Role ARN", placeholder: "arn:aws:iam::123456789012:role/LabAccess", hint: "Assumed via STS; the console link and CLI keys inherit this role." },
+    { key: "external_id", label: "External ID (optional)" },
+    { key: "session_policy", label: "Inline session policy JSON (optional)", hint: "Further restricts the assumed role for this template." },
+  ],
+  azure: [
+    { key: "subscription_id", label: "Subscription ID", placeholder: "00000000-0000-0000-0000-000000000000" },
+    { key: "resource_group", label: "Resource group (optional)", hint: "Narrows the RBAC assignment scope." },
+    { key: "role_definition_id", label: "Role definition ID (optional)", placeholder: "Reader by default" },
+  ],
+  gcp: [
+    { key: "project_id", label: "Project ID" },
+    { key: "lab_service_account", label: "Lab service account (optional)", placeholder: "lab-runner@project.iam.gserviceaccount.com", hint: "Impersonated to mint a short-lived access token." },
+    { key: "user_role", label: "Learner IAM role (optional)", placeholder: "roles/viewer", hint: "Granted to the learner's email with an expiry condition." },
+  ],
+};
+
+export function bindingFieldsFor(provider: string) {
+  return ACCESS_BINDING_FIELDS[provider] ?? [];
 }

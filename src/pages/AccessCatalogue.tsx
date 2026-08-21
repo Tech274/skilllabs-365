@@ -15,9 +15,10 @@ import { Switch } from "@/components/ui/switch";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import {
-  PROVIDER_META, TEMPLATE_STATUS_STYLE, formatDuration, formatCredit,
+  PROVIDER_META, TEMPLATE_STATUS_STYLE, formatDuration, formatCredit, bindingFieldsFor,
   type AccessTemplate, type CloudProvider,
 } from "@/lib/cloud-access";
+
 
 interface TemplateWithCounts extends AccessTemplate {
   batch_count?: number;
@@ -35,7 +36,9 @@ const emptyDraft = {
   region: "us-east-1",
   self_enroll: false,
   refresh_allowed: true,
+  provider_config: {} as Record<string, string>,
 };
+
 
 export default function AccessCatalogue() {
   const navigate = useNavigate();
@@ -104,11 +107,15 @@ export default function AccessCatalogue() {
     }
     setSaving(true);
     const { data: { user } } = await supabase.auth.getUser();
+    const provider_config = Object.fromEntries(
+      Object.entries(draft.provider_config).filter(([, v]) => v && v.trim()),
+    );
     const { data, error } = await supabase
       .from("access_templates")
-      .insert({ ...draft, created_by: user?.id })
+      .insert({ ...draft, provider_config, created_by: user?.id })
       .select()
       .single();
+
     setSaving(false);
     if (error) {
       toast({ title: "Failed to create", description: error.message, variant: "destructive" });
@@ -237,7 +244,7 @@ export default function AccessCatalogue() {
         )}
 
         <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-          <DialogContent className="max-w-lg">
+          <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>New Access Template</DialogTitle>
             </DialogHeader>
@@ -253,12 +260,15 @@ export default function AccessCatalogue() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <Label>Provider</Label>
-                  <Select value={draft.provider} onValueChange={(v) => setDraft({ ...draft, provider: v as CloudProvider })}>
+                  <Select
+                    value={draft.provider}
+                    onValueChange={(v) => setDraft({ ...draft, provider: v as CloudProvider, provider_config: {} })}
+                  >
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="aws">AWS</SelectItem>
                       <SelectItem value="azure">Azure</SelectItem>
-                      <SelectItem value="gcp">GCP (coming soon)</SelectItem>
+                      <SelectItem value="gcp">GCP</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -279,6 +289,32 @@ export default function AccessCatalogue() {
                   <Input type="number" min={0} step="0.01" value={draft.credit_limit} onChange={(e) => setDraft({ ...draft, credit_limit: Number(e.target.value) })} />
                 </div>
               </div>
+
+              <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-3">
+                <div>
+                  <Label className="text-xs uppercase tracking-wider text-muted-foreground">
+                    {PROVIDER_META[draft.provider].label} access binding
+                  </Label>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    What the platform hands out when a learner starts a session. Leave blank to inherit the
+                    resource provider account defaults.
+                  </p>
+                </div>
+                {bindingFieldsFor(draft.provider).map((f) => (
+                  <div key={f.key}>
+                    <Label className="text-xs">{f.label}</Label>
+                    <Input
+                      value={draft.provider_config[f.key] ?? ""}
+                      placeholder={f.placeholder}
+                      onChange={(e) =>
+                        setDraft({ ...draft, provider_config: { ...draft.provider_config, [f.key]: e.target.value } })
+                      }
+                    />
+                    {f.hint && <p className="text-[11px] text-muted-foreground mt-1">{f.hint}</p>}
+                  </div>
+                ))}
+              </div>
+
               <div className="flex items-center justify-between pt-1">
                 <Label className="text-xs">Allow self-enrollment</Label>
                 <Switch checked={draft.self_enroll} onCheckedChange={(v) => setDraft({ ...draft, self_enroll: v })} />

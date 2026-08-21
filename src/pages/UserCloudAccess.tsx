@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   Cloud, Clock, CreditCard, Calendar, ArrowLeft, Loader2, ExternalLink,
-  RefreshCw, AlertCircle, CheckCircle2, Copy, KeyRound, LogOut, Timer,
+  RefreshCw, AlertCircle, CheckCircle2, Copy, KeyRound, LogOut, Timer, Eye, EyeOff,
 } from "lucide-react";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
@@ -240,11 +240,18 @@ function TemplateView({ id }: { id: string }) {
                 {Object.entries((session.scope ?? {}) as Record<string, unknown>)
                   .filter(([, v]) => typeof v === "string" || typeof v === "number")
                   .map(([k, v]) => (
-                    <CopyRow key={k} label={k.replace(/_/g, " ")} value={String(v)} />
+                    <CopyRow
+                      key={k}
+                      label={k.replace(/_/g, " ")}
+                      value={String(v)}
+                      secret={SECRET_KEYS.includes(k)}
+                    />
                   ))}
                 <p className="pt-1 text-[11px] text-muted-foreground">
-                  These credentials are temporary and stop working when the timer reaches zero.
+                  These credentials are issued and governed by the platform for this session only — they are revoked
+                  automatically when the timer reaches zero or you end the session.
                 </p>
+
               </div>
             )}
 
@@ -289,12 +296,21 @@ function TemplateView({ id }: { id: string }) {
   );
 }
 
-function CopyRow({ label, value }: { label: string; value: string }) {
+const SECRET_KEYS = ["secret_access_key", "session_token", "access_token", "password"];
+
+function CopyRow({ label, value, secret = false }: { label: string; value: string; secret?: boolean }) {
+  const [revealed, setRevealed] = useState(false);
   if (!value) return null;
+  const shown = secret && !revealed ? "•".repeat(Math.min(value.length, 40)) : value;
   return (
     <div className="flex items-center gap-2">
       <span className="w-32 shrink-0 text-[11px] uppercase tracking-wider text-muted-foreground">{label}</span>
-      <code className="flex-1 truncate rounded bg-muted/40 px-2 py-1 font-mono text-[11px]">{value}</code>
+      <code className="flex-1 truncate rounded bg-muted/40 px-2 py-1 font-mono text-[11px]">{shown}</code>
+      {secret && (
+        <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => setRevealed((r) => !r)}>
+          {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+        </Button>
+      )}
       <Button
         size="icon"
         variant="ghost"
@@ -309,6 +325,7 @@ function CopyRow({ label, value }: { label: string; value: string }) {
     </div>
   );
 }
+
 
 function Stat({ icon: Icon, label, value }: { icon: typeof Clock; label: string; value: string }) {
   return (
