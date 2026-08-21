@@ -156,6 +156,11 @@ export default function AdminResourceProviders() {
 
   const [testingId, setTestingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProviderAccount | null>(null);
+  const [deps, setDeps] = useState<DependencyReport | null>(null);
+  const [depsLoading, setDepsLoading] = useState(false);
+  const [reassignTo, setReassignTo] = useState<string>("__detach__");
+  const [reassignBusy, setReassignBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [subnets, setSubnets] = useState<SubnetOption[]>([]);
   const [loadingSubnets, setLoadingSubnets] = useState(false);
   const [checkingSubnet, setCheckingSubnet] = useState(false);
