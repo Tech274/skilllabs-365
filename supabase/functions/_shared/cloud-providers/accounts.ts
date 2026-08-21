@@ -166,7 +166,32 @@ export async function testAccount(account: {
 
     }
 
+    if (provider === "gcp") {
+      const { parseServiceAccount, getServiceAccountToken } = await import("./gcp.ts");
+      const sa = parseServiceAccount(credentials);
+      const token = await getServiceAccountToken(sa);
+      const projectId = String(config.project_id || sa.project_id || "");
+      if (!projectId) {
+        return { ok: true, message: `Service account ${sa.client_email} authenticated. Add a Project ID to validate access scope.` };
+      }
+      const projRes = await fetch(
+        `https://cloudresourcemanager.googleapis.com/v1/projects/${encodeURIComponent(projectId)}`,
+        { headers: { authorization: `Bearer ${token}` } },
+      );
+      const projTxt = await projRes.text();
+      if (!projRes.ok) {
+        return { ok: false, message: `Project check failed (${projRes.status}): ${projTxt.slice(0, 300)}` };
+      }
+      const proj = JSON.parse(projTxt);
+      return {
+        ok: true,
+        message: `Connected to "${proj.name ?? projectId}" (${proj.lifecycleState ?? "unknown state"}) as ${sa.client_email}.`,
+        details: { project_id: projectId, state: proj.lifecycleState, service_account: sa.client_email },
+      };
+    }
+
     return { ok: false, message: `Connection testing is not available for ${provider} yet.` };
+
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "Connection test failed" };
   }
