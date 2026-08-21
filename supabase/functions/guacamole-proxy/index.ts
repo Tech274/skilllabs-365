@@ -5,8 +5,76 @@ import { claimIdempotency, completeIdempotency, idempotencyKeyFrom, releaseIdemp
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
 import { azureFailurePhase, azureFailurePhaseLabel } from "../_shared/vm-state.ts";
 import { checkConnectivity } from "../_shared/connectivity-check.ts";
+import { azureStatusToVmStatus } from "../_shared/vm-state.ts";
+import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
+import { getAzureToken } from "../_shared/azure-preflight.ts";
+import {
+  awsStateToVmStatus, describeInstance, normalizeAwsRegion, resolveAwsRuntime,
+} from "../_shared/cloud-providers/aws-runtime.ts";
 
 const SOURCE = "guacamole-proxy";
+
+/**
+ * `virtual_machines.status` goes stale when a provisioning poll is missed, so a
+ * booted VM keeps reporting "provisioning" and connect attempts fail with a
+ * retryable compute error forever. Ask the cloud provider for the live state
+ * (and current addresses) and persist it before deciding to reject the connect.
+ */
+// deno-lint-ignore no-explicit-any
+async function reconcileVmState(vm: any): Promise<{ status: string; private_ip: string | null; public_ip: string | null } | null> {
+  const cloudId: string | null = vm?.azure_vm_id ?? null;
+  if (!cloudId) return null;
+  try {
+    const admin = serviceClient();
+    let next: { status: string; private_ip: string | null; public_ip: string | null } | null = null;
+
+    if (vm.provider === "aws") {
+      const runtime = await resolveAwsRuntime(admin, vm.provider_account_id);
+      const region = normalizeAwsRegion(vm.region) || runtime.region;
+      const instance = await describeInstance(runtime, cloudId, region);
+      next = instance
+        ? {
+          status: awsStateToVmStatus(instance.state),
+          private_ip: instance.privateIp ?? vm.private_ip ?? null,
+          public_ip: instance.publicIp ?? vm.public_ip ?? null,
+        }
+        : { status: "terminated", private_ip: vm.private_ip ?? null, public_ip: vm.public_ip ?? null };
+    } else {
+      const azure = await resolveAzureRuntime(admin, vm.provider_account_id);
+      const token = await getAzureToken(azure.tenantId, azure.clientId, azure.clientSecret);
+      const vmName = cloudId.split("/").pop()!;
+      const base = `https://management.azure.com/subscriptions/${azure.subscriptionId}/resourceGroups/${azure.resourceGroup}/providers`;
+      const ivRes = await fetch(`${base}/Microsoft.Compute/virtualMachines/${vmName}/instanceView?api-version=2024-03-01`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!ivRes.ok) return null;
+      const mapped = azureStatusToVmStatus((await ivRes.json()).statuses || []);
+      let privateIp = vm.private_ip ?? null;
+      if (mapped === "running") {
+        const nicRes = await fetch(`${base}/Microsoft.Network/networkInterfaces/${vmName}-nic?api-version=2024-03-01`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (nicRes.ok) {
+          const nic = await nicRes.json();
+          privateIp = nic?.properties?.ipConfigurations?.[0]?.properties?.privateIPAddress || privateIp;
+        }
+      }
+      next = { status: mapped, private_ip: privateIp, public_ip: vm.public_ip ?? null };
+    }
+
+    if (!next) return null;
+    if (next.status !== vm.status || next.private_ip !== vm.private_ip || next.public_ip !== vm.public_ip) {
+      await admin.from("virtual_machines").update({
+        status: next.status, private_ip: next.private_ip, public_ip: next.public_ip,
+      }).eq("id", vm.id);
+    }
+    return next;
+  } catch (e) {
+    console.error(`[guacamole-proxy][reconcile] ${e instanceof Error ? e.message : String(e)}`);
+    return null;
+  }
+}
+
 
 /** Protocol configured on the VM's lab template ("ssh" or "rdp"). */
 // deno-lint-ignore no-explicit-any
