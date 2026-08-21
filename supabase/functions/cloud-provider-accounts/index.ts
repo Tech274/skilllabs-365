@@ -44,6 +44,70 @@ function slugify(input: string) {
   return input.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 60);
 }
 
+const ACTIVE_VM_STATUSES = ["provisioning", "starting", "running", "idle", "stopped", "deallocated"];
+
+interface DependencyReport {
+  account_id: string;
+  lab_templates: { id: string; name: string; status: string | null }[];
+  access_templates: { id: string; name: string; status: string | null }[];
+  active_vms: { id: string; status: string; region: string | null; user_id: string | null; created_at: string }[];
+  active_sessions: { id: string; vm_id: string | null; status: string; user_id: string | null; started_at: string }[];
+  counts: Record<string, number>;
+  blocking: boolean;
+  summary: string;
+}
+
+// deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
+async function collectDependencies(admin: any, id: string): Promise<DependencyReport> {
+  const [labs, access, vms] = await Promise.all([
+    admin.from("lab_templates").select("id, name, status").eq("provider_account_id", id).order("name"),
+    admin.from("access_templates").select("id, name, status").eq("provider_account_id", id).order("name"),
+    admin.from("virtual_machines")
+      .select("id, status, region, user_id, created_at")
+      .eq("provider_account_id", id).in("status", ACTIVE_VM_STATUSES).order("created_at", { ascending: false }),
+  ]);
+
+  const activeVms = (vms.data ?? []) as DependencyReport["active_vms"];
+  let sessions: DependencyReport["active_sessions"] = [];
+  if (activeVms.length) {
+    const { data } = await admin
+      .from("sessions")
+      .select("id, vm_id, status, user_id, started_at")
+      .in("vm_id", activeVms.map((v) => v.id))
+      .is("ended_at", null)
+      .order("started_at", { ascending: false });
+    sessions = (data ?? []) as DependencyReport["active_sessions"];
+  }
+
+  const labRows = (labs.data ?? []) as DependencyReport["lab_templates"];
+  const accessRows = (access.data ?? []) as DependencyReport["access_templates"];
+  const counts = {
+    lab_templates: labRows.length,
+    access_templates: accessRows.length,
+    active_vms: activeVms.length,
+    active_sessions: sessions.length,
+  };
+  const parts: string[] = [];
+  if (counts.lab_templates) parts.push(`${counts.lab_templates} lab template(s)`);
+  if (counts.access_templates) parts.push(`${counts.access_templates} access template(s)`);
+  if (counts.active_vms) parts.push(`${counts.active_vms} active VM(s)`);
+  if (counts.active_sessions) parts.push(`${counts.active_sessions} live session(s)`);
+
+  return {
+    account_id: id,
+    lab_templates: labRows,
+    access_templates: accessRows,
+    active_vms: activeVms,
+    active_sessions: sessions,
+    counts,
+    blocking: parts.length > 0,
+    summary: parts.length
+      ? `Still referenced by ${parts.join(", ")}.`
+      : "No references remain; this account can be deleted.",
+  };
+}
+
+
 Deno.serve(async (req) => {
   const corsHeaders = corsHeadersFor(req);
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
