@@ -289,12 +289,21 @@ function TemplateView({ id }: { id: string }) {
   );
 }
 
-function CopyRow({ label, value }: { label: string; value: string }) {
+const SECRET_KEYS = ["secret_access_key", "session_token", "access_token", "password"];
+
+function CopyRow({ label, value, secret = false }: { label: string; value: string; secret?: boolean }) {
+  const [revealed, setRevealed] = useState(false);
   if (!value) return null;
+  const shown = secret && !revealed ? "•".repeat(Math.min(value.length, 40)) : value;
   return (
     <div className="flex items-center gap-2">
       <span className="w-32 shrink-0 text-[11px] uppercase tracking-wider text-muted-foreground">{label}</span>
-      <code className="flex-1 truncate rounded bg-muted/40 px-2 py-1 font-mono text-[11px]">{value}</code>
+      <code className="flex-1 truncate rounded bg-muted/40 px-2 py-1 font-mono text-[11px]">{shown}</code>
+      {secret && (
+        <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => setRevealed((r) => !r)}>
+          {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+        </Button>
+      )}
       <Button
         size="icon"
         variant="ghost"
@@ -309,6 +318,7 @@ function CopyRow({ label, value }: { label: string; value: string }) {
     </div>
   );
 }
+
 
 function Stat({ icon: Icon, label, value }: { icon: typeof Clock; label: string; value: string }) {
   return (
