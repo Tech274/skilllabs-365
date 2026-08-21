@@ -15,9 +15,10 @@ import { Switch } from "@/components/ui/switch";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import {
-  PROVIDER_META, TEMPLATE_STATUS_STYLE, formatDuration, formatCredit,
+  PROVIDER_META, TEMPLATE_STATUS_STYLE, formatDuration, formatCredit, bindingFieldsFor,
   type AccessTemplate, type CloudProvider,
 } from "@/lib/cloud-access";
+
 
 interface TemplateWithCounts extends AccessTemplate {
   batch_count?: number;
