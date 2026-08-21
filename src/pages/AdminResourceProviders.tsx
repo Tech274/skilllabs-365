@@ -745,7 +745,7 @@ export default function AdminResourceProviders() {
                               <Button size="sm" variant="outline" className="gap-1" onClick={() => openEdit(a)}>
                                 <Pencil className="h-3.5 w-3.5" /> Edit
                               </Button>
-                              <Button size="sm" variant="ghost" className="gap-1 text-destructive" onClick={() => setDeleteTarget(a)}>
+                              <Button size="sm" variant="ghost" className="gap-1 text-destructive" onClick={() => openDeleteDialog(a)}>
                                 <Trash2 className="h-3.5 w-3.5" /> Delete
                               </Button>
                             </div>
