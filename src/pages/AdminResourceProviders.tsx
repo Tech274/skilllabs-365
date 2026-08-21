@@ -445,17 +445,79 @@ export default function AdminResourceProviders() {
     setCredBusyId(null);
   };
 
+  const openDeleteDialog = async (account: ProviderAccount) => {
+    setDeleteTarget(account);
+    setDeps(null);
+    setReassignTo("__detach__");
+    setDepsLoading(true);
+    try {
+      const data = await call({ action: "dependencies", id: account.id });
+      setDeps(data.dependencies as DependencyReport);
+    } catch (e) {
+      toast({ title: "Failed to load dependencies", description: (e as Error).message, variant: "destructive" });
+    }
+    setDepsLoading(false);
+  };
+
+  const refreshDeps = async (id: string) => {
+    setDepsLoading(true);
+    try {
+      const data = await call({ action: "dependencies", id });
+      setDeps(data.dependencies as DependencyReport);
+    } catch (e) {
+      toast({ title: "Failed to load dependencies", description: (e as Error).message, variant: "destructive" });
+    }
+    setDepsLoading(false);
+  };
+
+  const reassignTemplates = async () => {
+    if (!deleteTarget) return;
+    setReassignBusy(true);
+    try {
+      const data = await call({
+        action: "reassign_templates",
+        id: deleteTarget.id,
+        target_account_id: reassignTo === "__detach__" ? null : reassignTo,
+      });
+      const moved = (data?.moved ?? {}) as Record<string, number>;
+      toast({
+        title: reassignTo === "__detach__" ? "Templates detached" : "Templates reassigned",
+        description: `${moved.lab_templates ?? 0} lab template(s), ${moved.access_templates ?? 0} access template(s) updated.`,
+      });
+      setDeps((data?.dependencies as DependencyReport) ?? null);
+      await load();
+    } catch (e) {
+      toast({ title: "Reassign failed", description: (e as Error).message, variant: "destructive" });
+    }
+    setReassignBusy(false);
+  };
+
   const remove = async () => {
     if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await call({ action: "delete", id: deleteTarget.id });
+      const { data, error } = await supabase.functions.invoke("cloud-provider-accounts", {
+        body: { action: "delete", id: deleteTarget.id },
+      });
+      const payload = await readFunctionErrorPayload(error, data) as
+        (EdgeFunctionErrorBody & { dependencies?: DependencyReport }) | null;
+      if (payload?.error) {
+        if (payload.dependencies) setDeps(payload.dependencies);
+        toast({ title: "Delete blocked", description: payload.error, variant: "destructive" });
+        setDeleting(false);
+        return;
+      }
+      if (error) throw new Error(error.message);
       toast({ title: "Provider removed" });
       setDeleteTarget(null);
+      setDeps(null);
       await load();
     } catch (e) {
       toast({ title: "Delete failed", description: (e as Error).message, variant: "destructive" });
     }
+    setDeleting(false);
   };
+
 
   const providerCreds = credFields[form.provider] ?? [];
   const providerConfig = CONFIG_FIELDS[form.provider] ?? [];
