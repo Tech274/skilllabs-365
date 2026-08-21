@@ -428,7 +428,7 @@ Deno.serve(async (req) => {
           vm.public_ip = live.public_ip;
           targetHost = vm.provider === "aws" ? live.public_ip : live.private_ip;
           poweredOn = isPoweredOn(live.status);
-          await timeline.attach({ labels: { reconciled_status: live.status } });
+          timeline.attach({ labels: { reconciled_status: live.status } });
         }
       }
 
