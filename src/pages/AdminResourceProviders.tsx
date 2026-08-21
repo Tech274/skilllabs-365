@@ -20,7 +20,20 @@ import {
 } from "@/components/ui/alert-dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
+import { readFunctionErrorPayload, type EdgeFunctionErrorBody } from "@/lib/function-error";
 import { PROVIDER_META, type CloudProvider } from "@/lib/cloud-access";
+
+interface DependencyReport {
+  account_id: string;
+  lab_templates: { id: string; name: string; status: string | null }[];
+  access_templates: { id: string; name: string; status: string | null }[];
+  active_vms: { id: string; status: string; region: string | null; user_id: string | null; created_at: string }[];
+  active_sessions: { id: string; vm_id: string | null; status: string; user_id: string | null; started_at: string }[];
+  counts: Record<string, number>;
+  blocking: boolean;
+  summary: string;
+}
+
 
 interface ProviderAccount {
   id: string;
