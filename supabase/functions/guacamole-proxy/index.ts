@@ -414,9 +414,26 @@ Deno.serve(async (req) => {
       });
       // AWS instances live outside the gateway's VPC, so the public IP is the
       // only reachable address; Azure labs stay on the private network.
-      const targetHost: string | null = vm.provider === "aws" ? vm.public_ip : vm.private_ip;
-      const poweredOn = ["running", "ready", "active"].includes(String(vm.status ?? "").toLowerCase());
+      const isPoweredOn = (v: unknown) => ["running", "ready", "active"].includes(String(v ?? "").toLowerCase());
+      let targetHost: string | null = vm.provider === "aws" ? vm.public_ip : vm.private_ip;
+      let poweredOn = isPoweredOn(vm.status);
+
+      // Stale DB status (e.g. stuck on "provisioning") would block a VM that is
+      // actually up — reconcile with the provider before rejecting.
+      if (!poweredOn || !targetHost) {
+        const live = await reconcileVmState(vm);
+        if (live) {
+          vm.status = live.status;
+          vm.private_ip = live.private_ip;
+          vm.public_ip = live.public_ip;
+          targetHost = vm.provider === "aws" ? live.public_ip : live.private_ip;
+          poweredOn = isPoweredOn(live.status);
+          await timeline.attach({ labels: { reconciled_status: live.status } });
+        }
+      }
+
       if (!targetHost || !poweredOn) {
+
         // The VM was stopped/deallocated (or has not booted): any session still
         // marked active points at a dead address, so retire it before failing.
         const retired = await retireStaleSessions(
