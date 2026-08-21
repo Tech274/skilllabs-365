@@ -30,8 +30,9 @@ export const PROVIDER_META: Record<CloudProvider, { label: string; color: string
     color: "text-emerald-400",
     bg: "bg-emerald-500/10 border-emerald-500/30",
     tagline: "Google Cloud Platform",
-    implemented: false,
+    implemented: true,
   },
+
   oci: {
     label: "OCI",
     color: "text-red-400",
