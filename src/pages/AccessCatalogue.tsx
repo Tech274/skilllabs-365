@@ -244,7 +244,7 @@ export default function AccessCatalogue() {
         )}
 
         <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-          <DialogContent className="max-w-lg">
+          <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>New Access Template</DialogTitle>
             </DialogHeader>
