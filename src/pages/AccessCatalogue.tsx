@@ -35,7 +35,9 @@ const emptyDraft = {
   region: "us-east-1",
   self_enroll: false,
   refresh_allowed: true,
+  provider_config: {} as Record<string, string>,
 };
+
 
 export default function AccessCatalogue() {
   const navigate = useNavigate();
