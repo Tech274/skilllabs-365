@@ -1101,20 +1101,130 @@ export default function AdminResourceProviders() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <AlertDialogContent>
+      <AlertDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(o) => { if (!o) { setDeleteTarget(null); setDeps(null); } }}
+      >
+        <AlertDialogContent className="max-w-2xl">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {deleteTarget?.display_name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Stored credentials for this account will be permanently removed. Templates using it must be reassigned first.
+              Stored credentials for this account will be permanently removed. Anything still linked to it is listed below.
             </AlertDialogDescription>
           </AlertDialogHeader>
+
+          <div className="max-h-[50vh] space-y-4 overflow-y-auto text-sm">
+            {depsLoading && (
+              <p className="flex items-center gap-2 text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Checking dependencies…
+              </p>
+            )}
+
+            {!depsLoading && deps && (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  <Badge variant={deps.counts.lab_templates ? "destructive" : "secondary"}>
+                    {deps.counts.lab_templates} lab template(s)
+                  </Badge>
+                  <Badge variant={deps.counts.access_templates ? "destructive" : "secondary"}>
+                    {deps.counts.access_templates} access template(s)
+                  </Badge>
+                  <Badge variant={deps.counts.active_vms ? "destructive" : "secondary"}>
+                    {deps.counts.active_vms} active VM(s)
+                  </Badge>
+                  <Badge variant={deps.counts.active_sessions ? "destructive" : "secondary"}>
+                    {deps.counts.active_sessions} live session(s)
+                  </Badge>
+                </div>
+                <p className="text-muted-foreground">{deps.summary}</p>
+
+                {(deps.lab_templates.length > 0 || deps.access_templates.length > 0) && (
+                  <div className="rounded-md border border-border p-3 space-y-2">
+                    <p className="font-medium">Linked templates</p>
+                    <ul className="space-y-1 text-muted-foreground">
+                      {deps.lab_templates.map((t) => (
+                        <li key={t.id} className="flex justify-between gap-2">
+                          <span>Lab · {t.name}</span>
+                          <span className="text-xs">{t.status ?? "—"}</span>
+                        </li>
+                      ))}
+                      {deps.access_templates.map((t) => (
+                        <li key={t.id} className="flex justify-between gap-2">
+                          <span>Access · {t.name}</span>
+                          <span className="text-xs">{t.status ?? "—"}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-2">
+                      <Select value={reassignTo} onValueChange={setReassignTo}>
+                        <SelectTrigger className="w-64"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__detach__">Detach (no provider account)</SelectItem>
+                          {accounts
+                            .filter((a) => a.id !== deleteTarget?.id && a.provider === deleteTarget?.provider)
+                            .map((a) => (
+                              <SelectItem key={a.id} value={a.id}>Reassign to {a.display_name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                      <Button size="sm" variant="outline" className="gap-2" onClick={reassignTemplates} disabled={reassignBusy}>
+                        {reassignBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                        Apply to all templates
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {deps.active_vms.length > 0 && (
+                  <div className="rounded-md border border-border p-3 space-y-1">
+                    <p className="font-medium">Active VMs</p>
+                    {deps.active_vms.map((v) => (
+                      <div key={v.id} className="flex justify-between gap-2 text-muted-foreground">
+                        <span className="font-mono text-xs">{v.id.slice(0, 8)}…</span>
+                        <span className="text-xs">{v.status} · {v.region ?? "—"}</span>
+                      </div>
+                    ))}
+                    <p className="pt-1 text-xs text-muted-foreground">Terminate these VMs before deleting the account.</p>
+                  </div>
+                )}
+
+                {deps.active_sessions.length > 0 && (
+                  <div className="rounded-md border border-border p-3 space-y-1">
+                    <p className="font-medium">Live sessions</p>
+                    {deps.active_sessions.map((s) => (
+                      <div key={s.id} className="flex justify-between gap-2 text-muted-foreground">
+                        <span className="font-mono text-xs">{s.id.slice(0, 8)}…</span>
+                        <span className="text-xs">{s.status} · started {new Date(s.started_at).toLocaleString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <Button
+                  size="sm" variant="ghost"
+                  onClick={() => deleteTarget && refreshDeps(deleteTarget.id)}
+                  disabled={depsLoading}
+                >
+                  Re-check dependencies
+                </Button>
+              </>
+            )}
+          </div>
+
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={remove} className="bg-destructive text-destructive-foreground">Delete</AlertDialogAction>
+            <AlertDialogAction
+              onClick={(e) => { e.preventDefault(); remove(); }}
+              disabled={deleting || depsLoading || Boolean(deps?.blocking)}
+              className="bg-destructive text-destructive-foreground"
+            >
+              {deleting ? "Deleting…" : "Delete"}
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
     </DashboardLayout>
   );
 }
