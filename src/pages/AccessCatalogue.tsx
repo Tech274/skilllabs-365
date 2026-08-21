@@ -107,11 +107,15 @@ export default function AccessCatalogue() {
     }
     setSaving(true);
     const { data: { user } } = await supabase.auth.getUser();
+    const provider_config = Object.fromEntries(
+      Object.entries(draft.provider_config).filter(([, v]) => v && v.trim()),
+    );
     const { data, error } = await supabase
       .from("access_templates")
-      .insert({ ...draft, created_by: user?.id })
+      .insert({ ...draft, provider_config, created_by: user?.id })
       .select()
       .single();
+
     setSaving(false);
     if (error) {
       toast({ title: "Failed to create", description: error.message, variant: "destructive" });
