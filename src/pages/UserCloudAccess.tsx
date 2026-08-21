@@ -240,11 +240,18 @@ function TemplateView({ id }: { id: string }) {
                 {Object.entries((session.scope ?? {}) as Record<string, unknown>)
                   .filter(([, v]) => typeof v === "string" || typeof v === "number")
                   .map(([k, v]) => (
-                    <CopyRow key={k} label={k.replace(/_/g, " ")} value={String(v)} />
+                    <CopyRow
+                      key={k}
+                      label={k.replace(/_/g, " ")}
+                      value={String(v)}
+                      secret={SECRET_KEYS.includes(k)}
+                    />
                   ))}
                 <p className="pt-1 text-[11px] text-muted-foreground">
-                  These credentials are temporary and stop working when the timer reaches zero.
+                  These credentials are issued and governed by the platform for this session only — they are revoked
+                  automatically when the timer reaches zero or you end the session.
                 </p>
+
               </div>
             )}
 
