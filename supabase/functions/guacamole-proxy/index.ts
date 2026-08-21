@@ -59,7 +59,7 @@ async function reconcileVmState(vm: any): Promise<{ status: string; private_ip: 
           privateIp = nic?.properties?.ipConfigurations?.[0]?.properties?.privateIPAddress || privateIp;
         }
       }
-      next = { status: mapped, private_ip: privateIp, public_ip: vm.public_ip ?? null };
+      next = { status: mapped ?? String(vm.status ?? "provisioning"), private_ip: privateIp, public_ip: vm.public_ip ?? null };
     }
 
     if (!next) return null;
