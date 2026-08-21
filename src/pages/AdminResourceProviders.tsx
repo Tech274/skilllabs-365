@@ -20,7 +20,20 @@ import {
 } from "@/components/ui/alert-dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
+import { readFunctionErrorPayload, type EdgeFunctionErrorBody } from "@/lib/function-error";
 import { PROVIDER_META, type CloudProvider } from "@/lib/cloud-access";
+
+interface DependencyReport {
+  account_id: string;
+  lab_templates: { id: string; name: string; status: string | null }[];
+  access_templates: { id: string; name: string; status: string | null }[];
+  active_vms: { id: string; status: string; region: string | null; user_id: string | null; created_at: string }[];
+  active_sessions: { id: string; vm_id: string | null; status: string; user_id: string | null; started_at: string }[];
+  counts: Record<string, number>;
+  blocking: boolean;
+  summary: string;
+}
+
 
 interface ProviderAccount {
   id: string;
@@ -143,6 +156,11 @@ export default function AdminResourceProviders() {
 
   const [testingId, setTestingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProviderAccount | null>(null);
+  const [deps, setDeps] = useState<DependencyReport | null>(null);
+  const [depsLoading, setDepsLoading] = useState(false);
+  const [reassignTo, setReassignTo] = useState<string>("__detach__");
+  const [reassignBusy, setReassignBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [subnets, setSubnets] = useState<SubnetOption[]>([]);
   const [loadingSubnets, setLoadingSubnets] = useState(false);
   const [checkingSubnet, setCheckingSubnet] = useState(false);
@@ -445,17 +463,79 @@ export default function AdminResourceProviders() {
     setCredBusyId(null);
   };
 
+  const openDeleteDialog = async (account: ProviderAccount) => {
+    setDeleteTarget(account);
+    setDeps(null);
+    setReassignTo("__detach__");
+    setDepsLoading(true);
+    try {
+      const data = await call({ action: "dependencies", id: account.id });
+      setDeps(data.dependencies as DependencyReport);
+    } catch (e) {
+      toast({ title: "Failed to load dependencies", description: (e as Error).message, variant: "destructive" });
+    }
+    setDepsLoading(false);
+  };
+
+  const refreshDeps = async (id: string) => {
+    setDepsLoading(true);
+    try {
+      const data = await call({ action: "dependencies", id });
+      setDeps(data.dependencies as DependencyReport);
+    } catch (e) {
+      toast({ title: "Failed to load dependencies", description: (e as Error).message, variant: "destructive" });
+    }
+    setDepsLoading(false);
+  };
+
+  const reassignTemplates = async () => {
+    if (!deleteTarget) return;
+    setReassignBusy(true);
+    try {
+      const data = await call({
+        action: "reassign_templates",
+        id: deleteTarget.id,
+        target_account_id: reassignTo === "__detach__" ? null : reassignTo,
+      });
+      const moved = (data?.moved ?? {}) as Record<string, number>;
+      toast({
+        title: reassignTo === "__detach__" ? "Templates detached" : "Templates reassigned",
+        description: `${moved.lab_templates ?? 0} lab template(s), ${moved.access_templates ?? 0} access template(s) updated.`,
+      });
+      setDeps((data?.dependencies as DependencyReport) ?? null);
+      await load();
+    } catch (e) {
+      toast({ title: "Reassign failed", description: (e as Error).message, variant: "destructive" });
+    }
+    setReassignBusy(false);
+  };
+
   const remove = async () => {
     if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await call({ action: "delete", id: deleteTarget.id });
+      const { data, error } = await supabase.functions.invoke("cloud-provider-accounts", {
+        body: { action: "delete", id: deleteTarget.id },
+      });
+      const payload = await readFunctionErrorPayload(error, data) as
+        (EdgeFunctionErrorBody & { dependencies?: DependencyReport }) | null;
+      if (payload?.error) {
+        if (payload.dependencies) setDeps(payload.dependencies);
+        toast({ title: "Delete blocked", description: payload.error, variant: "destructive" });
+        setDeleting(false);
+        return;
+      }
+      if (error) throw new Error(error.message);
       toast({ title: "Provider removed" });
       setDeleteTarget(null);
+      setDeps(null);
       await load();
     } catch (e) {
       toast({ title: "Delete failed", description: (e as Error).message, variant: "destructive" });
     }
+    setDeleting(false);
   };
+
 
   const providerCreds = credFields[form.provider] ?? [];
   const providerConfig = CONFIG_FIELDS[form.provider] ?? [];
@@ -665,7 +745,7 @@ export default function AdminResourceProviders() {
                               <Button size="sm" variant="outline" className="gap-1" onClick={() => openEdit(a)}>
                                 <Pencil className="h-3.5 w-3.5" /> Edit
                               </Button>
-                              <Button size="sm" variant="ghost" className="gap-1 text-destructive" onClick={() => setDeleteTarget(a)}>
+                              <Button size="sm" variant="ghost" className="gap-1 text-destructive" onClick={() => openDeleteDialog(a)}>
                                 <Trash2 className="h-3.5 w-3.5" /> Delete
                               </Button>
                             </div>
@@ -1021,20 +1101,130 @@ export default function AdminResourceProviders() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <AlertDialogContent>
+      <AlertDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(o) => { if (!o) { setDeleteTarget(null); setDeps(null); } }}
+      >
+        <AlertDialogContent className="max-w-2xl">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {deleteTarget?.display_name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Stored credentials for this account will be permanently removed. Templates using it must be reassigned first.
+              Stored credentials for this account will be permanently removed. Anything still linked to it is listed below.
             </AlertDialogDescription>
           </AlertDialogHeader>
+
+          <div className="max-h-[50vh] space-y-4 overflow-y-auto text-sm">
+            {depsLoading && (
+              <p className="flex items-center gap-2 text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Checking dependencies…
+              </p>
+            )}
+
+            {!depsLoading && deps && (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  <Badge variant={deps.counts.lab_templates ? "destructive" : "secondary"}>
+                    {deps.counts.lab_templates} lab template(s)
+                  </Badge>
+                  <Badge variant={deps.counts.access_templates ? "destructive" : "secondary"}>
+                    {deps.counts.access_templates} access template(s)
+                  </Badge>
+                  <Badge variant={deps.counts.active_vms ? "destructive" : "secondary"}>
+                    {deps.counts.active_vms} active VM(s)
+                  </Badge>
+                  <Badge variant={deps.counts.active_sessions ? "destructive" : "secondary"}>
+                    {deps.counts.active_sessions} live session(s)
+                  </Badge>
+                </div>
+                <p className="text-muted-foreground">{deps.summary}</p>
+
+                {(deps.lab_templates.length > 0 || deps.access_templates.length > 0) && (
+                  <div className="rounded-md border border-border p-3 space-y-2">
+                    <p className="font-medium">Linked templates</p>
+                    <ul className="space-y-1 text-muted-foreground">
+                      {deps.lab_templates.map((t) => (
+                        <li key={t.id} className="flex justify-between gap-2">
+                          <span>Lab · {t.name}</span>
+                          <span className="text-xs">{t.status ?? "—"}</span>
+                        </li>
+                      ))}
+                      {deps.access_templates.map((t) => (
+                        <li key={t.id} className="flex justify-between gap-2">
+                          <span>Access · {t.name}</span>
+                          <span className="text-xs">{t.status ?? "—"}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-2">
+                      <Select value={reassignTo} onValueChange={setReassignTo}>
+                        <SelectTrigger className="w-64"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__detach__">Detach (no provider account)</SelectItem>
+                          {accounts
+                            .filter((a) => a.id !== deleteTarget?.id && a.provider === deleteTarget?.provider)
+                            .map((a) => (
+                              <SelectItem key={a.id} value={a.id}>Reassign to {a.display_name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                      <Button size="sm" variant="outline" className="gap-2" onClick={reassignTemplates} disabled={reassignBusy}>
+                        {reassignBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                        Apply to all templates
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {deps.active_vms.length > 0 && (
+                  <div className="rounded-md border border-border p-3 space-y-1">
+                    <p className="font-medium">Active VMs</p>
+                    {deps.active_vms.map((v) => (
+                      <div key={v.id} className="flex justify-between gap-2 text-muted-foreground">
+                        <span className="font-mono text-xs">{v.id.slice(0, 8)}…</span>
+                        <span className="text-xs">{v.status} · {v.region ?? "—"}</span>
+                      </div>
+                    ))}
+                    <p className="pt-1 text-xs text-muted-foreground">Terminate these VMs before deleting the account.</p>
+                  </div>
+                )}
+
+                {deps.active_sessions.length > 0 && (
+                  <div className="rounded-md border border-border p-3 space-y-1">
+                    <p className="font-medium">Live sessions</p>
+                    {deps.active_sessions.map((s) => (
+                      <div key={s.id} className="flex justify-between gap-2 text-muted-foreground">
+                        <span className="font-mono text-xs">{s.id.slice(0, 8)}…</span>
+                        <span className="text-xs">{s.status} · started {new Date(s.started_at).toLocaleString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <Button
+                  size="sm" variant="ghost"
+                  onClick={() => deleteTarget && refreshDeps(deleteTarget.id)}
+                  disabled={depsLoading}
+                >
+                  Re-check dependencies
+                </Button>
+              </>
+            )}
+          </div>
+
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={remove} className="bg-destructive text-destructive-foreground">Delete</AlertDialogAction>
+            <AlertDialogAction
+              onClick={(e) => { e.preventDefault(); remove(); }}
+              disabled={deleting || depsLoading || Boolean(deps?.blocking)}
+              className="bg-destructive text-destructive-foreground"
+            >
+              {deleting ? "Deleting…" : "Delete"}
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
     </DashboardLayout>
   );
 }

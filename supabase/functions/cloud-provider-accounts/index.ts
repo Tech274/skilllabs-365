@@ -44,6 +44,70 @@ function slugify(input: string) {
   return input.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 60);
 }
 
+const ACTIVE_VM_STATUSES = ["provisioning", "starting", "running", "idle", "stopped", "deallocated"];
+
+interface DependencyReport {
+  account_id: string;
+  lab_templates: { id: string; name: string; status: string | null }[];
+  access_templates: { id: string; name: string; status: string | null }[];
+  active_vms: { id: string; status: string; region: string | null; user_id: string | null; created_at: string }[];
+  active_sessions: { id: string; vm_id: string | null; status: string; user_id: string | null; started_at: string }[];
+  counts: Record<string, number>;
+  blocking: boolean;
+  summary: string;
+}
+
+// deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
+async function collectDependencies(admin: any, id: string): Promise<DependencyReport> {
+  const [labs, access, vms] = await Promise.all([
+    admin.from("lab_templates").select("id, name, status").eq("provider_account_id", id).order("name"),
+    admin.from("access_templates").select("id, name, status").eq("provider_account_id", id).order("name"),
+    admin.from("virtual_machines")
+      .select("id, status, region, user_id, created_at")
+      .eq("provider_account_id", id).in("status", ACTIVE_VM_STATUSES).order("created_at", { ascending: false }),
+  ]);
+
+  const activeVms = (vms.data ?? []) as DependencyReport["active_vms"];
+  let sessions: DependencyReport["active_sessions"] = [];
+  if (activeVms.length) {
+    const { data } = await admin
+      .from("sessions")
+      .select("id, vm_id, status, user_id, started_at")
+      .in("vm_id", activeVms.map((v) => v.id))
+      .is("ended_at", null)
+      .order("started_at", { ascending: false });
+    sessions = (data ?? []) as DependencyReport["active_sessions"];
+  }
+
+  const labRows = (labs.data ?? []) as DependencyReport["lab_templates"];
+  const accessRows = (access.data ?? []) as DependencyReport["access_templates"];
+  const counts = {
+    lab_templates: labRows.length,
+    access_templates: accessRows.length,
+    active_vms: activeVms.length,
+    active_sessions: sessions.length,
+  };
+  const parts: string[] = [];
+  if (counts.lab_templates) parts.push(`${counts.lab_templates} lab template(s)`);
+  if (counts.access_templates) parts.push(`${counts.access_templates} access template(s)`);
+  if (counts.active_vms) parts.push(`${counts.active_vms} active VM(s)`);
+  if (counts.active_sessions) parts.push(`${counts.active_sessions} live session(s)`);
+
+  return {
+    account_id: id,
+    lab_templates: labRows,
+    access_templates: accessRows,
+    active_vms: activeVms,
+    active_sessions: sessions,
+    counts,
+    blocking: parts.length > 0,
+    summary: parts.length
+      ? `Still referenced by ${parts.join(", ")}.`
+      : "No references remain; this account can be deleted.",
+  };
+}
+
+
 Deno.serve(async (req) => {
   const corsHeaders = corsHeadersFor(req);
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -261,29 +325,92 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Dependency inspection: what still references this provider account?
+    if (action === "dependencies") {
+      const id = String(body.id || "");
+      if (!id) return errorResponse("id is required", 400);
+      const deps = await collectDependencies(admin, id);
+      return jsonResponse({ dependencies: deps });
+    }
+
+    // Reassign or detach lab / access templates from this provider account.
+    if (action === "reassign_templates") {
+      const id = String(body.id || "");
+      if (!id) return errorResponse("id is required", 400);
+      const targetRaw = body.target_account_id;
+      const target = targetRaw ? String(targetRaw) : null; // null = detach
+      const scope = String(body.scope || "all"); // all | lab | access
+      const ids: string[] | null = Array.isArray(body.template_ids) && body.template_ids.length
+        ? body.template_ids.map((t: unknown) => String(t))
+        : null;
+
+      const { data: source } = await admin
+        .from("cloud_provider_accounts").select("id, display_name, provider").eq("id", id).maybeSingle();
+      if (!source) return errorResponse("Account not found", 404);
+
+      let targetRow: { id: string; display_name: string; provider: string } | null = null;
+      if (target) {
+        const { data: t } = await admin
+          .from("cloud_provider_accounts").select("id, display_name, provider").eq("id", target).maybeSingle();
+        if (!t) return errorResponse("Target account not found", 404);
+        if (t.provider !== source.provider) {
+          return errorResponse("The target account must use the same cloud provider.", 400);
+        }
+        if (t.id === source.id) return errorResponse("Pick a different target account.", 400);
+        targetRow = t;
+      }
+
+      const moved: Record<string, number> = {};
+      for (const table of ["lab_templates", "access_templates"]) {
+        if (scope === "lab" && table !== "lab_templates") continue;
+        if (scope === "access" && table !== "access_templates") continue;
+        let q = admin.from(table).update({ provider_account_id: target }).eq("provider_account_id", id);
+        if (ids) q = q.in("id", ids);
+        const { data, error } = await q.select("id");
+        if (error) return errorResponse(error.message, 400);
+        moved[table] = (data ?? []).length;
+      }
+
+      await recordAudit(admin, {
+        actorId: userId,
+        action: target ? "provider.reassign_templates" : "provider.detach_templates",
+        entityType: "cloud_provider_account",
+        entityId: id, entityLabel: source.display_name,
+        changes: { target_account_id: target, target_label: targetRow?.display_name ?? null, scope, moved, template_ids: ids },
+        message: target
+          ? `Reassigned templates from "${source.display_name}" to "${targetRow?.display_name}"`
+          : `Detached templates from "${source.display_name}"`,
+      });
+
+      return jsonResponse({ success: true, moved, dependencies: await collectDependencies(admin, id) });
+    }
+
     if (action === "delete") {
       const id = String(body.id || "");
       if (!id) return errorResponse("id is required", 400);
-      const { count } = await admin
-        .from("access_templates").select("id", { count: "exact", head: true }).eq("provider_account_id", id);
-      if ((count ?? 0) > 0) {
-        return errorResponse(`This account is used by ${count} access template(s). Reassign them first.`, 409);
-      }
-      const { count: labCount } = await admin
-        .from("lab_templates").select("id", { count: "exact", head: true }).eq("provider_account_id", id);
-      if ((labCount ?? 0) > 0) {
-        return errorResponse(`This account is used by ${labCount} lab template(s). Reassign or delete them first.`, 409);
-      }
-      const { count: vmCount } = await admin
-        .from("virtual_machines").select("id", { count: "exact", head: true })
-        .eq("provider_account_id", id)
-        .not("status", "in", "(terminated,failed)");
-      if ((vmCount ?? 0) > 0) {
-        return errorResponse(`This account still has ${vmCount} active VM(s). Terminate them first.`, 409);
-      }
-
       const { data: doomed } = await admin
         .from("cloud_provider_accounts").select("display_name, provider").eq("id", id).maybeSingle();
+
+      const deps = await collectDependencies(admin, id);
+      if (deps.blocking) {
+        await recordAudit(admin, {
+          actorId: userId, action: "provider.delete_blocked", entityType: "cloud_provider_account",
+          entityId: id, entityLabel: doomed?.display_name ?? id, outcome: "blocked",
+          changes: {
+            lab_templates: deps.lab_templates,
+            access_templates: deps.access_templates,
+            active_vms: deps.active_vms,
+            active_sessions: deps.active_sessions,
+            counts: deps.counts,
+          },
+          message: `Delete blocked: ${deps.summary}`,
+        });
+        return new Response(
+          JSON.stringify({ error: `Cannot delete this provider. ${deps.summary}`, dependencies: deps }),
+          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
       await admin.from("virtual_machines").update({ provider_account_id: null }).eq("provider_account_id", id);
       const { error } = await admin.from("cloud_provider_accounts").delete().eq("id", id);
 
@@ -295,6 +422,7 @@ Deno.serve(async (req) => {
       });
       return jsonResponse({ success: true });
     }
+
 
     if (action === "test") {
       const id = body.id ? String(body.id) : null;
