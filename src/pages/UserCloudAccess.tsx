@@ -237,6 +237,27 @@ function TemplateView({ id }: { id: string }) {
 
   useEffect(() => { checkReadiness(); }, [checkReadiness]);
 
+  // Live unblocking: when an admin marks the readiness block as fixed, the
+  // backend inserts a `readiness_resolved` notification for every affected
+  // learner. Subscribing means the panel flips to "ready" instantly instead of
+  // waiting out the 20s poll.
+  useEffect(() => {
+    let cancelled = false;
+    const channel = supabase
+      .channel(`readiness-resolved-${id ?? "none"}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "notifications", filter: "type=eq.readiness_resolved" },
+        () => {
+          if (cancelled) return;
+          toast.success("An admin finished the cloud setup — re-checking now…");
+          checkReadiness();
+        },
+      )
+      .subscribe();
+    return () => { cancelled = true; supabase.removeChannel(channel); };
+  }, [id, checkReadiness]);
+
   // While the admin is still finishing the bindings, keep re-checking quietly so
   // the screen unblocks itself as soon as the template becomes usable.
   useEffect(() => {
