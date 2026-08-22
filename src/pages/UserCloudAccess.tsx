@@ -129,6 +129,8 @@ function TemplateView({ id }: { id: string }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<"generate" | "refresh" | "end" | null>(null);
   const [readiness, setReadiness] = useState<Readiness | null>(null);
+  /** When the last readiness poll completed — drives the retry countdown. */
+  const [lastCheckAt, setLastCheckAt] = useState<number>(() => Date.now());
   const [reconnecting, setReconnecting] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [pending, setPending] = useState<PendingLabRequest | null>(() => loadPendingLabRequest(id));
