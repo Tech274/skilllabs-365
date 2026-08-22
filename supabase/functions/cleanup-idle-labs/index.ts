@@ -356,7 +356,11 @@ Deno.serve(async (req) => {
           }
         }
         await supabase.from("virtual_machines").update({ status: "deallocated" }).eq("id", targetVmId);
-        return jsonResponse({ success: true, action: "stopped", vm_id: targetVmId });
+        // Event-driven revocation: the lab is gone, so any cloud credentials the
+        // learner holds for the same provider must die with it.
+        const revoked = await revokeCloudAccessForUser(supabase, vm.user_id, vm.provider, "vm_stopped");
+        return jsonResponse({ success: true, action: "stopped", vm_id: targetVmId, cloud_access_revoked: revoked });
+
       }
 
       if (action === "start-vm") {
