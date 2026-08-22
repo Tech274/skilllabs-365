@@ -5,6 +5,7 @@ import { createSession as gcpCreate } from "../_shared/cloud-providers/gcp.ts";
 import { resolveAccount, serviceClient, type ProviderKey } from "../_shared/cloud-providers/accounts.ts";
 import { revokeAccessSession, auditMint, type AccessSessionRow } from "../_shared/cloud-access-revoke.ts";
 import { validateBinding } from "../_shared/access-binding.ts";
+import { recordAudit } from "../_shared/admin-audit.ts";
 import { sendAccessGrantedEmail } from "../_shared/notify-email.ts";
 
 type Provider = ProviderKey;
