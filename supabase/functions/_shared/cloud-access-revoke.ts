@@ -144,8 +144,26 @@ export async function revokeAccessSession(
     message: error ?? opts.message ?? null,
   });
 
+  // Branded revocation notice — skipped for internal re-mints (nothing ended for the learner).
+  if (!opts.keepActive && opts.reason !== "remint") {
+    const mail = await sendAccessRevokedEmail(admin, {
+      userId: session.user_id,
+      templateName: tpl?.name ?? session.template_id,
+      provider: session.provider,
+      reason: opts.reason,
+      endedAt: new Date().toISOString(),
+    });
+    await admin.from("access_session_events").insert({
+      session_id: session.id,
+      actor_id: opts.actorId ?? null,
+      event_type: "notification.revoked",
+      payload: { channel: "email", outcome: mail.outcome, detail: mail.detail ?? null },
+    });
+  }
+
   return { session_id: session.id, ok: !error, status: opts.keepActive ? session.status : nextStatus, error };
 }
+
 
 /** Audit a successful grant/mint of credentials. */
 export async function auditMint(
