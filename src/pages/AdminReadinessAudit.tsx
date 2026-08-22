@@ -4,50 +4,32 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
+import { resolveReadinessBlock } from "@/lib/readiness-flow";
+import {
+  buildResolveTimeline,
+  downloadCsv,
+  toReadinessCsv,
+  type ReadinessAuditRow,
+  type TimelineKind,
+} from "@/lib/readiness-timeline";
 import { motion } from "framer-motion";
-import { ShieldAlert, Download, Loader2, RefreshCw, CheckCircle2, Wrench } from "lucide-react";
+import { ShieldAlert, Download, Loader2, RefreshCw, CheckCircle2, Wrench, XCircle, History } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 interface Blocker { field: string; message: string }
 
-interface ReadinessRow {
-  id: string;
-  created_at: string;
-  action?: string;
-  outcome?: string | null;
-  actor_email: string | null;
-  entity_id: string | null;
-  entity_label: string | null;
-  message: string | null;
-  changes: {
-    provider?: string;
-    status?: string | null;
-    provider_account_linked?: boolean;
-    missing_fields?: string[];
-    blockers?: Blocker[];
-    learner_email?: string | null;
-  } | null;
-}
+type ReadinessRow = ReadinessAuditRow;
 
 const PROVIDERS = ["aws", "azure", "gcp"];
 
-function toCsv(rows: ReadinessRow[]): string {
-  const header = ["created_at", "learner", "lab", "cloud", "missing_fields", "message"];
-  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  return [
-    header.join(","),
-    ...rows.map((r) => [
-      r.created_at,
-      r.changes?.learner_email ?? r.actor_email ?? "",
-      r.entity_label ?? r.entity_id ?? "",
-      r.changes?.provider ?? "",
-      (r.changes?.missing_fields ?? []).join(" | "),
-      r.message ?? "",
-    ].map(esc).join(",")),
-  ].join("\n");
-}
+const KIND_META: Record<TimelineKind, { label: string; className: string }> = {
+  blocked: { label: "Blocked", className: "text-warning border-warning/40 bg-warning/10" },
+  resolved: { label: "Resolved", className: "text-success border-success/40 bg-success/10" },
+  resolve_failed: { label: "Re-validation failed", className: "text-destructive border-destructive/40 bg-destructive/10" },
+};
 
 /**
  * Admin view of every template readiness check that blocked a learner from
@@ -77,6 +59,7 @@ export default function AdminReadinessAudit() {
   }, []);
 
   const [resolving, setResolving] = useState<string | null>(null);
+  const [view, setView] = useState<"blocks" | "lab" | "learner">("blocks");
 
   /**
    * Marks a readiness block as fixed: re-evaluates the template bindings
@@ -85,21 +68,20 @@ export default function AdminReadinessAudit() {
    */
   const resolve = async (templateId: string, label: string) => {
     setResolving(templateId);
-    const { data, error } = await supabase.functions.invoke("readiness-admin", {
-      body: { action: "resolve", template_id: templateId },
-    });
+    const outcome = await resolveReadinessBlock(templateId);
     setResolving(null);
-    if (error) {
-      toast.error("Could not resolve", { description: error.message });
+    if (outcome.error) {
+      toast.error("Could not resolve", { description: outcome.error });
       return;
     }
-    if (data?.resolved) {
+    if (outcome.resolved) {
       toast.success(`${label} is ready`, {
-        description: `${data.notified ?? 0} learner(s) notified to retry.`,
+        description: `${outcome.notified} learner(s) notified to retry.`,
       });
     } else {
       toast.warning(`${label} still blocked`, {
-        description: (data?.readiness?.blockers ?? []).map((b: Blocker) => b.field).join(", ") || "Bindings are still incomplete.",
+        description: (outcome.readiness?.blockers ?? []).map((b: Blocker) => b.field).join(", ")
+          || "Bindings are still incomplete.",
       });
     }
     load();
@@ -125,23 +107,31 @@ export default function AdminReadinessAudit() {
     return set;
   }, [rows]);
 
-  const filtered = useMemo(() => rows.filter((r) => {
-    if (r.action && r.action !== "template.readiness_blocked") return false;
+  // Filters apply to every readiness event (blocks + resolve outcomes) so the
+  // timeline and the CSV export always mirror what is on screen.
+  const matching = useMemo(() => rows.filter((r) => {
     const learner = (r.changes?.learner_email ?? r.actor_email ?? "").toLowerCase();
-    if (user.trim() && !learner.includes(user.trim().toLowerCase())) return false;
+    const isBlock = r.action === "template.readiness_blocked";
+    if (user.trim() && isBlock && !learner.includes(user.trim().toLowerCase())) return false;
     if (lab !== "all" && r.entity_id !== lab) return false;
     if (cloud !== "all" && r.changes?.provider !== cloud) return false;
     if (field !== "all" && !(r.changes?.missing_fields ?? []).includes(field)) return false;
     return true;
   }), [rows, user, lab, cloud, field]);
 
+  const filtered = useMemo(
+    () => matching.filter((r) => !r.action || r.action === "template.readiness_blocked"),
+    [matching],
+  );
+
+  const timeline = useMemo(
+    () => buildResolveTimeline(matching, view === "learner" ? "learner" : "lab"),
+    [matching, view],
+  );
+
   const exportCsv = () => {
-    const url = URL.createObjectURL(new Blob([toCsv(filtered)], { type: "text/csv" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `readiness-blocks-${Date.now()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(toReadinessCsv(matching), `readiness-audit-${Date.now()}.csv`);
+    toast.success("CSV exported", { description: `${matching.length} readiness event(s) with missing binding fields.` });
   };
 
   return (
@@ -161,8 +151,8 @@ export default function AdminReadinessAudit() {
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               <span className="ml-1.5">Refresh</span>
             </Button>
-            <Button variant="outline" size="sm" onClick={exportCsv} disabled={filtered.length === 0}>
-              <Download className="h-4 w-4 mr-1.5" /> CSV
+            <Button variant="outline" size="sm" onClick={exportCsv} disabled={matching.length === 0}>
+              <Download className="h-4 w-4 mr-1.5" /> Export CSV
             </Button>
           </div>
         </div>
@@ -192,7 +182,72 @@ export default function AdminReadinessAudit() {
           </Select>
         </div>
 
-        {loading ? (
+        <Tabs value={view} onValueChange={(v) => setView(v as typeof view)}>
+          <TabsList>
+            <TabsTrigger value="blocks">Blocks</TabsTrigger>
+            <TabsTrigger value="lab">Timeline by lab</TabsTrigger>
+            <TabsTrigger value="learner">Timeline by learner</TabsTrigger>
+          </TabsList>
+        </Tabs>
+
+        {view !== "blocks" ? (
+          loading ? (
+            <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
+          ) : timeline.length === 0 ? (
+            <EmptyState
+              icon={History}
+              title="No resolve activity"
+              description="No readiness fixes or re-validations match the current filters."
+            />
+          ) : (
+            <div className="space-y-3">
+              {timeline.map((group) => (
+                <div key={group.key} className="rounded-lg border border-border bg-card/60 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-medium truncate">
+                        {view === "learner" ? group.key : group.labLabel}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {view === "learner"
+                          ? group.labLabel
+                          : `${group.learners.length} learner(s) affected`}
+                        {" · "}{group.blockedCount} block(s) · {group.resolvedCount} resolved · {group.failedCount} failed re-validation
+                      </p>
+                    </div>
+                    <Badge variant="outline" className={KIND_META[group.currentState].className}>
+                      {KIND_META[group.currentState].label}
+                    </Badge>
+                  </div>
+                  <ol className="mt-3 space-y-2 border-l border-border pl-4">
+                    {group.events.map((e) => (
+                      <li key={`${group.key}-${e.id}`} className="relative">
+                        <span className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-primary" />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="outline" className={KIND_META[e.kind].className}>
+                            {e.kind === "resolved" && <CheckCircle2 className="h-3 w-3 mr-1" />}
+                            {e.kind === "resolve_failed" && <XCircle className="h-3 w-3 mr-1" />}
+                            {KIND_META[e.kind].label}
+                          </Badge>
+                          <span className="text-xs text-muted-foreground">{new Date(e.at).toLocaleString()}</span>
+                          <span className="text-xs">{e.actor}</span>
+                          <Badge variant="outline" className="uppercase text-[10px]">{e.provider}</Badge>
+                          {e.kind === "resolved" && (
+                            <span className="text-xs text-muted-foreground">{e.learnersNotified} learner(s) re-validated</span>
+                          )}
+                        </div>
+                        {e.missingFields.length > 0 && (
+                          <p className="text-xs mt-0.5 font-mono text-warning">{e.missingFields.join(", ")}</p>
+                        )}
+                        {e.message && <p className="text-xs text-muted-foreground mt-0.5">{e.message}</p>}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ))}
+            </div>
+          )
+        ) : loading ? (
           <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
         ) : filtered.length === 0 ? (
           <EmptyState
