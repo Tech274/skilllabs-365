@@ -137,3 +137,57 @@ export const ACCESS_BINDING_FIELDS: Record<string, { key: string; label: string;
 export function bindingFieldsFor(provider: string) {
   return ACCESS_BINDING_FIELDS[provider] ?? [];
 }
+
+/**
+ * Plain-language description of what the platform issues for each cloud once the
+ * access binding is complete. Shown to learners on the link screen so they know
+ * exactly which credentials will appear, and which fields are still missing.
+ */
+export interface CredentialChecklistItem {
+  /** Binding field this item depends on (matches readiness blocker `field`). */
+  field: string;
+  label: string;
+  detail: string;
+  /** false when the item is optional / always issued. */
+  required: boolean;
+}
+
+export const CREDENTIAL_CHECKLIST: Record<string, CredentialChecklistItem[]> = {
+  aws: [
+    { field: "provider_account", label: "AWS account connection", detail: "An AWS resource provider account must be linked so the platform can call STS on your behalf.", required: true },
+    { field: "role_arn", label: "Lab IAM role", detail: "The role the platform assumes for you — it defines everything you can do in the console.", required: true },
+    { field: "external_id", label: "External ID", detail: "Optional confused-deputy protection required by the role trust policy.", required: false },
+    { field: "session_policy", label: "Session policy", detail: "Optional inline policy that further narrows the role for this lab.", required: false },
+  ],
+  azure: [
+    { field: "provider_account", label: "Azure account connection", detail: "An Azure resource provider account must be linked so the platform can create the RBAC assignment.", required: true },
+    { field: "subscription_id", label: "Subscription", detail: "The subscription your time-boxed role assignment is scoped to.", required: true },
+    { field: "resource_group", label: "Resource group", detail: "Optional — narrows the assignment to a single resource group instead of the whole subscription.", required: false },
+    { field: "role_definition_id", label: "Role definition", detail: "Optional — defaults to Reader if the administrator leaves it blank.", required: false },
+  ],
+  gcp: [
+    { field: "provider_account", label: "GCP account connection", detail: "A GCP resource provider account must be linked so the platform can mint tokens.", required: true },
+    { field: "project_id", label: "Project", detail: "The Google Cloud project your access is scoped to.", required: true },
+    { field: "lab_service_account", label: "Lab service account", detail: "Optional — impersonated to give you a short-lived OAuth access token.", required: false },
+    { field: "user_role", label: "Learner IAM role", detail: "Optional — granted to your identity with an expiry matching the session.", required: false },
+  ],
+};
+
+/** What the learner actually receives when the session is minted. */
+export const CREDENTIAL_OUTPUT: Record<string, string[]> = {
+  aws: [
+    "A federated AWS Management Console sign-in link (no password needed).",
+    "Temporary CLI credentials: access key ID, secret access key and session token.",
+    "All of it scoped to the lab role and revoked when the timer hits zero.",
+  ],
+  azure: [
+    "A time-boxed Azure RBAC assignment on your own Entra ID account.",
+    "An Azure portal deep link straight to the scoped subscription or resource group.",
+    "The assignment is deleted automatically when the session ends.",
+  ],
+  gcp: [
+    "A Google Cloud console link for the lab project.",
+    "Optionally a short-lived OAuth access token from the lab service account.",
+    "Any IAM grant carries an expiry condition matching the session end.",
+  ],
+};
