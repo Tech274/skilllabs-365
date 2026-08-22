@@ -224,12 +224,12 @@ export function AppSidebar() {
     <Sidebar collapsible="icon">
       <SidebarHeader className="p-4">
         <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 glow-primary">
-            <Cloud className="h-4 w-4 text-primary" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 glow-primary overflow-hidden">
+            <img src={brandLogo.url} alt="Skilltrack-365 logo" className="h-7 w-7 object-contain" />
           </div>
           {!collapsed && (
             <div>
-              <h2 className="text-sm font-semibold text-foreground">CloudLab</h2>
+              <h2 className="text-sm font-semibold text-foreground">Skilltrack-365</h2>
               <p className="text-xs text-muted-foreground">{roleLabel}</p>
             </div>
           )}
