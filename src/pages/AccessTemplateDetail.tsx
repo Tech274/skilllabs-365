@@ -29,7 +29,9 @@ import {
   type AccessTemplate, type TemplateBatch, type TemplateWorkspaceBatch, type CloudProvider,
   type AccessSession, type TemplateAssignment,
 } from "@/lib/cloud-access";
-import { AwsBindingWizard } from "@/components/AwsBindingWizard";
+import { CloudBindingWizard } from "@/components/CloudBindingWizard";
+import { BindingValidationReport } from "@/components/BindingValidationReport";
+import { wizardFor } from "@/lib/binding-wizard";
 
 const emptyBatch = { name: "", start_date: "", end_date: "", credit_allocation: 0, session_duration_override: null as number | null };
 const emptyWsBatch = { name: "", start_date: "", end_date: "", shared_credit_pool: 0 };
@@ -384,9 +386,9 @@ export default function AccessTemplateDetail() {
                 </div>
               ))}
               <div className="flex justify-end gap-2 flex-wrap">
-                {tpl.provider === "aws" && (
+                {wizardFor(tpl.provider) && (
                   <Button variant="secondary" onClick={() => setWizardOpen(true)}>
-                    <KeyRound className="h-4 w-4 mr-1.5" /> Guided AWS setup
+                    <KeyRound className="h-4 w-4 mr-1.5" /> Guided {PROVIDER_META[tpl.provider as CloudProvider]?.label ?? tpl.provider} setup
                   </Button>
                 )}
                 <Button variant="outline" onClick={previewBinding} disabled={previewing}>
@@ -399,49 +401,14 @@ export default function AccessTemplateDetail() {
 
 
               {preview && (
-                <div className="rounded-lg border border-border bg-background/40 p-4 space-y-3">
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      <ShieldCheck className="h-3.5 w-3.5" /> Least-privilege preview
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline" className={preview.valid ? "text-success border-success/40 bg-success/10" : "text-destructive border-destructive/40 bg-destructive/10"}>
-                        {preview.valid ? "Valid binding" : "Invalid binding"}
-                      </Badge>
-                      <Badge variant="outline" className={RISK_STYLE[preview.risk]}>{preview.risk} risk</Badge>
-                    </div>
-                  </div>
-
-                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <div><dt className="text-muted-foreground">Principal</dt><dd className="font-mono break-all">{preview.principal}</dd></div>
-                    <div><dt className="text-muted-foreground">Scope</dt><dd className="font-mono break-all">{preview.scope}</dd></div>
-                    <div><dt className="text-muted-foreground">Time box</dt><dd>{preview.ttl}</dd></div>
-                    <div><dt className="text-muted-foreground">Revocation</dt><dd>{preview.revocation}</dd></div>
-                  </dl>
-
-                  {preview.permissions.length > 0 && (
-                    <ul className="list-disc pl-5 space-y-1 text-xs text-muted-foreground">
-                      {preview.permissions.map((p) => <li key={p}>{p}</li>)}
-                    </ul>
-                  )}
-
-                  {preview.errors.map((e) => (
-                    <p key={e.field + e.message} className="text-xs text-destructive flex items-start gap-1.5">
-                      <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" /><span><strong>{e.field}:</strong> {e.message}</span>
-                    </p>
-                  ))}
-                  {preview.warnings.map((w) => (
-                    <p key={w.field + w.message} className="text-xs text-warning flex items-start gap-1.5">
-                      <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" /><span><strong>{w.field}:</strong> {w.message}</span>
-                    </p>
-                  ))}
-                </div>
+                <BindingValidationReport preview={preview} binding={binding} templateId={tpl.id} />
               )}
             </div>
-            {tpl.provider === "aws" && (
-              <AwsBindingWizard
+            {wizardFor(tpl.provider) && (
+              <CloudBindingWizard
                 open={wizardOpen}
                 onOpenChange={setWizardOpen}
+                provider={tpl.provider}
                 templateId={tpl.id}
                 initial={binding}
                 onSaved={() => fetchAll()}
