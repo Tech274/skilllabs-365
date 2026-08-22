@@ -380,7 +380,12 @@ export default function AccessTemplateDetail() {
                   {f.hint && <p className="text-[11px] text-muted-foreground">{f.hint}</p>}
                 </div>
               ))}
-              <div className="flex justify-end gap-2">
+              <div className="flex justify-end gap-2 flex-wrap">
+                {tpl.provider === "aws" && (
+                  <Button variant="secondary" onClick={() => setWizardOpen(true)}>
+                    <KeyRound className="h-4 w-4 mr-1.5" /> Guided AWS setup
+                  </Button>
+                )}
                 <Button variant="outline" onClick={previewBinding} disabled={previewing}>
                   {previewing ? "Validating..." : "Validate & preview scope"}
                 </Button>
@@ -388,6 +393,7 @@ export default function AccessTemplateDetail() {
                   {savingBinding ? "Saving..." : "Save binding"}
                 </Button>
               </div>
+
 
               {preview && (
                 <div className="rounded-lg border border-border bg-background/40 p-4 space-y-3">
