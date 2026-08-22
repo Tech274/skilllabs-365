@@ -29,6 +29,7 @@ import {
   type AccessTemplate, type TemplateBatch, type TemplateWorkspaceBatch, type CloudProvider,
   type AccessSession, type TemplateAssignment,
 } from "@/lib/cloud-access";
+import { AwsBindingWizard } from "@/components/AwsBindingWizard";
 
 const emptyBatch = { name: "", start_date: "", end_date: "", credit_allocation: 0, session_duration_override: null as number | null };
 const emptyWsBatch = { name: "", start_date: "", end_date: "", shared_credit_pool: 0 };
@@ -65,6 +66,8 @@ export default function AccessTemplateDetail() {
   const [savingBinding, setSavingBinding] = useState(false);
   const [preview, setPreview] = useState<BindingPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+
 
   const [loading, setLoading] = useState(true);
   const [batches, setBatches] = useState<TemplateBatch[]>([]);
