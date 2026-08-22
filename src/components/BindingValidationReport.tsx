@@ -42,8 +42,36 @@ export function BindingValidationReport({ preview, binding, templateId }: Props)
   const missing = missingRequiredFields(preview.provider, binding);
   const conditions = def ? def.conditions(binding) : [];
   const artifacts = bindingArtifacts(preview.provider, binding);
+  const [busy, setBusy] = useState<string | null>(null);
 
-  const download = () => {
+  /**
+   * Binding artifacts embed principals, scopes and account identifiers, so the
+   * download is authorized server-side (admin-only) and audit-logged before the
+   * file is produced — the admin route guard alone is not a security boundary.
+   */
+  const authorize = async (artifactId: string): Promise<boolean> => {
+    const { data, error } = await supabase.functions.invoke("readiness-admin", {
+      body: { action: "artifact_access", template_id: templateId ?? null, artifact: artifactId },
+    });
+    if (error || !data?.allowed) {
+      toast.error("Not authorized to download binding artifacts", {
+        description: "Only platform admins can export cloud binding details.",
+      });
+      return false;
+    }
+    return true;
+  };
+
+  const guarded = async (artifactId: string, run: () => void) => {
+    setBusy(artifactId);
+    try {
+      if (await authorize(artifactId)) run();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const download = () => guarded("validation-report", () => {
     const report = {
       generated_at: new Date().toISOString(),
       template_id: templateId ?? null,
@@ -66,7 +94,8 @@ export function BindingValidationReport({ preview, binding, templateId }: Props)
     a.download = `binding-validation-${preview.provider}-${Date.now()}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  };
+  });
+
 
   return (
     <div className="rounded-lg border border-border bg-background/40 p-4 space-y-4">
