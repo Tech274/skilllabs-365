@@ -334,13 +334,57 @@ export default function AccessTemplateDetail() {
                   {f.hint && <p className="text-[11px] text-muted-foreground">{f.hint}</p>}
                 </div>
               ))}
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={previewBinding} disabled={previewing}>
+                  {previewing ? "Validating..." : "Validate & preview scope"}
+                </Button>
                 <Button onClick={saveBinding} disabled={savingBinding}>
                   {savingBinding ? "Saving..." : "Save binding"}
                 </Button>
               </div>
+
+              {preview && (
+                <div className="rounded-lg border border-border bg-background/40 p-4 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      <ShieldCheck className="h-3.5 w-3.5" /> Least-privilege preview
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge variant="outline" className={preview.valid ? "text-success border-success/40 bg-success/10" : "text-destructive border-destructive/40 bg-destructive/10"}>
+                        {preview.valid ? "Valid binding" : "Invalid binding"}
+                      </Badge>
+                      <Badge variant="outline" className={RISK_STYLE[preview.risk]}>{preview.risk} risk</Badge>
+                    </div>
+                  </div>
+
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div><dt className="text-muted-foreground">Principal</dt><dd className="font-mono break-all">{preview.principal}</dd></div>
+                    <div><dt className="text-muted-foreground">Scope</dt><dd className="font-mono break-all">{preview.scope}</dd></div>
+                    <div><dt className="text-muted-foreground">Time box</dt><dd>{preview.ttl}</dd></div>
+                    <div><dt className="text-muted-foreground">Revocation</dt><dd>{preview.revocation}</dd></div>
+                  </dl>
+
+                  {preview.permissions.length > 0 && (
+                    <ul className="list-disc pl-5 space-y-1 text-xs text-muted-foreground">
+                      {preview.permissions.map((p) => <li key={p}>{p}</li>)}
+                    </ul>
+                  )}
+
+                  {preview.errors.map((e) => (
+                    <p key={e.field + e.message} className="text-xs text-destructive flex items-start gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" /><span><strong>{e.field}:</strong> {e.message}</span>
+                    </p>
+                  ))}
+                  {preview.warnings.map((w) => (
+                    <p key={w.field + w.message} className="text-xs text-warning flex items-start gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" /><span><strong>{w.field}:</strong> {w.message}</span>
+                    </p>
+                  ))}
+                </div>
+              )}
             </div>
           </TabsContent>
+
 
           {/* BATCH TAB */}
           <TabsContent value="batch" className="mt-4">
