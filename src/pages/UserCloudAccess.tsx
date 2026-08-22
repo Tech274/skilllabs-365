@@ -330,6 +330,8 @@ function TemplateView({ id }: { id: string }) {
 
   const isLive = !!session && ACTIVE_STATUSES.includes(session.status);
   const notReady = !!readiness && !readiness.ready;
+  /** Seconds until the next automatic readiness poll (20s cadence). */
+  const nextCheckIn = Math.max(0, 20 - Math.floor((now - lastCheckAt) / 1000));
   const remainingMs = isLive ? Math.max(0, new Date(session!.expires_at).getTime() - now) : 0;
   const mins = Math.floor(remainingMs / 60000);
   const secs = Math.floor((remainingMs % 60000) / 1000);
