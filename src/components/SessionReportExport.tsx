@@ -1,3 +1,5 @@
+import { drawBrandHeader, drawBrandFooter } from "@/lib/pdf-brand";
+import { BRAND } from "@/lib/brand";
 import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -126,8 +128,8 @@ export function SessionReportExport(props: Props) {
           }
         };
 
-        line("Lab Session Troubleshooting Report", 16, true);
-        line(`Generated ${new Date(report.generatedAt).toLocaleString()}`);
+        y = await drawBrandHeader(doc, "Lab Session Troubleshooting Report", margin);
+        line(`{BRAND.name} · Generated ${new Date(report.generatedAt).toLocaleString()}`);
         y += 8;
 
         line("Virtual machine", 12, true);
@@ -175,6 +177,7 @@ export function SessionReportExport(props: Props) {
           `[${new Date(String(e.created_at)).toLocaleTimeString()}] ${e.step} — ${e.status}${e.message ? `: ${e.message}` : ""}`,
         ));
 
+        drawBrandFooter(doc, margin);
         download(doc.output("blob"), `session-troubleshooting-${slug}-${Date.now()}.pdf`);
       }
       toast({ title: "Report exported", description: `Troubleshooting report downloaded as ${kind.toUpperCase()}.` });

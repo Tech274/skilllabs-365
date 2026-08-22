@@ -3,7 +3,7 @@ import {
   Settings, Cloud, BookOpen, LogOut, GraduationCap, FileText,
   Loader2, X, KeyRound, Sparkles, ChevronRight, Rocket, ClipboardList } from "lucide-react";
 
-import brandLogo from "@/assets/skilltrack-logo.png.asset.json";
+import { BRAND } from "@/lib/brand";
 import { NavLink } from "@/components/NavLink";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/use-auth";
@@ -226,11 +226,19 @@ export function AppSidebar() {
       <SidebarHeader className="p-4">
         <div className="flex items-center gap-2">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 glow-primary overflow-hidden">
-            <img src={brandLogo.url} alt="Skilltrack-365 logo" className="h-7 w-7 object-contain" />
+            <img
+              src={BRAND.logoUrl}
+              alt={`${BRAND.name} logo`}
+              className="h-7 w-7 object-contain"
+              onError={(e) => {
+                const el = e.currentTarget;
+                if (!el.src.endsWith(BRAND.logoFallbackUrl)) el.src = BRAND.logoFallbackUrl;
+              }}
+            />
           </div>
           {!collapsed && (
             <div>
-              <h2 className="text-sm font-semibold text-foreground">Skilltrack-365</h2>
+              <h2 className="text-sm font-semibold text-foreground">{BRAND.name}</h2>
               <p className="text-xs text-muted-foreground">{roleLabel}</p>
             </div>
           )}

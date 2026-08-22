@@ -4,6 +4,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Loader2, ShieldCheck, TriangleAlert } from "lucide-react";
+import { BrandMark } from "@/components/BrandMark";
+import { BRAND } from "@/lib/brand";
 
 type AuthorizationDetails = {
   client?: { name?: string | null; client_uri?: string | null } | null;
@@ -82,7 +84,8 @@ export default function OAuthConsent() {
   const clientName = details?.client?.name ?? "this application";
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-background p-4">
+    <main className="min-h-screen flex flex-col items-center justify-center gap-6 bg-background p-4">
+      <BrandMark size="md" showTagline />
       <Card className="w-full max-w-md border-border/50 bg-card/80 backdrop-blur">
         {error ? (
           <>
@@ -110,7 +113,7 @@ export default function OAuthConsent() {
               </div>
               <CardTitle className="text-xl">Connect {clientName}</CardTitle>
               <CardDescription>
-                {clientName} is requesting access to Skilltrack-365 Labs as you.
+                {clientName} is requesting access to {BRAND.name} Labs as you.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2 text-sm text-muted-foreground">

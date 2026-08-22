@@ -3,6 +3,8 @@
 // Covers active and completed sessions: resource tags, hour-by-hour breakdown,
 // instance type / price model / hourly rate, and the session total. Exports as
 // CSV, JSON or PDF.
+import { drawBrandHeader, drawBrandFooter } from "@/lib/pdf-brand";
+import { BRAND } from "@/lib/brand";
 import { useState } from "react";
 import { Download, FileJson, FileSpreadsheet, FileText, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -193,8 +195,8 @@ export function SessionCostReport({ vmId, sessionId, className }: Props) {
           }
         };
 
-        line("Lab Session Cost Report", 16, true);
-        line(`Generated ${new Date(report.generated_at).toLocaleString()}`);
+        y = await drawBrandHeader(doc, "Lab Session Cost Report", margin);
+        line(`{BRAND.name} · Generated ${new Date(report.generated_at).toLocaleString()}`);
         y += 8;
 
         line("Session", 12, true);
@@ -221,6 +223,7 @@ export function SessionCostReport({ vmId, sessionId, className }: Props) {
 
         line(`Total: ${report.total_hours.toFixed(2)} hours — ${report.currency} ${report.total_cost.toFixed(2)}`, 12, true);
 
+        drawBrandFooter(doc, margin);
         download(doc.output("blob"), `${name}.pdf`);
       }
       toast({ title: "Cost report exported", description: `Downloaded as ${kind.toUpperCase()}.` });
