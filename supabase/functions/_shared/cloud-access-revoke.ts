@@ -80,7 +80,7 @@ export async function revokeAccessSession(
     reason: RevokeReason;
     actorId?: string | null;
     actorType?: "user" | "system" | "watchdog" | "cron";
-    message?: string;
+    message?: string | null;
     /** Keep the row active (used when immediately re-minting). */
     keepActive?: boolean;
   },
