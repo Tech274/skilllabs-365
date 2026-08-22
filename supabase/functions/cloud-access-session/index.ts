@@ -156,25 +156,20 @@ Deno.serve(async (req) => {
         blockers.unshift({ field: "status", message: "This template is not published yet." });
       }
 
-      // Audit every blocked readiness check so admins can see exactly which
-      // binding fields stopped a learner from generating a link.
+      // Audit every blocked readiness check and alert admins (in-app + email)
+      // with the exact binding fields that stopped a learner.
       if (blockers.length > 0) {
-        await recordAudit(admin, {
-          actorId: userId,
-          actorType: "user",
-          action: "template.readiness_blocked",
-          entityType: "access_template",
-          entityId: template_id,
-          entityLabel: tpl.name ?? null,
-          outcome: "blocked",
-          changes: {
-            provider: tpl.provider,
-            status: tpl.status,
-            provider_account_linked: Boolean(account),
-            missing_fields: blockers.map((b) => b.field),
-            blockers,
-          },
-          message: `Link generation blocked: ${blockers.map((b) => b.field).join(", ")}`,
+        const { data: prof } = await admin
+          .from("profiles").select("email").eq("user_id", userId).maybeSingle();
+        await alertReadinessBlocked(admin, {
+          userId,
+          userEmail: prof?.email ?? auth.email ?? null,
+          templateId: template_id,
+          templateName: tpl.name ?? null,
+          provider: tpl.provider,
+          status: tpl.status,
+          providerAccountLinked: Boolean(account),
+          blockers,
         });
       }
 
