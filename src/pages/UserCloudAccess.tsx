@@ -6,6 +6,7 @@ import {
   RefreshCw, AlertCircle, CheckCircle2, Copy, KeyRound, LogOut, Timer, Eye, EyeOff, ShieldCheck, FileDown,
 } from "lucide-react";
 import { downloadAccessInstructions } from "@/lib/access-instructions-pdf";
+import { edgeErrorMessage } from "@/lib/edge-error";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -195,6 +196,22 @@ function TemplateView({ id }: { id: string }) {
 
   const meta = tpl ? PROVIDER_META[tpl.provider as CloudProvider] : null;
 
+  // Ask the server whether this template can actually mint credentials, so the
+  // learner sees "not configured yet" instead of a failed Generate Link.
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    (async () => {
+      const { data, error } = await supabase.functions.invoke("cloud-access-session", {
+        body: { action: "readiness", template_id: id },
+      });
+      if (cancelled) return;
+      if (error || !data) { setReadiness(null); return; }
+      setReadiness(data as Readiness);
+    })();
+    return () => { cancelled = true; };
+  }, [id]);
+
   const callSession = async (action: "create" | "refresh" | "end", busyKey: typeof busy) => {
     setBusy(busyKey);
     try {
@@ -210,7 +227,11 @@ function TemplateView({ id }: { id: string }) {
       if (action === "refresh") toast({ title: "Credentials refreshed" });
       if (action === "end") toast({ title: "Session ended", description: "Cloud credentials were revoked." });
     } catch (e) {
-      toast({ title: `Failed to ${action}`, description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+      toast({
+        title: `Failed to ${action}`,
+        description: await edgeErrorMessage(e, "Unknown error"),
+        variant: "destructive",
+      });
     } finally {
       setBusy(null);
     }
