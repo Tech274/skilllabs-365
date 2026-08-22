@@ -292,7 +292,12 @@ function TemplateView({ id }: { id: string }) {
     setBusy(busyKey);
     try {
       const body: Record<string, unknown> = { action };
-      if (action === "create") body.template_id = id;
+      if (action === "create") {
+        body.template_id = id;
+        // Persist the intent up-front: if minting fails or the page is
+        // refreshed mid-flight, the request survives and can be resumed.
+        savePendingLabRequest(id, { templateName: tpl?.name ?? null, provider: tpl?.provider ?? null });
+      }
       if ((action === "refresh" || action === "end") && session) body.session_id = session.id;
       const { data, error } = await supabase.functions.invoke("cloud-access-session", { body });
       if (error) throw error;
@@ -431,6 +436,12 @@ function TemplateView({ id }: { id: string }) {
                     so temporary credentials can't be issued right now. This page re-checks automatically — or use
                     <strong> Try again</strong> once they tell you it's fixed.
                   </p>
+                  {pending && (
+                    <p className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-primary">
+                      Your request is saved. It resumes automatically once the administrator finishes the setup — even if
+                      you close or refresh this page.
+                    </p>
+                  )}
                   <ul className="space-y-1.5 text-xs text-muted-foreground">
                     {readiness!.blockers.map((b) => (
                       <li key={`${b.field}-${b.message}`} className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2">
