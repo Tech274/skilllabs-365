@@ -129,6 +129,8 @@ function TemplateView({ id }: { id: string }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<"generate" | "refresh" | "end" | null>(null);
   const [readiness, setReadiness] = useState<Readiness | null>(null);
+  /** When the last readiness poll completed — drives the retry countdown. */
+  const [lastCheckAt, setLastCheckAt] = useState<number>(() => Date.now());
   const [reconnecting, setReconnecting] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [pending, setPending] = useState<PendingLabRequest | null>(() => loadPendingLabRequest(id));
@@ -221,6 +223,7 @@ function TemplateView({ id }: { id: string }) {
     if (error || !data) return null;
     const next = data as Readiness;
     setReadiness(next);
+    setLastCheckAt(Date.now());
     if (!next.ready) {
       // Remember the pending request (and what blocked it) so a refresh or a
       // later "Try again" continues the same lab request.
@@ -327,6 +330,8 @@ function TemplateView({ id }: { id: string }) {
 
   const isLive = !!session && ACTIVE_STATUSES.includes(session.status);
   const notReady = !!readiness && !readiness.ready;
+  /** Seconds until the next automatic readiness poll (20s cadence). */
+  const nextCheckIn = Math.max(0, 20 - Math.floor((now - lastCheckAt) / 1000));
   const remainingMs = isLive ? Math.max(0, new Date(session!.expires_at).getTime() - now) : 0;
   const mins = Math.floor(remainingMs / 60000);
   const secs = Math.floor((remainingMs % 60000) / 1000);
@@ -442,14 +447,30 @@ function TemplateView({ id }: { id: string }) {
                       you close or refresh this page.
                     </p>
                   )}
-                  <ul className="space-y-1.5 text-xs text-muted-foreground">
-                    {readiness!.blockers.map((b) => (
-                      <li key={`${b.field}-${b.message}`} className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2">
-                        <span className="font-mono text-[10px] uppercase tracking-wider text-warning">{b.field}</span>
-                        <span className="block mt-0.5">{b.message}</span>
-                      </li>
-                    ))}
-                  </ul>
+
+                  <div className="rounded-lg border border-border bg-background/40 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        What I need from my administrator
+                      </p>
+                      <span className="text-[11px] text-muted-foreground">
+                        Re-checking in {nextCheckIn}s
+                        {pending ? ` · attempt ${pending.attempts}` : ""}
+                      </span>
+                    </div>
+                    <ul className="space-y-1.5 text-xs text-muted-foreground">
+                      {readiness!.blockers.map((b) => (
+                        <li key={`${b.field}-${b.message}`} className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2">
+                          <span className="font-mono text-[10px] uppercase tracking-wider text-warning">{b.field}</span>
+                          <span className="block mt-0.5">{b.message}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-[11px] text-muted-foreground">
+                      Your administrator has already been notified with these exact items. Most binding fixes take a few
+                      minutes — leave this page open and it will unblock itself.
+                    </p>
+                  </div>
                 </div>
               ) : (
                 <p className="text-sm text-muted-foreground mb-4">
