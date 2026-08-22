@@ -5,6 +5,7 @@ import { createSession as gcpCreate } from "../_shared/cloud-providers/gcp.ts";
 import { resolveAccount, serviceClient, type ProviderKey } from "../_shared/cloud-providers/accounts.ts";
 import { revokeAccessSession, auditMint, type AccessSessionRow } from "../_shared/cloud-access-revoke.ts";
 import { validateBinding } from "../_shared/access-binding.ts";
+import { sendAccessGrantedEmail } from "../_shared/notify-email.ts";
 
 type Provider = ProviderKey;
 
@@ -195,6 +196,15 @@ Deno.serve(async (req) => {
           action: "grant", expiresAt, trigger: "user_generate",
         });
 
+        // Branded grant notification (best-effort; never blocks the session).
+        const grantMail = await sendAccessGrantedEmail(admin, {
+          userId, templateName: tpl.name, provider: tpl.provider,
+          region: tpl.region, expiresAt,
+        });
+        await logEvent(supabase, pending.id, "notification.granted", userId, {
+          channel: "email", outcome: grantMail.outcome, detail: grantMail.detail ?? null,
+        });
+
         const { data: full } = await supabase.from("access_sessions").select("*").eq("id", pending.id).maybeSingle();
         return jsonResponse({ session: full });
       } catch (err) {
@@ -290,6 +300,14 @@ Deno.serve(async (req) => {
           sessionId: session_id, userId, templateId: sess.template_id, templateName: tpl.name,
           provider: sess.provider, binding: (tpl.provider_config ?? {}) as Record<string, unknown>,
           action: "remint", expiresAt: proposedExpiry.toISOString(), trigger: action,
+        });
+
+        const remintMail = await sendAccessGrantedEmail(admin, {
+          userId, templateName: tpl.name, provider: sess.provider,
+          region: tpl.region, expiresAt: proposedExpiry.toISOString(), remint: true,
+        });
+        await logEvent(supabase, session_id, "notification.granted", userId, {
+          channel: "email", outcome: remintMail.outcome, detail: remintMail.detail ?? null, trigger: action,
         });
 
         const { data: full } = await supabase.from("access_sessions").select("*").eq("id", session_id).maybeSingle();
