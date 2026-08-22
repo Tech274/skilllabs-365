@@ -124,6 +124,45 @@ Deno.serve(async (req) => {
       return jsonResponse({ preview });
     }
 
+    // -------------------------------------------------------------- readiness
+    // Learner-facing: can this template actually mint credentials right now?
+    // Returns only field names + plain-language reasons, never any secret.
+    if (action === "readiness") {
+      const template_id = String(body.template_id || "");
+      if (!template_id) return errorResponse("template_id required", 400);
+
+      const { data: allowed } = await supabase.rpc("user_can_access_template", { _user_id: userId, _template_id: template_id });
+      if (!allowed) return errorResponse("Forbidden: not entitled to this template", 403);
+
+      const { data: tpl } = await supabase.from("access_templates").select("*").eq("id", template_id).maybeSingle();
+      if (!tpl) return errorResponse("Template not found", 404);
+
+      const account = await resolveAccount(admin, tpl.provider as Provider, tpl.provider_account_id);
+      const check = validateBinding(tpl.provider, (tpl.provider_config ?? {}) as Record<string, unknown>, {
+        durationMinutes: tpl.session_duration_minutes,
+        region: tpl.region,
+        accountDefaults: account?.config ?? null,
+      });
+
+      const blockers = check.errors.map((e) => ({ field: e.field, message: e.message }));
+      if (!account) {
+        blockers.unshift({
+          field: "provider_account",
+          message: "No cloud provider account is linked to this template. An administrator must connect one under Resource Providers.",
+        });
+      }
+      if (tpl.status !== "published") {
+        blockers.unshift({ field: "status", message: "This template is not published yet." });
+      }
+
+      return jsonResponse({
+        ready: blockers.length === 0,
+        provider: tpl.provider,
+        blockers,
+        warnings: check.warnings.map((w) => ({ field: w.field, message: w.message })),
+      });
+    }
+
     // ---------------------------------------------------------------- create
     if (action === "create") {
       const template_id = String(body.template_id || "");
@@ -144,7 +183,8 @@ Deno.serve(async (req) => {
       });
       if (!check.valid) {
         return errorResponse(
-          `Access binding is incomplete: ${check.errors.map((e) => e.message).join(" ")}`,
+          "This cloud access template is not fully configured yet, so credentials cannot be issued. "
+            + `Ask your administrator to complete it: ${check.errors.map((e) => e.message).join(" ")}`,
           400,
         );
       }

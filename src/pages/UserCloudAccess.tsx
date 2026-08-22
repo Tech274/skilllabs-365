@@ -6,6 +6,7 @@ import {
   RefreshCw, AlertCircle, CheckCircle2, Copy, KeyRound, LogOut, Timer, Eye, EyeOff, ShieldCheck, FileDown,
 } from "lucide-react";
 import { downloadAccessInstructions } from "@/lib/access-instructions-pdf";
+import { edgeErrorMessage } from "@/lib/edge-error";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,13 @@ import {
   PROVIDER_META, SESSION_STATUS_STYLE, formatDuration, formatCredit,
   type AccessTemplate, type AccessSession, type CloudProvider,
 } from "@/lib/cloud-access";
+
+interface Readiness {
+  ready: boolean;
+  provider: string;
+  blockers: { field: string; message: string }[];
+  warnings: { field: string; message: string }[];
+}
 
 export default function UserCloudAccess() {
   const { id } = useParams<{ id?: string }>();
@@ -117,6 +125,7 @@ function TemplateView({ id }: { id: string }) {
   const [session, setSession] = useState<AccessSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<"generate" | "refresh" | "end" | null>(null);
+  const [readiness, setReadiness] = useState<Readiness | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
   const [lastMint, setLastMint] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -195,6 +204,22 @@ function TemplateView({ id }: { id: string }) {
 
   const meta = tpl ? PROVIDER_META[tpl.provider as CloudProvider] : null;
 
+  // Ask the server whether this template can actually mint credentials, so the
+  // learner sees "not configured yet" instead of a failed Generate Link.
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    (async () => {
+      const { data, error } = await supabase.functions.invoke("cloud-access-session", {
+        body: { action: "readiness", template_id: id },
+      });
+      if (cancelled) return;
+      if (error || !data) { setReadiness(null); return; }
+      setReadiness(data as Readiness);
+    })();
+    return () => { cancelled = true; };
+  }, [id]);
+
   const callSession = async (action: "create" | "refresh" | "end", busyKey: typeof busy) => {
     setBusy(busyKey);
     try {
@@ -210,7 +235,11 @@ function TemplateView({ id }: { id: string }) {
       if (action === "refresh") toast({ title: "Credentials refreshed" });
       if (action === "end") toast({ title: "Session ended", description: "Cloud credentials were revoked." });
     } catch (e) {
-      toast({ title: `Failed to ${action}`, description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+      toast({
+        title: `Failed to ${action}`,
+        description: await edgeErrorMessage(e, "Unknown error"),
+        variant: "destructive",
+      });
     } finally {
       setBusy(null);
     }
@@ -220,6 +249,7 @@ function TemplateView({ id }: { id: string }) {
   if (!tpl || !meta) return <DashboardLayout><div className="p-8"><EmptyState icon={Cloud} title="Not available" description="This template is not published or not assigned to you." /></div></DashboardLayout>;
 
   const isLive = !!session && ACTIVE_STATUSES.includes(session.status);
+  const notReady = !!readiness && !readiness.ready;
   const remainingMs = isLive ? Math.max(0, new Date(session!.expires_at).getTime() - now) : 0;
   const mins = Math.floor(remainingMs / 60000);
   const secs = Math.floor((remainingMs % 60000) / 1000);
@@ -312,10 +342,36 @@ function TemplateView({ id }: { id: string }) {
 
         {!isLive ? (
           <div className="rounded-xl border border-border bg-card p-6 text-center">
-            <p className="text-sm text-muted-foreground mb-4">
-              Click <strong>Generate Link</strong> to create a temporary session and obtain a federated console URL.
-            </p>
-            <Button onClick={() => callSession("create", "generate")} disabled={busy === "generate" || !meta.implemented} size="lg">
+            {notReady ? (
+              <div className="mx-auto max-w-xl text-left space-y-3">
+                <div className="flex items-center gap-2 text-warning">
+                  <AlertCircle className="h-4 w-4" />
+                  <span className="text-sm font-semibold">This lab isn't ready yet</span>
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  Your administrator still has to finish connecting this {meta.label} template to a cloud account,
+                  so temporary credentials can't be issued right now.
+                </p>
+                <ul className="space-y-1.5 text-xs text-muted-foreground">
+                  {readiness!.blockers.map((b) => (
+                    <li key={`${b.field}-${b.message}`} className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2">
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-warning">{b.field}</span>
+                      <span className="block mt-0.5">{b.message}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground mb-4">
+                Click <strong>Generate Link</strong> to create a temporary session and obtain a federated console URL.
+              </p>
+            )}
+            <Button
+              onClick={() => callSession("create", "generate")}
+              disabled={busy === "generate" || !meta.implemented || notReady}
+              size="lg"
+              className={notReady ? "mt-4" : undefined}
+            >
               {busy === "generate" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
               Generate Link
             </Button>
