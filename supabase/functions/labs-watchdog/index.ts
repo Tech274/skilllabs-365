@@ -108,9 +108,10 @@ Deno.serve(async (req) => {
     }
 
     // 1. Labs past expires_at, plus labs wedged in provisioning far too long.
+    const VM_COLS = "id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id, provider, region";
     const { data: expiredVms } = await supabase
       .from("virtual_machines")
-      .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id")
+      .select(VM_COLS)
       .in("status", ["provisioning", "starting", "running", "deallocated"])
       .not("expires_at", "is", null)
       .lt("expires_at", nowIso)
@@ -118,7 +119,7 @@ Deno.serve(async (req) => {
 
     const { data: stuckVms } = await supabase
       .from("virtual_machines")
-      .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id")
+      .select(VM_COLS)
       .eq("status", "provisioning")
       .lt("created_at", stuckCutoff)
       .limit(MAX_PER_RUN);
@@ -126,42 +127,36 @@ Deno.serve(async (req) => {
     const targets = new Map<string, WatchdogVm>();
     for (const vm of [...(expiredVms ?? []), ...(stuckVms ?? [])] as WatchdogVm[]) targets.set(vm.id, vm);
 
-    // 2. Active sessions whose VM already died or whose expiry passed.
-    const { data: expiredSessions } = await supabase
+    // 2. Active sessions whose VM already expired or is gone. `sessions` has no
+    // expiry column of its own — expiry lives on virtual_machines.expires_at.
+    const targetIds = [...targets.keys()];
+    const { data: activeSessions } = await supabase
       .from("sessions")
-      .select("id, vm_id, user_id, expires_at")
+      .select("id, vm_id, user_id, status")
       .eq("status", "active")
-      .not("expires_at", "is", null)
-      .lt("expires_at", nowIso)
-      .limit(MAX_PER_RUN);
+      .limit(MAX_PER_RUN * 4);
+
+    const expiredSessions = (activeSessions ?? []).filter((s) => !s.vm_id || targetIds.includes(s.vm_id));
 
     if (dryRun) {
       return jsonResponse({
         dry_run: true,
         correlation_id: correlationId,
-        expired_vms: [...targets.keys()],
-        expired_sessions: (expiredSessions ?? []).map((s) => s.id),
+        expired_vms: targetIds,
+        expired_sessions: expiredSessions.map((s) => s.id),
       });
     }
 
     // Close expired sessions first so the UI stops showing them as live.
-    for (const s of expiredSessions ?? []) {
+    for (const s of expiredSessions) {
       await supabase
         .from("sessions")
         .update({ status: "completed", ended_at: nowIso })
         .eq("id", s.id)
         .eq("status", "active");
       actions.push(`session ${s.id.slice(0, 8)}: closed (expired)`);
-      if (s.vm_id && !targets.has(s.vm_id)) {
-        const { data: vm } = await supabase
-          .from("virtual_machines")
-          .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id")
-          .eq("id", s.vm_id)
-          .not("status", "in", "(terminated,failed)")
-          .maybeSingle();
-        if (vm) targets.set(vm.id, vm as WatchdogVm);
-      }
     }
+
 
     // Azure credentials always come from the Resource Providers registry, keyed
     // by the account that provisioned each VM.
