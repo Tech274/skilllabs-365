@@ -11,6 +11,7 @@ import { getAzureToken } from "../_shared/azure-preflight.ts";
 import {
   awsStateToVmStatus, describeInstance, normalizeAwsRegion, resolveAwsRuntime,
 } from "../_shared/cloud-providers/aws-runtime.ts";
+import { preflightProvider } from "../_shared/provider-preflight.ts";
 
 const SOURCE = "guacamole-proxy";
 
@@ -412,6 +413,37 @@ Deno.serve(async (req) => {
           vm_name: vm.azure_vm_id ?? null,
         },
       });
+
+      // Credential preflight: verify the Resource Provider backing this lab has
+      // every required field *before* any cloud call, so a misconfigured
+      // account fails with an actionable message instead of ProviderConfigError.
+      const vmProviderKey = String(vm.provider ?? "azure");
+      const preflight = await preflightProvider(supabase, vmProviderKey, vm.provider_account_id ?? null);
+      if (!preflight.ok) {
+        const why = `${preflight.message} ${preflight.suggestion}`.trim();
+        await timeline.failed(SOURCE, "provider-preflight", why, {
+          provider: vmProviderKey,
+          account_id: preflight.account_id,
+          account_name: preflight.account_name,
+          missing_fields: preflight.missing_fields,
+        });
+        return new Response(
+          JSON.stringify({
+            error: why,
+            code: "ResourceProviderNotConfigured",
+            provider: vmProviderKey,
+            provider_account: preflight.account_name,
+            missing_fields: preflight.missing_fields,
+            setting: preflight.setting,
+            suggestion: preflight.suggestion,
+          }),
+          { status: 400, headers: { ...corsHeaders, ...correlationHeaders(correlationId), "Content-Type": "application/json" } },
+        );
+      }
+      await timeline.success(SOURCE, "provider-preflight", preflight.message, {
+        provider: vmProviderKey, account_name: preflight.account_name,
+      });
+
       // AWS instances live outside the gateway's VPC, so the public IP is the
       // only reachable address; Azure labs stay on the private network.
       const isPoweredOn = (v: unknown) => ["running", "ready", "active"].includes(String(v ?? "").toLowerCase());

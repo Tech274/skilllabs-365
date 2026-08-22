@@ -38,6 +38,7 @@ import AiStatus from "./pages/AiStatus";
 import AdminProvisioningExport from "./pages/AdminProvisioningExport";
 import AdminAuditLog from "./pages/AdminAuditLog";
 import AdminReadinessAudit from "./pages/AdminReadinessAudit";
+import AdminCredentialValidation from "./pages/AdminCredentialValidation";
 import AdminSessionLifecycle from "./pages/AdminSessionLifecycle";
 import AdminProvisioningRetries from "./pages/AdminProvisioningRetries";
 import AdminProvisioningStatus from "./pages/AdminProvisioningStatus";
@@ -79,6 +80,7 @@ const App = () => (
                 <Route path="/admin/cloud-reports" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminCloudReports /></RoleProtectedRoute>} />
                 <Route path="/admin/provisioning-export" element={<RoleProtectedRoute allowedRoles={["admin", "instructor"]}><AdminProvisioningExport /></RoleProtectedRoute>} />
                 <Route path="/admin/provisioning-status" element={<RoleProtectedRoute allowedRoles={["admin", "instructor"]}><AdminProvisioningStatus /></RoleProtectedRoute>} />
+                <Route path="/admin/credential-validation" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminCredentialValidation /></RoleProtectedRoute>} />
                 <Route path="/admin/readiness-audit" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminReadinessAudit /></RoleProtectedRoute>} />
                 <Route path="/admin/audit-log" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminAuditLog /></RoleProtectedRoute>} />
                 <Route path="/admin/session-lifecycle" element={<RoleProtectedRoute allowedRoles={["admin", "instructor"]}><AdminSessionLifecycle /></RoleProtectedRoute>} />

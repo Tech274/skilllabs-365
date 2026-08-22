@@ -1,6 +1,9 @@
-import { AlertTriangle, ShieldCheck, FileDown, CheckCircle2, Download } from "lucide-react";
+import { AlertTriangle, ShieldCheck, FileDown, CheckCircle2, Download, Loader2 } from "lucide-react";
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { supabase } from "@/integrations/supabase/client";
+import { toast } from "sonner";
 import { wizardFor, missingRequiredFields, bindingArtifacts, downloadArtifact } from "@/lib/binding-wizard";
 
 
@@ -39,8 +42,36 @@ export function BindingValidationReport({ preview, binding, templateId }: Props)
   const missing = missingRequiredFields(preview.provider, binding);
   const conditions = def ? def.conditions(binding) : [];
   const artifacts = bindingArtifacts(preview.provider, binding);
+  const [busy, setBusy] = useState<string | null>(null);
 
-  const download = () => {
+  /**
+   * Binding artifacts embed principals, scopes and account identifiers, so the
+   * download is authorized server-side (admin-only) and audit-logged before the
+   * file is produced — the admin route guard alone is not a security boundary.
+   */
+  const authorize = async (artifactId: string): Promise<boolean> => {
+    const { data, error } = await supabase.functions.invoke("readiness-admin", {
+      body: { action: "artifact_access", template_id: templateId ?? null, artifact: artifactId },
+    });
+    if (error || !data?.allowed) {
+      toast.error("Not authorized to download binding artifacts", {
+        description: "Only platform admins can export cloud binding details.",
+      });
+      return false;
+    }
+    return true;
+  };
+
+  const guarded = async (artifactId: string, run: () => void) => {
+    setBusy(artifactId);
+    try {
+      if (await authorize(artifactId)) run();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const download = () => guarded("validation-report", () => {
     const report = {
       generated_at: new Date().toISOString(),
       template_id: templateId ?? null,
@@ -63,7 +94,8 @@ export function BindingValidationReport({ preview, binding, templateId }: Props)
     a.download = `binding-validation-${preview.provider}-${Date.now()}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  };
+  });
+
 
   return (
     <div className="rounded-lg border border-border bg-background/40 p-4 space-y-4">
@@ -76,8 +108,10 @@ export function BindingValidationReport({ preview, binding, templateId }: Props)
             {preview.valid ? "Valid binding" : "Invalid binding"}
           </Badge>
           <Badge variant="outline" className={RISK_STYLE[preview.risk]}>{preview.risk} risk</Badge>
-          <Button variant="ghost" size="sm" onClick={download}>
-            <FileDown className="h-3.5 w-3.5 mr-1.5" /> Export
+          <Button variant="ghost" size="sm" onClick={download} disabled={busy === "validation-report"}>
+            {busy === "validation-report"
+              ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+              : <FileDown className="h-3.5 w-3.5 mr-1.5" />} Export
           </Button>
         </div>
       </div>
@@ -112,8 +146,10 @@ export function BindingValidationReport({ preview, binding, templateId }: Props)
                 <p className="text-xs font-medium text-foreground">{a.label}</p>
                 <p className="text-[11px] text-muted-foreground mt-0.5">{a.description}</p>
               </div>
-              <Button variant="outline" size="sm" className="shrink-0" onClick={() => downloadArtifact(a)}>
-                <Download className="h-3.5 w-3.5 mr-1.5" /> JSON
+              <Button variant="outline" size="sm" className="shrink-0" onClick={() => guarded(a.id, () => downloadArtifact(a))} disabled={busy === a.id}>
+                {busy === a.id
+                  ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                  : <Download className="h-3.5 w-3.5 mr-1.5" />} JSON
               </Button>
             </div>
           ))}
