@@ -59,6 +59,7 @@ export default function AdminReadinessAudit() {
   }, []);
 
   const [resolving, setResolving] = useState<string | null>(null);
+  const [view, setView] = useState<"blocks" | "lab" | "learner">("blocks");
 
   /**
    * Marks a readiness block as fixed: re-evaluates the template bindings
@@ -67,21 +68,20 @@ export default function AdminReadinessAudit() {
    */
   const resolve = async (templateId: string, label: string) => {
     setResolving(templateId);
-    const { data, error } = await supabase.functions.invoke("readiness-admin", {
-      body: { action: "resolve", template_id: templateId },
-    });
+    const outcome = await resolveReadinessBlock(templateId);
     setResolving(null);
-    if (error) {
-      toast.error("Could not resolve", { description: error.message });
+    if (outcome.error) {
+      toast.error("Could not resolve", { description: outcome.error });
       return;
     }
-    if (data?.resolved) {
+    if (outcome.resolved) {
       toast.success(`${label} is ready`, {
-        description: `${data.notified ?? 0} learner(s) notified to retry.`,
+        description: `${outcome.notified} learner(s) notified to retry.`,
       });
     } else {
       toast.warning(`${label} still blocked`, {
-        description: (data?.readiness?.blockers ?? []).map((b: Blocker) => b.field).join(", ") || "Bindings are still incomplete.",
+        description: (outcome.readiness?.blockers ?? []).map((b: Blocker) => b.field).join(", ")
+          || "Bindings are still incomplete.",
       });
     }
     load();
@@ -107,23 +107,31 @@ export default function AdminReadinessAudit() {
     return set;
   }, [rows]);
 
-  const filtered = useMemo(() => rows.filter((r) => {
-    if (r.action && r.action !== "template.readiness_blocked") return false;
+  // Filters apply to every readiness event (blocks + resolve outcomes) so the
+  // timeline and the CSV export always mirror what is on screen.
+  const matching = useMemo(() => rows.filter((r) => {
     const learner = (r.changes?.learner_email ?? r.actor_email ?? "").toLowerCase();
-    if (user.trim() && !learner.includes(user.trim().toLowerCase())) return false;
+    const isBlock = r.action === "template.readiness_blocked";
+    if (user.trim() && isBlock && !learner.includes(user.trim().toLowerCase())) return false;
     if (lab !== "all" && r.entity_id !== lab) return false;
     if (cloud !== "all" && r.changes?.provider !== cloud) return false;
     if (field !== "all" && !(r.changes?.missing_fields ?? []).includes(field)) return false;
     return true;
   }), [rows, user, lab, cloud, field]);
 
+  const filtered = useMemo(
+    () => matching.filter((r) => !r.action || r.action === "template.readiness_blocked"),
+    [matching],
+  );
+
+  const timeline = useMemo(
+    () => buildResolveTimeline(matching, view === "learner" ? "learner" : "lab"),
+    [matching, view],
+  );
+
   const exportCsv = () => {
-    const url = URL.createObjectURL(new Blob([toCsv(filtered)], { type: "text/csv" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `readiness-blocks-${Date.now()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(toReadinessCsv(matching), `readiness-audit-${Date.now()}.csv`);
+    toast.success("CSV exported", { description: `${matching.length} readiness event(s) with missing binding fields.` });
   };
 
   return (
