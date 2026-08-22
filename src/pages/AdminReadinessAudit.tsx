@@ -151,8 +151,8 @@ export default function AdminReadinessAudit() {
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               <span className="ml-1.5">Refresh</span>
             </Button>
-            <Button variant="outline" size="sm" onClick={exportCsv} disabled={filtered.length === 0}>
-              <Download className="h-4 w-4 mr-1.5" /> CSV
+            <Button variant="outline" size="sm" onClick={exportCsv} disabled={matching.length === 0}>
+              <Download className="h-4 w-4 mr-1.5" /> Export CSV
             </Button>
           </div>
         </div>
