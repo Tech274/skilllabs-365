@@ -46,17 +46,8 @@ Deno.serve(async (req) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    let userId: string | null = null;
-    const authClient = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_ANON_KEY")!, {
-      auth: { autoRefreshToken: false, persistSession: false },
-      global: { headers: { Authorization: `Bearer ${token}` } },
-    });
-    const { data: claimsData } = await authClient.auth.getClaims(token);
-    userId = (claimsData?.claims?.sub as string | undefined) ?? null;
-    if (!userId) {
-      const { data: userData } = await supabase.auth.getUser(token);
-      userId = userData?.user?.id ?? null;
-    }
+    const { data: userData } = await supabase.auth.getUser(token);
+    const userId: string | null = userData?.user?.id ?? null;
     if (!userId) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
         status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
