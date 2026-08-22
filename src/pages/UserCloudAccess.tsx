@@ -9,6 +9,8 @@ import { downloadAccessInstructions } from "@/lib/access-instructions-pdf";
 import { edgeErrorMessage } from "@/lib/edge-error";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
+import { CloudCredentialChecklist } from "@/components/CloudCredentialChecklist";
+
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/integrations/supabase/client";
