@@ -38,6 +38,7 @@ export function BindingValidationReport({ preview, binding, templateId }: Props)
   const def = wizardFor(preview.provider);
   const missing = missingRequiredFields(preview.provider, binding);
   const conditions = def ? def.conditions(binding) : [];
+  const artifacts = bindingArtifacts(preview.provider, binding);
 
   const download = () => {
     const report = {
