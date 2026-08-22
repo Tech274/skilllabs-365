@@ -108,20 +108,27 @@ function CatalogueView() {
   );
 }
 
+const ACTIVE_STATUSES = ["created", "active"];
+
 function TemplateView({ id }: { id: string }) {
   const navigate = useNavigate();
   const [tpl, setTpl] = useState<AccessTemplate | null>(null);
   const [session, setSession] = useState<AccessSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<"generate" | "refresh" | "end" | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [lastMint, setLastMint] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const remintingRef = useRef(false);
 
   const fetchTpl = useCallback(async () => {
     setLoading(true);
     const [tplRes, sRes] = await Promise.all([
       supabase.from("access_templates").select("*").eq("id", id).maybeSingle(),
-      supabase.from("access_sessions").select("*").eq("template_id", id).in("status", ["created", "active"]).order("started_at", { ascending: false }).limit(1).maybeSingle(),
+      // Latest session of any status: a terminal row still tells the learner
+      // whether their credentials were revoked, expired or signed out.
+      supabase.from("access_sessions").select("*").eq("template_id", id).order("started_at", { ascending: false }).limit(1).maybeSingle(),
     ]);
     setTpl(tplRes.data || null);
     setSession(sRes.data || null);
@@ -135,11 +142,54 @@ function TemplateView({ id }: { id: string }) {
     return () => { if (tickRef.current) clearInterval(tickRef.current); };
   }, []);
 
+  /**
+   * Automatic re-mint on reconnect: whenever the learner comes back to a live
+   * session (page load, tab focus) the server re-issues short-lived credentials
+   * if they are close to expiry, and revokes them outright if the timer is done.
+   */
+  const reconnect = useCallback(async () => {
+    if (!session || !ACTIVE_STATUSES.includes(session.status)) return;
+    if (remintingRef.current) return;
+    remintingRef.current = true;
+    setReconnecting(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("cloud-access-session", {
+        body: { action: "reconnect", session_id: session.id },
+      });
+      if (error) throw error;
+      if (data?.session) setSession(data.session);
+      if (data?.remint) {
+        setLastMint(Date.now());
+        toast({ title: "Credentials re-issued", description: "Fresh temporary credentials were minted for this session." });
+      }
+      if (data?.revoked) toast({ title: "Session expired", description: "Cloud credentials were revoked.", variant: "destructive" });
+    } catch {
+      /* silent: the timer and server-side sweeper remain authoritative */
+    } finally {
+      remintingRef.current = false;
+      setReconnecting(false);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (!session || !ACTIVE_STATUSES.includes(session.status)) return;
+    reconnect();
+    const onVisible = () => { if (document.visibilityState === "visible") reconnect(); };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.id, session?.status]);
+
   // Auto-mark expired client-side; backend cleanup is authoritative
   useEffect(() => {
     if (!session || session.status !== "active") return;
     const remaining = new Date(session.expires_at).getTime() - now;
-    if (remaining <= 0) fetchTpl();
+    if (remaining <= 0) reconnect().then(fetchTpl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [now, session, fetchTpl]);
 
   const meta = tpl ? PROVIDER_META[tpl.provider as CloudProvider] : null;
@@ -153,10 +203,11 @@ function TemplateView({ id }: { id: string }) {
       const { data, error } = await supabase.functions.invoke("cloud-access-session", { body });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
+      if (action === "create" || action === "refresh") setLastMint(Date.now());
       await fetchTpl();
       if (action === "create") toast({ title: "Session created", description: "Click Connect to open the console." });
       if (action === "refresh") toast({ title: "Credentials refreshed" });
-      if (action === "end") toast({ title: "Session ended" });
+      if (action === "end") toast({ title: "Session ended", description: "Cloud credentials were revoked." });
     } catch (e) {
       toast({ title: `Failed to ${action}`, description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
     } finally {
@@ -167,10 +218,25 @@ function TemplateView({ id }: { id: string }) {
   if (loading) return <DashboardLayout><div className="p-8 text-sm text-muted-foreground">Loading...</div></DashboardLayout>;
   if (!tpl || !meta) return <DashboardLayout><div className="p-8"><EmptyState icon={Cloud} title="Not available" description="This template is not published or not assigned to you." /></div></DashboardLayout>;
 
-  const remainingMs = session ? Math.max(0, new Date(session.expires_at).getTime() - now) : 0;
+  const isLive = !!session && ACTIVE_STATUSES.includes(session.status);
+  const remainingMs = isLive ? Math.max(0, new Date(session!.expires_at).getTime() - now) : 0;
   const mins = Math.floor(remainingMs / 60000);
   const secs = Math.floor((remainingMs % 60000) / 1000);
-  const refreshWindow = session && session.status === "active" && remainingMs < 10 * 60 * 1000 && remainingMs > 0;
+  const refreshWindow = !!session && session.status === "active" && remainingMs < 10 * 60 * 1000 && remainingMs > 0;
+  const totalMs = tpl.session_duration_minutes * 60_000;
+  const pctLeft = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
+  const revocationState: { label: string; tone: string; detail: string } = isLive
+    ? remainingMs <= 0
+      ? { label: "Revoking", tone: "text-warning border-warning/40 bg-warning/10", detail: "Timer reached zero — credentials are being withdrawn." }
+      : { label: "Credentials live", tone: "text-success border-success/40 bg-success/10", detail: "Temporary credentials are valid and governed by the platform." }
+    : session?.status === "completed"
+    ? { label: "Revoked (signed out)", tone: "text-muted-foreground border-border bg-muted/20", detail: "You ended the session; cloud credentials were revoked." }
+    : session?.status === "expired"
+    ? { label: "Revoked (expired)", tone: "text-muted-foreground border-border bg-muted/20", detail: "The session timer ran out and credentials were revoked." }
+    : session?.status === "revoked"
+    ? { label: "Revoked", tone: "text-destructive border-destructive/40 bg-destructive/10", detail: "Access was revoked — by an administrator or because your lab VM stopped." }
+    : { label: "No credentials", tone: "text-muted-foreground border-border bg-muted/20", detail: "Nothing is issued for this template right now." };
+
 
   return (
     <DashboardLayout>
