@@ -127,6 +127,8 @@ function TemplateView({ id }: { id: string }) {
   const [busy, setBusy] = useState<"generate" | "refresh" | "end" | null>(null);
   const [readiness, setReadiness] = useState<Readiness | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+
   const [lastMint, setLastMint] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
