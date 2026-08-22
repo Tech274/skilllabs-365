@@ -98,7 +98,12 @@ const Index = () => {
 
   const fetchQuotas = useCallback(async () => {
     try {
-      const { data, error } = await supabase.functions.invoke("azure-quota");
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (!accessToken) return;
+      const { data, error } = await supabase.functions.invoke("azure-quota", {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
       if (!error && data && !data.error) {
         setQuotas(data.quotas || {});
         setVmStatusCounts(data.vm_status_counts || {});
