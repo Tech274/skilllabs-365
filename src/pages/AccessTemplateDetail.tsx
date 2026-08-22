@@ -50,11 +50,6 @@ interface BindingPreview {
   risk: "low" | "medium" | "high";
 }
 
-const RISK_STYLE: Record<BindingPreview["risk"], string> = {
-  low: "text-success border-success/40 bg-success/10",
-  medium: "text-warning border-warning/40 bg-warning/10",
-  high: "text-destructive border-destructive/40 bg-destructive/10",
-};
 
 
 interface Profile { user_id: string; display_name: string | null; email: string | null; }
