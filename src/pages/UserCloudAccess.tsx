@@ -3,8 +3,9 @@ import { useNavigate, useParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   Cloud, Clock, CreditCard, Calendar, ArrowLeft, Loader2, ExternalLink,
-  RefreshCw, AlertCircle, CheckCircle2, Copy, KeyRound, LogOut, Timer, Eye, EyeOff, ShieldCheck,
+  RefreshCw, AlertCircle, CheckCircle2, Copy, KeyRound, LogOut, Timer, Eye, EyeOff, ShieldCheck, FileDown,
 } from "lucide-react";
+import { downloadAccessInstructions } from "@/lib/access-instructions-pdf";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -393,6 +394,14 @@ function TemplateView({ id }: { id: string }) {
                   Refresh Credentials
                 </Button>
               )}
+              <Button
+                variant="outline"
+                onClick={() =>
+                  downloadAccessInstructions({ template: tpl, session, providerLabel: meta.label })
+                }
+              >
+                <FileDown className="h-4 w-4 mr-2" /> Download access instructions
+              </Button>
               <Button variant="destructive" onClick={() => callSession("end", "end")} disabled={busy === "end"} className="ml-auto">
                 {busy === "end" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <LogOut className="h-4 w-4 mr-2" />}
                 Sign out & end session
