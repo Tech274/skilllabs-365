@@ -225,7 +225,36 @@ function TemplateView({ id }: { id: string }) {
     if (!readiness || readiness.ready || (session && ACTIVE_STATUSES.includes(session.status))) return;
     const t = setInterval(() => { checkReadiness(); }, 20_000);
     return () => clearInterval(t);
-  }, [readiness, checkReadiness]);
+  }, [readiness, session, checkReadiness]);
+
+  /**
+   * "Try again" after an admin fixes the template bindings: re-run the readiness
+   * check against the same template/lab context and, if it now passes, mint the
+   * session immediately without making the learner click twice.
+   */
+  const retryAfterFix = async () => {
+    setRetrying(true);
+    try {
+      const next = await checkReadiness();
+      if (!next) {
+        toast({ title: "Couldn't check the lab", description: "Please try again in a moment.", variant: "destructive" });
+        return;
+      }
+      if (!next.ready) {
+        toast({
+          title: "Still not ready",
+          description: next.blockers[0]?.message ?? "The administrator hasn't finished configuring this lab.",
+          variant: "destructive",
+        });
+        return;
+      }
+      toast({ title: "Lab is ready", description: "Generating your session credentials…" });
+      await callSession("create", "generate");
+    } finally {
+      setRetrying(false);
+    }
+  };
+
 
 
   const callSession = async (action: "create" | "refresh" | "end", busyKey: typeof busy) => {
