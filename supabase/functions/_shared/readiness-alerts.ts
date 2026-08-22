@@ -94,7 +94,7 @@ export async function alertReadinessBlocked(
 
     const { data: adminRoles } = await admin
       .from("user_roles").select("user_id").in("role", ["admin", "super_admin"]);
-    const adminIds: string[] = [...new Set((adminRoles ?? []).map((r: { user_id: string }) => r.user_id))];
+    const adminIds: string[] = [...new Set<string>((adminRoles ?? []).map((r: { user_id: string }) => r.user_id))];
     if (adminIds.length === 0) return { notified: 0, email: "none" };
 
     await admin.from("notifications").insert(
