@@ -9,6 +9,8 @@ import { downloadAccessInstructions } from "@/lib/access-instructions-pdf";
 import { edgeErrorMessage } from "@/lib/edge-error";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
+import { CloudCredentialChecklist } from "@/components/CloudCredentialChecklist";
+
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/integrations/supabase/client";
@@ -127,6 +129,8 @@ function TemplateView({ id }: { id: string }) {
   const [busy, setBusy] = useState<"generate" | "refresh" | "end" | null>(null);
   const [readiness, setReadiness] = useState<Readiness | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+
   const [lastMint, setLastMint] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -206,19 +210,56 @@ function TemplateView({ id }: { id: string }) {
 
   // Ask the server whether this template can actually mint credentials, so the
   // learner sees "not configured yet" instead of a failed Generate Link.
-  useEffect(() => {
-    if (!id) return;
-    let cancelled = false;
-    (async () => {
-      const { data, error } = await supabase.functions.invoke("cloud-access-session", {
-        body: { action: "readiness", template_id: id },
-      });
-      if (cancelled) return;
-      if (error || !data) { setReadiness(null); return; }
-      setReadiness(data as Readiness);
-    })();
-    return () => { cancelled = true; };
+  const checkReadiness = useCallback(async (): Promise<Readiness | null> => {
+    if (!id) return null;
+    const { data, error } = await supabase.functions.invoke("cloud-access-session", {
+      body: { action: "readiness", template_id: id },
+    });
+    if (error || !data) return null;
+    const next = data as Readiness;
+    setReadiness(next);
+    return next;
   }, [id]);
+
+  useEffect(() => { checkReadiness(); }, [checkReadiness]);
+
+  // While the admin is still finishing the bindings, keep re-checking quietly so
+  // the screen unblocks itself as soon as the template becomes usable.
+  useEffect(() => {
+    if (!readiness || readiness.ready || (session && ACTIVE_STATUSES.includes(session.status))) return;
+    const t = setInterval(() => { checkReadiness(); }, 20_000);
+    return () => clearInterval(t);
+  }, [readiness, session, checkReadiness]);
+
+  /**
+   * "Try again" after an admin fixes the template bindings: re-run the readiness
+   * check against the same template/lab context and, if it now passes, mint the
+   * session immediately without making the learner click twice.
+   */
+  const retryAfterFix = async () => {
+    setRetrying(true);
+    try {
+      const next = await checkReadiness();
+      if (!next) {
+        toast({ title: "Couldn't check the lab", description: "Please try again in a moment.", variant: "destructive" });
+        return;
+      }
+      if (!next.ready) {
+        toast({
+          title: "Still not ready",
+          description: next.blockers[0]?.message ?? "The administrator hasn't finished configuring this lab.",
+          variant: "destructive",
+        });
+        return;
+      }
+      toast({ title: "Lab is ready", description: "Generating your session credentials…" });
+      await callSession("create", "generate");
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+
 
   const callSession = async (action: "create" | "refresh" | "end", busyKey: typeof busy) => {
     setBusy(busyKey);
@@ -341,41 +382,57 @@ function TemplateView({ id }: { id: string }) {
         </div>
 
         {!isLive ? (
-          <div className="rounded-xl border border-border bg-card p-6 text-center">
-            {notReady ? (
-              <div className="mx-auto max-w-xl text-left space-y-3">
-                <div className="flex items-center gap-2 text-warning">
-                  <AlertCircle className="h-4 w-4" />
-                  <span className="text-sm font-semibold">This lab isn't ready yet</span>
+          <div className="space-y-4">
+            <CloudCredentialChecklist
+              provider={tpl.provider}
+              blockers={readiness?.blockers ?? []}
+              ready={!!readiness?.ready}
+            />
+            <div className="rounded-xl border border-border bg-card p-6 text-center">
+              {notReady ? (
+                <div className="mx-auto max-w-xl text-left space-y-3">
+                  <div className="flex items-center gap-2 text-warning">
+                    <AlertCircle className="h-4 w-4" />
+                    <span className="text-sm font-semibold">This lab isn't ready yet</span>
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    Your administrator still has to finish connecting this {meta.label} template to a cloud account,
+                    so temporary credentials can't be issued right now. This page re-checks automatically — or use
+                    <strong> Try again</strong> once they tell you it's fixed.
+                  </p>
+                  <ul className="space-y-1.5 text-xs text-muted-foreground">
+                    {readiness!.blockers.map((b) => (
+                      <li key={`${b.field}-${b.message}`} className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2">
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-warning">{b.field}</span>
+                        <span className="block mt-0.5">{b.message}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-                <p className="text-sm text-muted-foreground">
-                  Your administrator still has to finish connecting this {meta.label} template to a cloud account,
-                  so temporary credentials can't be issued right now.
+              ) : (
+                <p className="text-sm text-muted-foreground mb-4">
+                  Click <strong>Generate Link</strong> to create a temporary session and obtain a federated console URL.
                 </p>
-                <ul className="space-y-1.5 text-xs text-muted-foreground">
-                  {readiness!.blockers.map((b) => (
-                    <li key={`${b.field}-${b.message}`} className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2">
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-warning">{b.field}</span>
-                      <span className="block mt-0.5">{b.message}</span>
-                    </li>
-                  ))}
-                </ul>
+              )}
+              <div className={`flex flex-wrap items-center justify-center gap-2 ${notReady ? "mt-4" : ""}`}>
+                <Button
+                  onClick={() => callSession("create", "generate")}
+                  disabled={busy === "generate" || retrying || !meta.implemented || notReady}
+                  size="lg"
+                >
+                  {busy === "generate" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
+                  Generate Link
+                </Button>
+                {notReady && (
+                  <Button variant="outline" size="lg" onClick={retryAfterFix} disabled={retrying || busy === "generate"}>
+                    {retrying ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
+                    Try again
+                  </Button>
+                )}
               </div>
-            ) : (
-              <p className="text-sm text-muted-foreground mb-4">
-                Click <strong>Generate Link</strong> to create a temporary session and obtain a federated console URL.
-              </p>
-            )}
-            <Button
-              onClick={() => callSession("create", "generate")}
-              disabled={busy === "generate" || !meta.implemented || notReady}
-              size="lg"
-              className={notReady ? "mt-4" : undefined}
-            >
-              {busy === "generate" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
-              Generate Link
-            </Button>
+            </div>
           </div>
+
         ) : session && (
           <div className="rounded-xl border border-border bg-card p-6 space-y-5">
             <div className="flex items-center justify-between flex-wrap gap-3">

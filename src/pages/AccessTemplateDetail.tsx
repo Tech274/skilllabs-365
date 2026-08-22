@@ -29,6 +29,7 @@ import {
   type AccessTemplate, type TemplateBatch, type TemplateWorkspaceBatch, type CloudProvider,
   type AccessSession, type TemplateAssignment,
 } from "@/lib/cloud-access";
+import { AwsBindingWizard } from "@/components/AwsBindingWizard";
 
 const emptyBatch = { name: "", start_date: "", end_date: "", credit_allocation: 0, session_duration_override: null as number | null };
 const emptyWsBatch = { name: "", start_date: "", end_date: "", shared_credit_pool: 0 };
@@ -65,6 +66,8 @@ export default function AccessTemplateDetail() {
   const [savingBinding, setSavingBinding] = useState(false);
   const [preview, setPreview] = useState<BindingPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+
 
   const [loading, setLoading] = useState(true);
   const [batches, setBatches] = useState<TemplateBatch[]>([]);
@@ -380,7 +383,12 @@ export default function AccessTemplateDetail() {
                   {f.hint && <p className="text-[11px] text-muted-foreground">{f.hint}</p>}
                 </div>
               ))}
-              <div className="flex justify-end gap-2">
+              <div className="flex justify-end gap-2 flex-wrap">
+                {tpl.provider === "aws" && (
+                  <Button variant="secondary" onClick={() => setWizardOpen(true)}>
+                    <KeyRound className="h-4 w-4 mr-1.5" /> Guided AWS setup
+                  </Button>
+                )}
                 <Button variant="outline" onClick={previewBinding} disabled={previewing}>
                   {previewing ? "Validating..." : "Validate & preview scope"}
                 </Button>
@@ -388,6 +396,7 @@ export default function AccessTemplateDetail() {
                   {savingBinding ? "Saving..." : "Save binding"}
                 </Button>
               </div>
+
 
               {preview && (
                 <div className="rounded-lg border border-border bg-background/40 p-4 space-y-3">
@@ -429,7 +438,17 @@ export default function AccessTemplateDetail() {
                 </div>
               )}
             </div>
+            {tpl.provider === "aws" && (
+              <AwsBindingWizard
+                open={wizardOpen}
+                onOpenChange={setWizardOpen}
+                templateId={tpl.id}
+                initial={binding}
+                onSaved={() => fetchAll()}
+              />
+            )}
           </TabsContent>
+
 
 
           {/* BATCH TAB */}
