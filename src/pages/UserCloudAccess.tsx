@@ -206,19 +206,27 @@ function TemplateView({ id }: { id: string }) {
 
   // Ask the server whether this template can actually mint credentials, so the
   // learner sees "not configured yet" instead of a failed Generate Link.
-  useEffect(() => {
-    if (!id) return;
-    let cancelled = false;
-    (async () => {
-      const { data, error } = await supabase.functions.invoke("cloud-access-session", {
-        body: { action: "readiness", template_id: id },
-      });
-      if (cancelled) return;
-      if (error || !data) { setReadiness(null); return; }
-      setReadiness(data as Readiness);
-    })();
-    return () => { cancelled = true; };
+  const checkReadiness = useCallback(async (): Promise<Readiness | null> => {
+    if (!id) return null;
+    const { data, error } = await supabase.functions.invoke("cloud-access-session", {
+      body: { action: "readiness", template_id: id },
+    });
+    if (error || !data) return null;
+    const next = data as Readiness;
+    setReadiness(next);
+    return next;
   }, [id]);
+
+  useEffect(() => { checkReadiness(); }, [checkReadiness]);
+
+  // While the admin is still finishing the bindings, keep re-checking quietly so
+  // the screen unblocks itself as soon as the template becomes usable.
+  useEffect(() => {
+    if (!readiness || readiness.ready || isLiveSessionRef.current) return;
+    const t = setInterval(() => { checkReadiness(); }, 20_000);
+    return () => clearInterval(t);
+  }, [readiness, checkReadiness]);
+
 
   const callSession = async (action: "create" | "refresh" | "end", busyKey: typeof busy) => {
     setBusy(busyKey);
