@@ -6,14 +6,17 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { motion } from "framer-motion";
-import { ShieldAlert, Download, Loader2, RefreshCw } from "lucide-react";
+import { ShieldAlert, Download, Loader2, RefreshCw, CheckCircle2, Wrench } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 
 interface Blocker { field: string; message: string }
 
 interface ReadinessRow {
   id: string;
   created_at: string;
+  action?: string;
+  outcome?: string | null;
   actor_email: string | null;
   entity_id: string | null;
   entity_label: string | null;
@@ -59,17 +62,48 @@ export default function AdminReadinessAudit() {
   const [cloud, setCloud] = useState("all");
   const [field, setField] = useState("all");
 
+  // Rows contain learner emails and binding details, so they are fetched through
+  // the admin-only `readiness-admin` function rather than straight from the table.
   const load = useCallback(async () => {
     setLoading(true);
-    const { data } = await supabase
-      .from("admin_audit_logs")
-      .select("id, created_at, actor_email, entity_id, entity_label, message, changes")
-      .eq("action", "template.readiness_blocked")
-      .order("created_at", { ascending: false })
-      .limit(500);
-    setRows((data ?? []) as unknown as ReadinessRow[]);
+    const { data, error } = await supabase.functions.invoke("readiness-admin", { body: { action: "list" } });
+    if (error) {
+      toast.error("Unable to load readiness audit", { description: "Platform admin access is required." });
+      setRows([]);
+    } else {
+      setRows((data?.rows ?? []) as ReadinessRow[]);
+    }
     setLoading(false);
   }, []);
+
+  const [resolving, setResolving] = useState<string | null>(null);
+
+  /**
+   * Marks a readiness block as fixed: re-evaluates the template bindings
+   * server-side and, when they now pass, notifies every affected learner so
+   * their panel re-checks immediately.
+   */
+  const resolve = async (templateId: string, label: string) => {
+    setResolving(templateId);
+    const { data, error } = await supabase.functions.invoke("readiness-admin", {
+      body: { action: "resolve", template_id: templateId },
+    });
+    setResolving(null);
+    if (error) {
+      toast.error("Could not resolve", { description: error.message });
+      return;
+    }
+    if (data?.resolved) {
+      toast.success(`${label} is ready`, {
+        description: `${data.notified ?? 0} learner(s) notified to retry.`,
+      });
+    } else {
+      toast.warning(`${label} still blocked`, {
+        description: (data?.readiness?.blockers ?? []).map((b: Blocker) => b.field).join(", ") || "Bindings are still incomplete.",
+      });
+    }
+    load();
+  };
 
   useEffect(() => { load(); }, [load]);
 
@@ -85,7 +119,14 @@ export default function AdminReadinessAudit() {
     return [...set].sort();
   }, [rows]);
 
+  const resolvedTemplates = useMemo(() => {
+    const set = new Set<string>();
+    rows.forEach((r) => { if (r.action === "template.readiness_resolved" && r.entity_id) set.add(r.entity_id); });
+    return set;
+  }, [rows]);
+
   const filtered = useMemo(() => rows.filter((r) => {
+    if (r.action && r.action !== "template.readiness_blocked") return false;
     const learner = (r.changes?.learner_email ?? r.actor_email ?? "").toLowerCase();
     if (user.trim() && !learner.includes(user.trim().toLowerCase())) return false;
     if (lab !== "all" && r.entity_id !== lab) return false;
@@ -174,7 +215,27 @@ export default function AdminReadinessAudit() {
                     <Badge variant="outline" className="uppercase">{r.changes?.provider ?? "—"}</Badge>
                     <span className="font-medium truncate">{r.entity_label ?? r.entity_id}</span>
                   </div>
-                  <span className="text-xs text-muted-foreground">{new Date(r.created_at).toLocaleString()}</span>
+                  <div className="flex items-center gap-2">
+                    {resolvedTemplates.has(r.entity_id ?? "") && (
+                      <Badge variant="outline" className="text-success border-success/40 bg-success/10">
+                        <CheckCircle2 className="h-3 w-3 mr-1" /> Resolved
+                      </Badge>
+                    )}
+                    <span className="text-xs text-muted-foreground">{new Date(r.created_at).toLocaleString()}</span>
+                    {r.entity_id && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={resolving === r.entity_id}
+                        onClick={() => resolve(r.entity_id!, r.entity_label ?? "Template")}
+                      >
+                        {resolving === r.entity_id
+                          ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                          : <Wrench className="h-3.5 w-3.5 mr-1.5" />}
+                        Mark fixed & re-validate
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
                   Learner: <span className="text-foreground">{r.changes?.learner_email ?? r.actor_email ?? "unknown"}</span>
