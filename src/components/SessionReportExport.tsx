@@ -177,6 +177,7 @@ export function SessionReportExport(props: Props) {
           `[${new Date(String(e.created_at)).toLocaleTimeString()}] ${e.step} — ${e.status}${e.message ? `: ${e.message}` : ""}`,
         ));
 
+        drawBrandFooter(doc, margin);
         download(doc.output("blob"), `session-troubleshooting-${slug}-${Date.now()}.pdf`);
       }
       toast({ title: "Report exported", description: `Troubleshooting report downloaded as ${kind.toUpperCase()}.` });

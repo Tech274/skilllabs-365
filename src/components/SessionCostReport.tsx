@@ -223,6 +223,7 @@ export function SessionCostReport({ vmId, sessionId, className }: Props) {
 
         line(`Total: ${report.total_hours.toFixed(2)} hours — ${report.currency} ${report.total_cost.toFixed(2)}`, 12, true);
 
+        drawBrandFooter(doc, margin);
         download(doc.output("blob"), `${name}.pdf`);
       }
       toast({ title: "Cost report exported", description: `Downloaded as ${kind.toUpperCase()}.` });
