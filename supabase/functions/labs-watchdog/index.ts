@@ -18,6 +18,9 @@ import {
   terminateInstance,
 } from "../_shared/cloud-providers/aws-runtime.ts";
 import { azureStatusToVmStatus } from "../_shared/vm-state.ts";
+import { tryWithRetry, withRetry } from "../_shared/retry.ts";
+import { findExpiredSessions } from "../_shared/expiry-schema.ts";
+import { recordWatchdogFailure } from "../_shared/watchdog-health.ts";
 
 const SOURCE = "labs-watchdog";
 const WATCHDOG_USER = "00000000-0000-0000-0000-000000000000";
@@ -136,21 +139,30 @@ Deno.serve(async (req) => {
     const targets = new Map<string, WatchdogVm>();
     for (const vm of [...(expiredVms ?? []), ...(stuckVms ?? [])] as WatchdogVm[]) targets.set(vm.id, vm);
 
-    // 2. Active sessions whose VM already expired or is gone. `sessions` has no
-    // expiry column of its own — expiry lives on virtual_machines.expires_at.
+    // 2. Sessions to close. The expiry column moved from `sessions` to
+    // `virtual_machines` over time, so resolve the schema first and fall back
+    // safely (logging the mismatch) instead of crashing on a missing column.
     const targetIds = [...targets.keys()];
-    const { data: activeSessions } = await supabase
-      .from("sessions")
-      .select("id, vm_id, user_id, status")
-      .eq("status", "active")
-      .limit(MAX_PER_RUN * 4);
-
-    const expiredSessions = (activeSessions ?? []).filter((s) => !!s.vm_id && targetIds.includes(s.vm_id));
+    const { schema: expirySchema, sessions: expiredSessions } = await findExpiredSessions(supabase, {
+      nowIso,
+      expiredVmIds: targetIds,
+      limit: MAX_PER_RUN * 4,
+    });
+    if (expirySchema.mismatch) {
+      skipped.push(`schema: ${expirySchema.detail}`);
+      await recordWatchdogFailure(supabase, {
+        step: "expiry-schema",
+        message: expirySchema.detail,
+        correlationId,
+      });
+    }
 
     if (dryRun) {
       return jsonResponse({
         dry_run: true,
         correlation_id: correlationId,
+        expiry_source: expirySchema.source,
+
         expired_vms: targetIds,
         expired_sessions: expiredSessions.map((s) => s.id),
       });
@@ -206,8 +218,22 @@ Deno.serve(async (req) => {
         // the loop with an Azure credential error.
         if ((vm.provider ?? "azure") !== "azure") {
           if (vm.provider === "aws") {
-            const runtime = await resolveAwsRuntime(supabase, vm.provider_account_id);
-            const instance = await describeInstance(runtime, vm.azure_vm_id, normalizeAwsRegion(vm.region) || runtime.region);
+            // Transient EC2/STS hiccups back off instead of killing the loop.
+            const attempt = await tryWithRetry(async () => {
+              const runtime = await resolveAwsRuntime(supabase, vm.provider_account_id);
+              return await describeInstance(runtime, vm.azure_vm_id!, normalizeAwsRegion(vm.region) || runtime.region);
+            }, { attempts: 3, baseMs: 500, label: `aws-describe:${vm.id.slice(0, 8)}` });
+
+            if (!attempt.ok) {
+              const message = attempt.error instanceof Error ? attempt.error.message : String(attempt.error);
+              skipped.push(`vm ${vm.id.slice(0, 8)}: reconcile deferred after ${attempt.attempts} attempt(s) — ${message}`);
+              await recordWatchdogFailure(supabase, {
+                step: "reconcile-aws", message, vmId: vm.id, provider: "aws", correlationId,
+              });
+              continue;
+            }
+
+            const instance = attempt.value ?? null;
             const awsMapped = instance ? awsStateToVmStatus(instance.state) : "terminated";
             if (awsMapped !== "provisioning") {
               const awsPatch: Record<string, unknown> = { status: awsMapped };
@@ -222,7 +248,10 @@ Deno.serve(async (req) => {
           }
           continue;
         }
-        const az = await azureFor(vm.provider_account_id);
+        const az = await withRetry(() => azureFor(vm.provider_account_id), {
+          attempts: 3, baseMs: 500, label: `azure-auth:${vm.id.slice(0, 8)}`,
+        });
+
         const ivRes = await fetch(
           `https://management.azure.com/subscriptions/${az.subscriptionId}/resourceGroups/${az.resourceGroup}/providers/Microsoft.Compute/virtualMachines/${vmName}/instanceView?api-version=2024-03-01`,
           { headers: { Authorization: `Bearer ${az.token}` } },
@@ -265,7 +294,11 @@ Deno.serve(async (req) => {
         });
         actions.push(`vm ${vm.id.slice(0, 8)}: reconciled -> ${mapped}`);
       } catch (e) {
-        console.error(`watchdog: reconcile ${vm.id} failed:`, e instanceof Error ? e.message : e);
+        const message = e instanceof Error ? e.message : String(e);
+        console.error(`watchdog: reconcile ${vm.id} failed:`, message);
+        await recordWatchdogFailure(supabase, {
+          step: "reconcile", message, vmId: vm.id, provider: vm.provider ?? "azure", correlationId,
+        });
       }
     }
 
@@ -310,18 +343,27 @@ Deno.serve(async (req) => {
           const provider = vm.provider ?? "azure";
           try {
             if (provider === "aws") {
-              const runtime = await resolveAwsRuntime(supabase, vm.provider_account_id);
-              await terminateInstance(runtime, vm.azure_vm_id, normalizeAwsRegion(vm.region) || runtime.region);
+              await withRetry(async () => {
+                const runtime = await resolveAwsRuntime(supabase, vm.provider_account_id);
+                await terminateInstance(runtime, vm.azure_vm_id!, normalizeAwsRegion(vm.region) || runtime.region);
+              }, { attempts: 3, baseMs: 600, label: `aws-terminate:${vm.id.slice(0, 8)}` });
               azureDeleted = true;
             } else if (provider === "azure") {
-              const az = await azureFor(vm.provider_account_id);
+              const az = await withRetry(() => azureFor(vm.provider_account_id), {
+                attempts: 3, baseMs: 600, label: `azure-auth:${vm.id.slice(0, 8)}`,
+              });
               azureDeleted = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
             } else {
               await timeline.skipped(SOURCE, "cloud-delete", `No cleanup adapter for provider ${provider}`);
             }
           } catch (e) {
-            await timeline.failed(SOURCE, "cloud-delete", e instanceof Error ? e.message : "Cloud delete failed");
+            const message = e instanceof Error ? e.message : "Cloud delete failed";
+            await timeline.failed(SOURCE, "cloud-delete", message);
+            await recordWatchdogFailure(supabase, {
+              step: "cloud-delete", message, vmId: vm.id, provider, correlationId,
+            });
           }
+
         }
 
         await supabase.from("virtual_machines").update({ status: "terminated" }).eq("id", vm.id);
@@ -332,8 +374,12 @@ Deno.serve(async (req) => {
         });
         actions.push(`vm ${vm.id.slice(0, 8)}: terminated${azureDeleted ? " (azure deleted)" : ""}`);
       } catch (e) {
+        const message = e instanceof Error ? e.message : "Watchdog cleanup failed";
         await releaseIdempotency(supabase, { key, userId, action: "watchdog-cleanup" });
-        await timeline.failed(SOURCE, "watchdog-cleanup", e instanceof Error ? e.message : "Watchdog cleanup failed");
+        await timeline.failed(SOURCE, "watchdog-cleanup", message);
+        await recordWatchdogFailure(supabase, {
+          step: "cleanup", message, vmId: vm.id, provider: vm.provider ?? "azure", correlationId,
+        });
         actions.push(`vm ${vm.id.slice(0, 8)}: FAILED`);
       }
     }
@@ -364,7 +410,9 @@ Deno.serve(async (req) => {
       checked_at: nowIso,
     });
   } catch (e) {
+    const message = e instanceof Error ? e.message : "Watchdog run failed";
     console.error("labs-watchdog failed:", e);
-    return errorResponse(e instanceof Error ? e.message : "Watchdog run failed", 500);
+    await recordWatchdogFailure(supabase, { step: "run", message, correlationId });
+    return errorResponse(message, 500);
   }
 });

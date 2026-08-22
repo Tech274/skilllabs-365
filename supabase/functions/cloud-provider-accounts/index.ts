@@ -9,6 +9,7 @@ import {
 import { verifyAzureSubscription } from "../_shared/azure-preflight.ts";
 import { loadAzureNetworkDefaults } from "../_shared/azure-network-settings.ts";
 import { diffRecords, recordAudit } from "../_shared/admin-audit.ts";
+import { preflightProvider } from "../_shared/provider-preflight.ts";
 
 
 const PROVIDERS = ["aws", "azure", "gcp", "oci", "ibm", "alibaba", "digitalocean", "other"];
@@ -460,14 +461,73 @@ Deno.serve(async (req) => {
       return jsonResponse({ result });
     }
 
+    // Admin credential validation screen: field-level preflight for every
+    // provider, plus a live connection test — shown before users try to connect.
+    if (action === "preflight") {
+      const id = String(body.id || "");
+      if (!id) return errorResponse("id is required", 400);
+      const { data: row } = await admin.from("cloud_provider_accounts").select("*").eq("id", id).maybeSingle();
+      if (!row) return errorResponse("Account not found", 404);
+
+      const preflight = await preflightProvider(admin, row.provider, id);
+      let test: { ok: boolean; message: string; details?: Record<string, unknown> } | null = null;
+      if (preflight.ok && body.run_test !== false) {
+        test = await testAccount({
+          provider: row.provider,
+          config: (row.config ?? {}) as Record<string, unknown>,
+          credentials: (row.credentials ?? {}) as Record<string, string>,
+        });
+        await admin.from("cloud_provider_accounts").update({
+          last_test_status: test.ok ? "ok" : "failed",
+          last_test_message: test.message.slice(0, 500),
+          last_tested_at: new Date().toISOString(),
+        }).eq("id", id);
+      }
+
+      await recordAudit(admin, {
+        actorId: userId, action: "provider.preflight", entityType: "cloud_provider_account",
+        entityId: id, entityLabel: row.display_name,
+        outcome: preflight.ok && (test?.ok ?? true) ? "success" : "failed",
+        changes: { missing_fields: preflight.missing_fields, provider: row.provider },
+        message: (test?.message ?? preflight.message).slice(0, 500),
+      });
+
+      return jsonResponse({ preflight, test });
+    }
+
     if (action === "validate_credentials" || action === "rotate_credential") {
       const id = String(body.id || "");
       if (!id) return errorResponse("id is required", 400);
       const { data: row } = await admin.from("cloud_provider_accounts").select("*").eq("id", id).maybeSingle();
       if (!row) return errorResponse("Account not found", 404);
       if (row.provider !== "azure") {
-        return errorResponse("Credential validation is currently available for Azure accounts only", 400);
+        // Non-Azure providers validate through the generic preflight + live test.
+        if (action === "rotate_credential") {
+          return errorResponse("Credential rotation is currently available for Azure accounts only", 400);
+        }
+        const preflight = await preflightProvider(admin, row.provider, id);
+        const test = preflight.ok
+          ? await testAccount({
+            provider: row.provider,
+            config: (row.config ?? {}) as Record<string, unknown>,
+            credentials: (row.credentials ?? {}) as Record<string, string>,
+          })
+          : { ok: false, message: `${preflight.message} ${preflight.suggestion}`.trim() };
+        await admin.from("cloud_provider_accounts").update({
+          last_test_status: test.ok ? "ok" : "failed",
+          last_test_message: test.message.slice(0, 500),
+          last_tested_at: new Date().toISOString(),
+        }).eq("id", id);
+        return jsonResponse({
+          validation: {
+            ok: test.ok,
+            authMode: row.provider,
+            issues: test.ok ? [] : [{ field: preflight.missing_fields[0] ?? "credentials", message: test.message }],
+          },
+          preflight,
+        });
       }
+
 
       try {
         const runtime = azureRuntimeFromAccount(row as any);
