@@ -14,6 +14,8 @@ export const BRAND = {
   supportEmail: "support@skillhub365.co.in",
   /** App-relative logo URL (CDN-backed). */
   logoUrl: brandLogo.url as string,
+  /** Always-available local square icon — fallback when the CDN asset can't load. */
+  logoFallbackUrl: "/icon-512.png",
   /** Absolute logo URL — use in shared links, emails and printable documents. */
   logoAbsoluteUrl: `https://skillhub365.co.in${brandLogo.url}`,
 } as const;

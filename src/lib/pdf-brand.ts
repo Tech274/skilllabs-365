@@ -7,7 +7,8 @@ let logoDataUrl: string | null = null;
 export async function brandLogoDataUrl(): Promise<string | null> {
   if (logoDataUrl) return logoDataUrl;
   try {
-    const res = await fetch(BRAND.logoUrl);
+    let res = await fetch(BRAND.logoUrl);
+    if (!res.ok) res = await fetch(BRAND.logoFallbackUrl);
     if (!res.ok) return null;
     const blob = await res.blob();
     logoDataUrl = await new Promise<string>((resolve, reject) => {

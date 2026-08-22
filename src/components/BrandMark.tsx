@@ -37,7 +37,16 @@ export function BrandMark({
   return (
     <div className={cn("flex items-center gap-3", className)}>
       <div className={cn("bg-primary/10 flex items-center justify-center overflow-hidden shrink-0", box[size])}>
-        <img src={BRAND.logoUrl} alt={`${BRAND.name} logo`} className={cn("object-contain", img[size])} />
+        <img
+          src={BRAND.logoUrl}
+          alt={`${BRAND.name} logo`}
+          className={cn("object-contain", img[size])}
+          onError={(e) => {
+            const el = e.currentTarget;
+            if (el.src.endsWith(BRAND.logoFallbackUrl)) return;
+            el.src = BRAND.logoFallbackUrl;
+          }}
+        />
       </div>
       {showName && (
         <div className="text-left">
