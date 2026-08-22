@@ -445,14 +445,30 @@ function TemplateView({ id }: { id: string }) {
                       you close or refresh this page.
                     </p>
                   )}
-                  <ul className="space-y-1.5 text-xs text-muted-foreground">
-                    {readiness!.blockers.map((b) => (
-                      <li key={`${b.field}-${b.message}`} className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2">
-                        <span className="font-mono text-[10px] uppercase tracking-wider text-warning">{b.field}</span>
-                        <span className="block mt-0.5">{b.message}</span>
-                      </li>
-                    ))}
-                  </ul>
+
+                  <div className="rounded-lg border border-border bg-background/40 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        What I need from my administrator
+                      </p>
+                      <span className="text-[11px] text-muted-foreground">
+                        Re-checking in {nextCheckIn}s
+                        {pending ? ` · attempt ${pending.attempts}` : ""}
+                      </span>
+                    </div>
+                    <ul className="space-y-1.5 text-xs text-muted-foreground">
+                      {readiness!.blockers.map((b) => (
+                        <li key={`${b.field}-${b.message}`} className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2">
+                          <span className="font-mono text-[10px] uppercase tracking-wider text-warning">{b.field}</span>
+                          <span className="block mt-0.5">{b.message}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-[11px] text-muted-foreground">
+                      Your administrator has already been notified with these exact items. Most binding fixes take a few
+                      minutes — leave this page open and it will unblock itself.
+                    </p>
+                  </div>
                 </div>
               ) : (
                 <p className="text-sm text-muted-foreground mb-4">
