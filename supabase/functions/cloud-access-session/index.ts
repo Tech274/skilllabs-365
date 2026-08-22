@@ -1,8 +1,10 @@
-import { corsHeadersFor, corsHeaders, requireUser, errorResponse, jsonResponse } from "../_shared/auth.ts";
-import { createSession as awsCreate, revokeSession as awsRevoke } from "../_shared/cloud-providers/aws.ts";
-import { createSession as azureCreate, revokeSession as azureRevoke } from "../_shared/cloud-providers/azure.ts";
-import { createSession as gcpCreate, revokeSession as gcpRevoke } from "../_shared/cloud-providers/gcp.ts";
+import { corsHeadersFor, requireUser, errorResponse, jsonResponse } from "../_shared/auth.ts";
+import { createSession as awsCreate } from "../_shared/cloud-providers/aws.ts";
+import { createSession as azureCreate } from "../_shared/cloud-providers/azure.ts";
+import { createSession as gcpCreate } from "../_shared/cloud-providers/gcp.ts";
 import { resolveAccount, serviceClient, type ProviderKey } from "../_shared/cloud-providers/accounts.ts";
+import { revokeAccessSession, auditMint, type AccessSessionRow } from "../_shared/cloud-access-revoke.ts";
+import { validateBinding } from "../_shared/access-binding.ts";
 
 type Provider = ProviderKey;
 
@@ -12,19 +14,15 @@ interface ProviderResult {
   scope: Record<string, unknown>;
 }
 
-interface SessionRow {
-  id: string;
-  user_id: string;
-  template_id: string;
-  provider: Provider;
-  status: string;
-  expires_at: string;
+interface SessionRow extends AccessSessionRow {
   refresh_count: number;
-  provider_session_ref: string | null;
   federated_url: string | null;
   parent_session_id: string | null;
+  last_activity_at: string | null;
+  started_at: string;
 }
 
+// deno-lint-ignore no-explicit-any
 async function logEvent(supabase: any, session_id: string, event_type: string, actor_id: string | null, payload: Record<string, unknown> = {}) {
   await supabase.from("access_session_events").insert({ session_id, event_type, actor_id, payload });
 }
@@ -46,6 +44,7 @@ interface DispatchCtx {
  * any provider-specific user context. Credentials are read with the service role only.
  */
 async function loadProviderExtras(
+  // deno-lint-ignore no-explicit-any
   supabase: any,
   provider: Provider,
   userId: string,
@@ -77,15 +76,6 @@ async function dispatchCreate(provider: Provider, ctx: DispatchCtx): Promise<Pro
   throw new Error(`Provider "${provider}" is not supported yet. Supported providers: AWS, Azure, GCP.`);
 }
 
-async function dispatchRevoke(provider: Provider, ref: string | null, credentials?: Record<string, string> | null): Promise<void> {
-  if (!ref) return;
-  if (provider === "aws") return awsRevoke(ref);
-  if (provider === "azure") return azureRevoke(ref, credentials as any);
-  if (provider === "gcp") return gcpRevoke(ref, credentials as any);
-  return;
-}
-
-
 Deno.serve(async (req) => {
   const corsHeaders = corsHeadersFor(req);
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -95,11 +85,45 @@ Deno.serve(async (req) => {
     if (auth instanceof Response) return auth;
     const { userId, supabase } = auth;
     if (auth.isServiceRole) return errorResponse("Forbidden: user session required", 403);
+    const admin = serviceClient();
 
     let body: Record<string, unknown> = {};
     try { body = await req.json(); } catch { /* empty */ }
     const action = String(body.action || "");
 
+    // ---------------------------------------------------------------- preview
+    // Admin-facing: validate an access binding and describe the scope that would
+    // be issued, before any credential is minted.
+    if (action === "preview_binding") {
+      const { data: isAdmin } = await supabase.rpc("is_platform_admin", { _user_id: userId });
+      if (!isAdmin) return errorResponse("Forbidden", 403);
+
+      const provider = String(body.provider || "");
+      const binding = (body.binding ?? {}) as Record<string, unknown>;
+      const templateId = body.template_id ? String(body.template_id) : null;
+
+      let durationMinutes = Number(body.duration_minutes) || 60;
+      let region: string | null = body.region ? String(body.region) : null;
+      let accountDefaults: Record<string, unknown> | null = null;
+
+      if (templateId) {
+        const { data: tpl } = await supabase
+          .from("access_templates")
+          .select("session_duration_minutes, region, provider, provider_account_id")
+          .eq("id", templateId).maybeSingle();
+        if (tpl) {
+          durationMinutes = tpl.session_duration_minutes;
+          region = tpl.region;
+          const account = await resolveAccount(admin, (provider || tpl.provider) as Provider, tpl.provider_account_id);
+          accountDefaults = account?.config ?? null;
+        }
+      }
+
+      const preview = validateBinding(provider, binding, { durationMinutes, region, accountDefaults });
+      return jsonResponse({ preview });
+    }
+
+    // ---------------------------------------------------------------- create
     if (action === "create") {
       const template_id = String(body.template_id || "");
       if (!template_id) return errorResponse("template_id required", 400);
@@ -111,6 +135,18 @@ Deno.serve(async (req) => {
       const { data: tpl } = await supabase.from("access_templates").select("*").eq("id", template_id).maybeSingle();
       if (!tpl) return errorResponse("Template not found", 404);
       if (tpl.status !== "published") return errorResponse("Template is not published", 400);
+
+      // Refuse to mint credentials for a binding that would not be least-privilege valid.
+      const check = validateBinding(tpl.provider, (tpl.provider_config ?? {}) as Record<string, unknown>, {
+        durationMinutes: tpl.session_duration_minutes,
+        region: tpl.region,
+      });
+      if (!check.valid) {
+        return errorResponse(
+          `Access binding is incomplete: ${check.errors.map((e) => e.message).join(" ")}`,
+          400,
+        );
+      }
 
       // One active session per user per template
       const { data: existing } = await supabase
@@ -153,6 +189,11 @@ Deno.serve(async (req) => {
         }).eq("id", pending.id);
 
         await logEvent(supabase, pending.id, "credentials.generated", userId, { provider: tpl.provider });
+        await auditMint(admin, {
+          sessionId: pending.id, userId, templateId: template_id, templateName: tpl.name,
+          provider: tpl.provider, binding: (tpl.provider_config ?? {}) as Record<string, unknown>,
+          action: "grant", expiresAt, trigger: "user_generate",
+        });
 
         const { data: full } = await supabase.from("access_sessions").select("*").eq("id", pending.id).maybeSingle();
         return jsonResponse({ session: full });
@@ -160,82 +201,127 @@ Deno.serve(async (req) => {
         const msg = err instanceof Error ? err.message : "Provider error";
         await supabase.from("access_sessions").update({ status: "failed", error_message: msg }).eq("id", pending.id);
         await logEvent(supabase, pending.id, "credentials.failed", userId, { error: msg });
+        await auditMint(admin, {
+          sessionId: pending.id, userId, templateId: template_id, templateName: tpl.name,
+          provider: tpl.provider, binding: (tpl.provider_config ?? {}) as Record<string, unknown>,
+          action: "grant", outcome: "failed", message: msg, trigger: "user_generate",
+        });
         return errorResponse(msg, 502);
       }
     }
 
-    if (action === "refresh") {
+    // ------------------------------------------------- refresh / reconnect
+    // `refresh`   — explicit user action.
+    // `reconnect` — automatic: called when the user returns to the session UI.
+    //               Re-mints only when the credentials are close to expiry (or the
+    //               provider reference was lost), otherwise it is a cheap no-op.
+    if (action === "refresh" || action === "reconnect") {
       const session_id = String(body.session_id || "");
       if (!session_id) return errorResponse("session_id required", 400);
 
       const { data: sess } = await supabase.from("access_sessions").select("*").eq("id", session_id).maybeSingle() as { data: SessionRow | null };
       if (!sess) return errorResponse("Session not found", 404);
       if (sess.user_id !== userId) return errorResponse("Forbidden", 403);
+
+      const remainingMs = new Date(sess.expires_at).getTime() - Date.now();
+
+      // Timer already gone: revoke rather than re-mint.
+      if (remainingMs <= 0) {
+        const res = await revokeAccessSession(admin, sess, { reason: "timer_expired", actorId: userId });
+        const { data: full } = await supabase.from("access_sessions").select("*").eq("id", session_id).maybeSingle();
+        return jsonResponse({ session: full, remint: false, revoked: true, revoke: res });
+      }
+
       if (sess.status !== "active") return errorResponse("Session is not active", 400);
 
       const { data: tpl } = await supabase.from("access_templates").select("*").eq("id", sess.template_id).maybeSingle();
       if (!tpl) return errorResponse("Template not found", 404);
-      if (!tpl.refresh_allowed) return errorResponse("Refresh is not allowed for this template", 400);
 
-      // Compute new expiry capped by template validity from started_at
-      const validityCap = new Date(new Date(sess.expires_at).getTime() - (sess.refresh_count * 60_000)); // soft cap proxy
-      const proposed = new Date(Date.now() + tpl.session_duration_minutes * 60_000);
-      const newExpiry = proposed < validityCap ? proposed : validityCap < new Date() ? new Date(Date.now() + 60_000) : proposed;
+      const REMINT_THRESHOLD_MS = 10 * 60_000;
+      const staleCredentials = !sess.provider_session_ref || !sess.federated_url;
+      const needsRemint = action === "refresh"
+        ? true
+        : staleCredentials || remainingMs < REMINT_THRESHOLD_MS;
+
+      if (!needsRemint) {
+        await supabase.from("access_sessions")
+          .update({ last_activity_at: new Date().toISOString() }).eq("id", session_id);
+        const { data: full } = await supabase.from("access_sessions").select("*").eq("id", session_id).maybeSingle();
+        return jsonResponse({ session: full, remint: false, reason: "credentials_still_valid" });
+      }
+
+      if (action === "refresh" && !tpl.refresh_allowed) {
+        return errorResponse("Refresh is not allowed for this template", 400);
+      }
+
+      // Extending the wall clock is only allowed when the template permits refresh;
+      // an automatic reconnect re-mints inside the existing window otherwise.
+      const proposedExpiry = tpl.refresh_allowed
+        ? new Date(Date.now() + tpl.session_duration_minutes * 60_000)
+        : new Date(sess.expires_at);
+      const durationMinutes = Math.max(1, Math.round((proposedExpiry.getTime() - Date.now()) / 60_000));
 
       try {
-        const extras = await loadProviderExtras(supabase, sess.provider, userId, tpl.provider_account_id);
-        await dispatchRevoke(sess.provider, sess.provider_session_ref, extras.credentials);
-        const result = await dispatchCreate(sess.provider, {
+        const extras = await loadProviderExtras(supabase, sess.provider as Provider, userId, tpl.provider_account_id);
+        // Withdraw the old credential first so nothing outlives the re-mint.
+        await revokeAccessSession(admin, sess, { reason: "remint", actorId: userId, keepActive: true });
+        const result = await dispatchCreate(sess.provider as Provider, {
           userId: userId,
           templateConfig: tpl.provider_config || {},
           region: tpl.region,
-          durationMinutes: tpl.session_duration_minutes,
+          durationMinutes,
           ...extras,
         });
 
         await supabase.from("access_sessions").update({
           federated_url: result.federated_url,
           provider_session_ref: result.provider_session_ref,
-          expires_at: newExpiry.toISOString(),
+          expires_at: proposedExpiry.toISOString(),
           refresh_count: sess.refresh_count + 1,
           last_activity_at: new Date().toISOString(),
           scope: result.scope,
+          error_message: null,
         }).eq("id", session_id);
 
-        await logEvent(supabase, session_id, "credentials.refreshed", userId, { refresh_count: sess.refresh_count + 1 });
+        await logEvent(supabase, session_id, "credentials.refreshed", userId, {
+          refresh_count: sess.refresh_count + 1, trigger: action,
+        });
+        await auditMint(admin, {
+          sessionId: session_id, userId, templateId: sess.template_id, templateName: tpl.name,
+          provider: sess.provider, binding: (tpl.provider_config ?? {}) as Record<string, unknown>,
+          action: "remint", expiresAt: proposedExpiry.toISOString(), trigger: action,
+        });
+
         const { data: full } = await supabase.from("access_sessions").select("*").eq("id", session_id).maybeSingle();
-        return jsonResponse({ session: full });
+        return jsonResponse({ session: full, remint: true });
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Refresh failed";
-        await logEvent(supabase, session_id, "credentials.refresh_failed", userId, { error: msg });
+        await logEvent(supabase, session_id, "credentials.refresh_failed", userId, { error: msg, trigger: action });
+        await auditMint(admin, {
+          sessionId: session_id, userId, templateId: sess.template_id, templateName: tpl.name,
+          provider: sess.provider, binding: (tpl.provider_config ?? {}) as Record<string, unknown>,
+          action: "remint", outcome: "failed", message: msg, trigger: action,
+        });
         return errorResponse(msg, 502);
       }
     }
 
+    // ------------------------------------------------------------------- end
     if (action === "end") {
       const session_id = String(body.session_id || "");
       if (!session_id) return errorResponse("session_id required", 400);
       const { data: sess } = await supabase.from("access_sessions").select("*").eq("id", session_id).maybeSingle() as { data: SessionRow | null };
       if (!sess) return errorResponse("Session not found", 404);
+      let reason: "user_ended" | "admin_revoked" = "user_ended";
       if (sess.user_id !== userId) {
         const { data: isAdmin } = await supabase.rpc("is_platform_admin", { _user_id: userId });
         if (!isAdmin) return errorResponse("Forbidden", 403);
+        reason = "admin_revoked";
       }
 
-      try {
-        const { data: endTpl } = await supabase
-          .from("access_templates").select("provider_account_id").eq("id", sess.template_id).maybeSingle();
-        const extras = await loadProviderExtras(supabase, sess.provider, sess.user_id, endTpl?.provider_account_id);
-        await dispatchRevoke(sess.provider, sess.provider_session_ref, extras.credentials);
-      } catch (e) { console.warn("revoke failed:", e); }
-
-      await supabase.from("access_sessions").update({
-        status: "completed",
-        ended_at: new Date().toISOString(),
-      }).eq("id", session_id);
-      await logEvent(supabase, session_id, "session.ended", userId, {});
-
-      return jsonResponse({ success: true });
+      const res = await revokeAccessSession(admin, sess, { reason, actorId: userId });
+      await logEvent(supabase, session_id, "session.ended", userId, { reason });
+      return jsonResponse({ success: true, revoke: res });
     }
 
     return errorResponse(`Unknown action: ${action}`, 400);
