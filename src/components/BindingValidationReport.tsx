@@ -108,8 +108,10 @@ export function BindingValidationReport({ preview, binding, templateId }: Props)
             {preview.valid ? "Valid binding" : "Invalid binding"}
           </Badge>
           <Badge variant="outline" className={RISK_STYLE[preview.risk]}>{preview.risk} risk</Badge>
-          <Button variant="ghost" size="sm" onClick={download}>
-            <FileDown className="h-3.5 w-3.5 mr-1.5" /> Export
+          <Button variant="ghost" size="sm" onClick={download} disabled={busy === "validation-report"}>
+            {busy === "validation-report"
+              ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+              : <FileDown className="h-3.5 w-3.5 mr-1.5" />} Export
           </Button>
         </div>
       </div>
@@ -144,8 +146,10 @@ export function BindingValidationReport({ preview, binding, templateId }: Props)
                 <p className="text-xs font-medium text-foreground">{a.label}</p>
                 <p className="text-[11px] text-muted-foreground mt-0.5">{a.description}</p>
               </div>
-              <Button variant="outline" size="sm" className="shrink-0" onClick={() => downloadArtifact(a)}>
-                <Download className="h-3.5 w-3.5 mr-1.5" /> JSON
+              <Button variant="outline" size="sm" className="shrink-0" onClick={() => guarded(a.id, () => downloadArtifact(a))} disabled={busy === a.id}>
+                {busy === a.id
+                  ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                  : <Download className="h-3.5 w-3.5 mr-1.5" />} JSON
               </Button>
             </div>
           ))}
