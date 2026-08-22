@@ -705,7 +705,9 @@ Deno.serve(async (req) => {
             const deallocated = await stopCloudVm(vm);
             if (deallocated.ok) {
               await supabase.from("virtual_machines").update({ status: "deallocated" }).eq("id", session.vm_id);
+              await revokeCloudAccessForUser(supabase, vm.user_id, vm.provider, "vm_stopped");
               results.push(`Idle session ${session.id}: deallocated VM ${vmName}`);
+
             }
           }
         }
