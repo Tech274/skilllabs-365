@@ -267,7 +267,49 @@ function TemplateView({ id }: { id: string }) {
           </div>
         )}
 
-        {!session ? (
+        {/* Session status: remaining time, last refresh, revocation state */}
+        <div className="rounded-xl border border-border bg-card/60 p-4 space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <ShieldCheck className="h-3.5 w-3.5" /> Session status
+            </div>
+            <Badge variant="outline" className={revocationState.tone}>{revocationState.label}</Badge>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div>
+              <span className="text-muted-foreground">Remaining</span>
+              <div className="font-mono text-base">
+                {isLive ? `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}` : "—"}
+              </div>
+            </div>
+            <div>
+              <span className="text-muted-foreground">Last credential refresh</span>
+              <div className="font-mono">
+                {lastMint
+                  ? new Date(lastMint).toLocaleTimeString()
+                  : session?.refresh_count
+                  ? `${session.refresh_count} re-mint(s)`
+                  : session
+                  ? new Date(session.started_at).toLocaleTimeString()
+                  : "—"}
+              </div>
+            </div>
+            <div>
+              <span className="text-muted-foreground">Auto re-mint</span>
+              <div className="font-mono flex items-center gap-1.5">
+                {reconnecting ? <><Loader2 className="h-3 w-3 animate-spin" /> checking…</> : isLive ? "on reconnect" : "idle"}
+              </div>
+            </div>
+          </div>
+          {isLive && (
+            <div className="h-1.5 w-full rounded-full bg-muted/40 overflow-hidden">
+              <div className="h-full bg-primary transition-all" style={{ width: `${pctLeft}%` }} />
+            </div>
+          )}
+          <p className="text-[11px] text-muted-foreground">{revocationState.detail}</p>
+        </div>
+
+        {!isLive ? (
           <div className="rounded-xl border border-border bg-card p-6 text-center">
             <p className="text-sm text-muted-foreground mb-4">
               Click <strong>Generate Link</strong> to create a temporary session and obtain a federated console URL.
@@ -277,7 +319,7 @@ function TemplateView({ id }: { id: string }) {
               Generate Link
             </Button>
           </div>
-        ) : (
+        ) : session && (
           <div className="rounded-xl border border-border bg-card p-6 space-y-5">
             <div className="flex items-center justify-between flex-wrap gap-3">
               <div className="flex items-center gap-3">
@@ -288,6 +330,7 @@ function TemplateView({ id }: { id: string }) {
                 {String(mins).padStart(2, "0")}:{String(secs).padStart(2, "0")}
               </div>
             </div>
+
 
             {session.federated_url && session.status === "active" && (
               <Button asChild className="w-full" size="lg">
