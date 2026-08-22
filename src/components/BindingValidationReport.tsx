@@ -1,7 +1,8 @@
-import { AlertTriangle, ShieldCheck, FileDown, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, ShieldCheck, FileDown, CheckCircle2, Download } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { wizardFor, missingRequiredFields } from "@/lib/binding-wizard";
+import { wizardFor, missingRequiredFields, bindingArtifacts, downloadArtifact } from "@/lib/binding-wizard";
+
 
 export interface BindingPreviewShape {
   provider: string;
