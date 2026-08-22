@@ -438,7 +438,17 @@ export default function AccessTemplateDetail() {
                 </div>
               )}
             </div>
+            {tpl.provider === "aws" && (
+              <AwsBindingWizard
+                open={wizardOpen}
+                onOpenChange={setWizardOpen}
+                templateId={tpl.id}
+                initial={binding}
+                onSaved={() => fetchAll()}
+              />
+            )}
           </TabsContent>
+
 
 
           {/* BATCH TAB */}
