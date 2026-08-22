@@ -227,3 +227,55 @@ export function missingRequiredFields(provider: string, binding: Record<string, 
   if (!def) return [];
   return def.fields.filter((f) => f.required && !(binding[f.key] ?? "").trim());
 }
+
+export interface BindingArtifact {
+  id: string;
+  label: string;
+  filename: string;
+  content: string;
+  mime: string;
+  /** What the administrator does with this file. */
+  description: string;
+}
+
+/**
+ * The concrete JSON documents an administrator applies in the cloud console
+ * for the current binding. Downloadable one-click from the validation report
+ * before the template is saved.
+ */
+export function bindingArtifacts(provider: string, binding: Record<string, string>): BindingArtifact[] {
+  const def = wizardFor(provider);
+  if (!def) return [];
+  const stamp = new Date().toISOString().slice(0, 10);
+  const out: BindingArtifact[] = [
+    {
+      id: `${provider}-policy`,
+      label: def.policyLabel,
+      filename: `${provider}-${def.policyLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${stamp}.json`,
+      content: def.policy(binding),
+      mime: "application/json",
+      description: def.policyHelp,
+    },
+  ];
+  if (provider === "aws" && (binding.session_policy ?? "").trim()) {
+    out.push({
+      id: "aws-session-policy",
+      label: "Session policy",
+      filename: `aws-session-policy-${stamp}.json`,
+      content: binding.session_policy.trim(),
+      mime: "application/json",
+      description: "Inline policy passed to STS AssumeRole to narrow the assumed role for this template.",
+    });
+  }
+  return out;
+}
+
+/** Trigger a browser download for a generated artifact. */
+export function downloadArtifact(artifact: BindingArtifact) {
+  const url = URL.createObjectURL(new Blob([artifact.content], { type: artifact.mime }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = artifact.filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
