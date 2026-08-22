@@ -250,7 +250,7 @@ function TemplateView({ id }: { id: string }) {
         { event: "INSERT", schema: "public", table: "notifications", filter: "type=eq.readiness_resolved" },
         () => {
           if (cancelled) return;
-          toast.success("An admin finished the cloud setup — re-checking now…");
+          toast({ title: "Cloud setup completed", description: "An admin finished the configuration — re-checking now…" });
           checkReadiness();
         },
       )
