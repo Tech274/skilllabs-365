@@ -66,6 +66,7 @@ const adminItems: NavNode[] = [
       { title: "Admin Audit Log", url: "/admin/audit-log", icon: ClipboardList },
       { title: "Session Audit Log", url: "/audit-log", icon: ClipboardList },
       { title: "Readiness Blocks", url: "/admin/readiness-audit", icon: ClipboardList },
+      { title: "Watchdog Queue", url: "/admin/watchdog-queue", icon: Activity },
     ],
   },
 ];
