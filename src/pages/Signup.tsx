@@ -4,7 +4,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import brandLogo from "@/assets/skilltrack-logo.png.asset.json";
+import { BrandMark } from "@/components/BrandMark";
+import { BRAND } from "@/lib/brand";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
 import { safeNextPath } from "@/lib/auth-redirect";
@@ -46,11 +47,9 @@ const Signup = () => {
     <div className="min-h-screen flex items-center justify-center bg-background p-4">
       <Card className="w-full max-w-md border-border/50 bg-card/80 backdrop-blur">
         <CardHeader className="text-center space-y-2">
-          <div className="mx-auto w-14 h-14 rounded-xl bg-primary/10 flex items-center justify-center mb-2 overflow-hidden">
-            <img src={brandLogo.url} alt="Skilltrack-365 logo" className="w-12 h-12 object-contain" />
-          </div>
-          <CardTitle className="text-2xl font-bold text-foreground">Create Account</CardTitle>
-          <CardDescription className="text-muted-foreground">Sign up to get started with Skilltrack-365</CardDescription>
+          <BrandMark size="md" showTagline className="justify-center mb-1" />
+          <CardTitle className="text-2xl font-bold text-foreground">Create account</CardTitle>
+          <CardDescription className="text-muted-foreground">Sign up to get started with {BRAND.name}</CardDescription>
         </CardHeader>
         <form onSubmit={handleSignup}>
           <CardContent className="space-y-4">
