@@ -222,7 +222,7 @@ function TemplateView({ id }: { id: string }) {
   // While the admin is still finishing the bindings, keep re-checking quietly so
   // the screen unblocks itself as soon as the template becomes usable.
   useEffect(() => {
-    if (!readiness || readiness.ready || isLiveSessionRef.current) return;
+    if (!readiness || readiness.ready || (session && ACTIVE_STATUSES.includes(session.status))) return;
     const t = setInterval(() => { checkReadiness(); }, 20_000);
     return () => clearInterval(t);
   }, [readiness, checkReadiness]);
