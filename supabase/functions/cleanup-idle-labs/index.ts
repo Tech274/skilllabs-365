@@ -7,6 +7,40 @@ import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts
 import {
   normalizeAwsRegion, resolveAwsRuntime, describeInstance, startInstance, stopInstance, terminateInstance, type AwsRuntime,
 } from "../_shared/cloud-providers/aws-runtime.ts";
+import { revokeAccessSession, type AccessSessionRow, type RevokeReason } from "../_shared/cloud-access-revoke.ts";
+
+/**
+ * Revoke any live cloud access credentials a learner holds for a provider.
+ * Used when their lab VM stops so console/CLI access cannot outlive the lab.
+ */
+async function revokeCloudAccessForUser(
+  // deno-lint-ignore no-explicit-any -- service client, untyped in the edge runtime
+  supabase: any,
+  userId: string | null | undefined,
+  provider: string | null | undefined,
+  reason: RevokeReason,
+): Promise<number> {
+  if (!userId) return 0;
+  try {
+    let q = supabase
+      .from("access_sessions")
+      .select("id,user_id,template_id,provider,status,expires_at,provider_session_ref,scope")
+      .eq("user_id", userId)
+      .in("status", ["created", "active"]);
+    if (provider) q = q.eq("provider", provider);
+    const { data } = await q;
+    let count = 0;
+    for (const row of (data ?? []) as AccessSessionRow[]) {
+      const res = await revokeAccessSession(supabase, row, { reason, actorType: "system" });
+      if (res.ok) count++;
+    }
+    return count;
+  } catch (e) {
+    console.error("revokeCloudAccessForUser failed:", e);
+    return 0;
+  }
+}
+
 
 /**
  * Azure credentials always come from the Resource Providers registry — one VM
@@ -356,7 +390,11 @@ Deno.serve(async (req) => {
           }
         }
         await supabase.from("virtual_machines").update({ status: "deallocated" }).eq("id", targetVmId);
-        return jsonResponse({ success: true, action: "stopped", vm_id: targetVmId });
+        // Event-driven revocation: the lab is gone, so any cloud credentials the
+        // learner holds for the same provider must die with it.
+        const revoked = await revokeCloudAccessForUser(supabase, vm.user_id, vm.provider, "vm_stopped");
+        return jsonResponse({ success: true, action: "stopped", vm_id: targetVmId, cloud_access_revoked: revoked });
+
       }
 
       if (action === "start-vm") {
@@ -658,7 +696,7 @@ Deno.serve(async (req) => {
           // Get VM details
           const { data: vm } = await supabase
             .from("virtual_machines")
-            .select("azure_vm_id, provider, region, provider_account_id")
+            .select("azure_vm_id, provider, region, provider_account_id, user_id")
             .eq("id", session.vm_id)
             .maybeSingle();
 
@@ -667,7 +705,9 @@ Deno.serve(async (req) => {
             const deallocated = await stopCloudVm(vm);
             if (deallocated.ok) {
               await supabase.from("virtual_machines").update({ status: "deallocated" }).eq("id", session.vm_id);
+              await revokeCloudAccessForUser(supabase, vm.user_id, vm.provider, "vm_stopped");
               results.push(`Idle session ${session.id}: deallocated VM ${vmName}`);
+
             }
           }
         }

@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import brandLogo from "@/assets/skilltrack-logo.png.asset.json";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
 import { safeNextPath } from "@/lib/auth-redirect";
@@ -38,10 +39,10 @@ const Login = () => {
     <div className="min-h-screen flex items-center justify-center bg-background p-4">
       <Card className="w-full max-w-md border-border/50 bg-card/80 backdrop-blur">
         <CardHeader className="text-center space-y-2">
-          <div className="mx-auto w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center mb-2">
-            <Monitor className="w-6 h-6 text-primary" />
+          <div className="mx-auto w-14 h-14 rounded-xl bg-primary/10 flex items-center justify-center mb-2 overflow-hidden">
+            <img src={brandLogo.url} alt="Skilltrack-365 logo" className="w-12 h-12 object-contain" />
           </div>
-          <CardTitle className="text-2xl font-bold text-foreground">SkillLabs</CardTitle>
+          <CardTitle className="text-2xl font-bold text-foreground">Skilltrack-365</CardTitle>
           <CardDescription className="text-muted-foreground">Sign in to your account</CardDescription>
         </CardHeader>
         <form onSubmit={handleLogin}>

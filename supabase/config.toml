@@ -38,3 +38,6 @@ verify_jwt = false
 
 [functions.mcp]
 verify_jwt = false
+
+[functions.cloud-access-revoke]
+verify_jwt = false

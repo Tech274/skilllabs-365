@@ -4,7 +4,9 @@ import { motion } from "framer-motion";
 import {
   ArrowLeft, Trash2, Archive, CheckCircle2, Plus, Clock, CreditCard,
   Calendar, Cloud, Layers, Users as UsersIcon, BarChart3, UserPlus, X, KeyRound,
+  ShieldCheck, AlertTriangle,
 } from "lucide-react";
+
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -31,6 +33,27 @@ import {
 const emptyBatch = { name: "", start_date: "", end_date: "", credit_allocation: 0, session_duration_override: null as number | null };
 const emptyWsBatch = { name: "", start_date: "", end_date: "", shared_credit_pool: 0 };
 
+/** Mirrors the server-side preview returned by cloud-access-session#preview_binding. */
+interface BindingPreview {
+  provider: string;
+  valid: boolean;
+  errors: { field: string; message: string }[];
+  warnings: { field: string; message: string }[];
+  principal: string;
+  scope: string;
+  permissions: string[];
+  ttl: string;
+  revocation: string;
+  risk: "low" | "medium" | "high";
+}
+
+const RISK_STYLE: Record<BindingPreview["risk"], string> = {
+  low: "text-success border-success/40 bg-success/10",
+  medium: "text-warning border-warning/40 bg-warning/10",
+  high: "text-destructive border-destructive/40 bg-destructive/10",
+};
+
+
 interface Profile { user_id: string; display_name: string | null; email: string | null; }
 
 export default function AccessTemplateDetail() {
@@ -40,6 +63,9 @@ export default function AccessTemplateDetail() {
   const [tpl, setTpl] = useState<AccessTemplate | null>(null);
   const [binding, setBinding] = useState<Record<string, string>>({});
   const [savingBinding, setSavingBinding] = useState(false);
+  const [preview, setPreview] = useState<BindingPreview | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [batches, setBatches] = useState<TemplateBatch[]>([]);
   const [wsBatches, setWsBatches] = useState<TemplateWorkspaceBatch[]>([]);
@@ -126,6 +152,26 @@ export default function AccessTemplateDetail() {
     toast({ title: "Access binding saved" });
     fetchAll();
   };
+
+  /** Ask the orchestrator to validate the binding and describe the scope it would issue. */
+  const previewBinding = async () => {
+    if (!tpl) return;
+    setPreviewing(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("cloud-access-session", {
+        body: { action: "preview_binding", provider: tpl.provider, binding, template_id: tpl.id },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      setPreview(data.preview as BindingPreview);
+    } catch (e) {
+      toast({ title: "Could not validate binding", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+
 
   const deleteTemplate = async () => {
     if (!id) return;
@@ -334,13 +380,57 @@ export default function AccessTemplateDetail() {
                   {f.hint && <p className="text-[11px] text-muted-foreground">{f.hint}</p>}
                 </div>
               ))}
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={previewBinding} disabled={previewing}>
+                  {previewing ? "Validating..." : "Validate & preview scope"}
+                </Button>
                 <Button onClick={saveBinding} disabled={savingBinding}>
                   {savingBinding ? "Saving..." : "Save binding"}
                 </Button>
               </div>
+
+              {preview && (
+                <div className="rounded-lg border border-border bg-background/40 p-4 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      <ShieldCheck className="h-3.5 w-3.5" /> Least-privilege preview
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge variant="outline" className={preview.valid ? "text-success border-success/40 bg-success/10" : "text-destructive border-destructive/40 bg-destructive/10"}>
+                        {preview.valid ? "Valid binding" : "Invalid binding"}
+                      </Badge>
+                      <Badge variant="outline" className={RISK_STYLE[preview.risk]}>{preview.risk} risk</Badge>
+                    </div>
+                  </div>
+
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div><dt className="text-muted-foreground">Principal</dt><dd className="font-mono break-all">{preview.principal}</dd></div>
+                    <div><dt className="text-muted-foreground">Scope</dt><dd className="font-mono break-all">{preview.scope}</dd></div>
+                    <div><dt className="text-muted-foreground">Time box</dt><dd>{preview.ttl}</dd></div>
+                    <div><dt className="text-muted-foreground">Revocation</dt><dd>{preview.revocation}</dd></div>
+                  </dl>
+
+                  {preview.permissions.length > 0 && (
+                    <ul className="list-disc pl-5 space-y-1 text-xs text-muted-foreground">
+                      {preview.permissions.map((p) => <li key={p}>{p}</li>)}
+                    </ul>
+                  )}
+
+                  {preview.errors.map((e) => (
+                    <p key={e.field + e.message} className="text-xs text-destructive flex items-start gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" /><span><strong>{e.field}:</strong> {e.message}</span>
+                    </p>
+                  ))}
+                  {preview.warnings.map((w) => (
+                    <p key={w.field + w.message} className="text-xs text-warning flex items-start gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" /><span><strong>{w.field}:</strong> {w.message}</span>
+                    </p>
+                  ))}
+                </div>
+              )}
             </div>
           </TabsContent>
+
 
           {/* BATCH TAB */}
           <TabsContent value="batch" className="mt-4">
