@@ -696,7 +696,7 @@ Deno.serve(async (req) => {
           // Get VM details
           const { data: vm } = await supabase
             .from("virtual_machines")
-            .select("azure_vm_id, provider, region, provider_account_id")
+            .select("azure_vm_id, provider, region, provider_account_id, user_id")
             .eq("id", session.vm_id)
             .maybeSingle();
 
