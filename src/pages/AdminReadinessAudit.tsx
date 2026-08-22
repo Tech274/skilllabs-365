@@ -4,50 +4,32 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
+import { resolveReadinessBlock } from "@/lib/readiness-flow";
+import {
+  buildResolveTimeline,
+  downloadCsv,
+  toReadinessCsv,
+  type ReadinessAuditRow,
+  type TimelineKind,
+} from "@/lib/readiness-timeline";
 import { motion } from "framer-motion";
-import { ShieldAlert, Download, Loader2, RefreshCw, CheckCircle2, Wrench } from "lucide-react";
+import { ShieldAlert, Download, Loader2, RefreshCw, CheckCircle2, Wrench, XCircle, History } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 interface Blocker { field: string; message: string }
 
-interface ReadinessRow {
-  id: string;
-  created_at: string;
-  action?: string;
-  outcome?: string | null;
-  actor_email: string | null;
-  entity_id: string | null;
-  entity_label: string | null;
-  message: string | null;
-  changes: {
-    provider?: string;
-    status?: string | null;
-    provider_account_linked?: boolean;
-    missing_fields?: string[];
-    blockers?: Blocker[];
-    learner_email?: string | null;
-  } | null;
-}
+type ReadinessRow = ReadinessAuditRow;
 
 const PROVIDERS = ["aws", "azure", "gcp"];
 
-function toCsv(rows: ReadinessRow[]): string {
-  const header = ["created_at", "learner", "lab", "cloud", "missing_fields", "message"];
-  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  return [
-    header.join(","),
-    ...rows.map((r) => [
-      r.created_at,
-      r.changes?.learner_email ?? r.actor_email ?? "",
-      r.entity_label ?? r.entity_id ?? "",
-      r.changes?.provider ?? "",
-      (r.changes?.missing_fields ?? []).join(" | "),
-      r.message ?? "",
-    ].map(esc).join(",")),
-  ].join("\n");
-}
+const KIND_META: Record<TimelineKind, { label: string; className: string }> = {
+  blocked: { label: "Blocked", className: "text-warning border-warning/40 bg-warning/10" },
+  resolved: { label: "Resolved", className: "text-success border-success/40 bg-success/10" },
+  resolve_failed: { label: "Re-validation failed", className: "text-destructive border-destructive/40 bg-destructive/10" },
+};
 
 /**
  * Admin view of every template readiness check that blocked a learner from
