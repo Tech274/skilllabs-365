@@ -103,6 +103,25 @@ export function BindingValidationReport({ preview, binding, templateId }: Props)
         </Section>
       )}
 
+      {artifacts.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Binding artifacts</p>
+          {artifacts.map((a) => (
+            <div key={a.id} className="flex items-start justify-between gap-3 rounded-md border border-border/60 bg-card/40 p-2.5">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-foreground">{a.label}</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">{a.description}</p>
+              </div>
+              <Button variant="outline" size="sm" className="shrink-0" onClick={() => downloadArtifact(a)}>
+                <Download className="h-3.5 w-3.5 mr-1.5" /> JSON
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+
+
       <div className="space-y-1.5">
         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Required fields</p>
         {missing.length === 0 ? (
