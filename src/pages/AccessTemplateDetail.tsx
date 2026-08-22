@@ -42,6 +42,9 @@ export default function AccessTemplateDetail() {
   const [tpl, setTpl] = useState<AccessTemplate | null>(null);
   const [binding, setBinding] = useState<Record<string, string>>({});
   const [savingBinding, setSavingBinding] = useState(false);
+  const [preview, setPreview] = useState<BindingPreview | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [batches, setBatches] = useState<TemplateBatch[]>([]);
   const [wsBatches, setWsBatches] = useState<TemplateWorkspaceBatch[]>([]);
