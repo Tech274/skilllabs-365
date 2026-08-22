@@ -1,6 +1,9 @@
-import { AlertTriangle, ShieldCheck, FileDown, CheckCircle2, Download } from "lucide-react";
+import { AlertTriangle, ShieldCheck, FileDown, CheckCircle2, Download, Loader2 } from "lucide-react";
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { supabase } from "@/integrations/supabase/client";
+import { toast } from "sonner";
 import { wizardFor, missingRequiredFields, bindingArtifacts, downloadArtifact } from "@/lib/binding-wizard";
 
 
