@@ -3,6 +3,7 @@ import {
   Settings, Cloud, BookOpen, LogOut, GraduationCap, FileText,
   Loader2, X, KeyRound, Sparkles, ChevronRight, Rocket, ClipboardList } from "lucide-react";
 
+import brandLogo from "@/assets/skilltrack-logo.png.asset.json";
 import { NavLink } from "@/components/NavLink";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/use-auth";
