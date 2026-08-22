@@ -10,6 +10,7 @@ import { edgeErrorMessage } from "@/lib/edge-error";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { CloudCredentialChecklist } from "@/components/CloudCredentialChecklist";
+import { loadPendingLabRequest, savePendingLabRequest, clearPendingLabRequest, type PendingLabRequest } from "@/lib/lab-session-context";
 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -130,6 +131,8 @@ function TemplateView({ id }: { id: string }) {
   const [readiness, setReadiness] = useState<Readiness | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [pending, setPending] = useState<PendingLabRequest | null>(() => loadPendingLabRequest(id));
+  const autoResumedRef = useRef(false);
 
   const [lastMint, setLastMint] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -218,6 +221,14 @@ function TemplateView({ id }: { id: string }) {
     if (error || !data) return null;
     const next = data as Readiness;
     setReadiness(next);
+    if (!next.ready) {
+      // Remember the pending request (and what blocked it) so a refresh or a
+      // later "Try again" continues the same lab request.
+      setPending(savePendingLabRequest(id, {
+        provider: next.provider,
+        blockedFields: next.blockers.map((b) => b.field),
+      }));
+    }
     return next;
   }, [id]);
 
@@ -252,7 +263,7 @@ function TemplateView({ id }: { id: string }) {
         });
         return;
       }
-      toast({ title: "Lab is ready", description: "Generating your session credentials…" });
+      toast({ title: "Lab is ready", description: "Continuing your original request…" });
       await callSession("create", "generate");
     } finally {
       setRetrying(false);
@@ -261,18 +272,43 @@ function TemplateView({ id }: { id: string }) {
 
 
 
+  /**
+   * Auto-resume: the learner had a pending request for this template (saved
+   * before they refreshed or navigated away). As soon as readiness passes and
+   * no session is live, continue that same request without another click.
+   */
+  useEffect(() => {
+    if (autoResumedRef.current) return;
+    if (!pending || !readiness?.ready) return;
+    if (session && ACTIVE_STATUSES.includes(session.status)) return;
+    if (busy || retrying) return;
+    autoResumedRef.current = true;
+    toast({ title: "Resuming your lab request", description: "The administrator finished configuring this template." });
+    callSession("create", "generate");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending, readiness?.ready, session?.status]);
+
   const callSession = async (action: "create" | "refresh" | "end", busyKey: typeof busy) => {
     setBusy(busyKey);
     try {
       const body: Record<string, unknown> = { action };
-      if (action === "create") body.template_id = id;
+      if (action === "create") {
+        body.template_id = id;
+        // Persist the intent up-front: if minting fails or the page is
+        // refreshed mid-flight, the request survives and can be resumed.
+        savePendingLabRequest(id, { templateName: tpl?.name ?? null, provider: tpl?.provider ?? null });
+      }
       if ((action === "refresh" || action === "end") && session) body.session_id = session.id;
       const { data, error } = await supabase.functions.invoke("cloud-access-session", { body });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
       if (action === "create" || action === "refresh") setLastMint(Date.now());
       await fetchTpl();
-      if (action === "create") toast({ title: "Session created", description: "Click Connect to open the console." });
+      if (action === "create") {
+        clearPendingLabRequest(id);
+        setPending(null);
+        toast({ title: "Session created", description: "Click Connect to open the console." });
+      }
       if (action === "refresh") toast({ title: "Credentials refreshed" });
       if (action === "end") toast({ title: "Session ended", description: "Cloud credentials were revoked." });
     } catch (e) {
@@ -400,6 +436,12 @@ function TemplateView({ id }: { id: string }) {
                     so temporary credentials can't be issued right now. This page re-checks automatically — or use
                     <strong> Try again</strong> once they tell you it's fixed.
                   </p>
+                  {pending && (
+                    <p className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-primary">
+                      Your request is saved. It resumes automatically once the administrator finishes the setup — even if
+                      you close or refresh this page.
+                    </p>
+                  )}
                   <ul className="space-y-1.5 text-xs text-muted-foreground">
                     {readiness!.blockers.map((b) => (
                       <li key={`${b.field}-${b.message}`} className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2">

@@ -5,6 +5,7 @@ import { createSession as gcpCreate } from "../_shared/cloud-providers/gcp.ts";
 import { resolveAccount, serviceClient, type ProviderKey } from "../_shared/cloud-providers/accounts.ts";
 import { revokeAccessSession, auditMint, type AccessSessionRow } from "../_shared/cloud-access-revoke.ts";
 import { validateBinding } from "../_shared/access-binding.ts";
+import { recordAudit } from "../_shared/admin-audit.ts";
 import { sendAccessGrantedEmail } from "../_shared/notify-email.ts";
 
 type Provider = ProviderKey;
@@ -153,6 +154,28 @@ Deno.serve(async (req) => {
       }
       if (tpl.status !== "published") {
         blockers.unshift({ field: "status", message: "This template is not published yet." });
+      }
+
+      // Audit every blocked readiness check so admins can see exactly which
+      // binding fields stopped a learner from generating a link.
+      if (blockers.length > 0) {
+        await recordAudit(admin, {
+          actorId: userId,
+          actorType: "user",
+          action: "template.readiness_blocked",
+          entityType: "access_template",
+          entityId: template_id,
+          entityLabel: tpl.name ?? null,
+          outcome: "blocked",
+          changes: {
+            provider: tpl.provider,
+            status: tpl.status,
+            provider_account_linked: Boolean(account),
+            missing_fields: blockers.map((b) => b.field),
+            blockers,
+          },
+          message: `Link generation blocked: ${blockers.map((b) => b.field).join(", ")}`,
+        });
       }
 
       return jsonResponse({
