@@ -10,6 +10,13 @@ import { corsHeadersFor, requireAdmin, jsonResponse, errorResponse } from "../_s
 import { correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
 import { claimIdempotency, completeIdempotency, releaseIdempotency } from "../_shared/idempotency.ts";
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
+import {
+  awsStateToVmStatus,
+  describeInstance,
+  normalizeAwsRegion,
+  resolveAwsRuntime,
+  terminateInstance,
+} from "../_shared/cloud-providers/aws-runtime.ts";
 import { azureStatusToVmStatus } from "../_shared/vm-state.ts";
 
 const SOURCE = "labs-watchdog";
@@ -62,6 +69,8 @@ interface WatchdogVm {
   status: string;
   expires_at: string | null;
   provider_account_id: string | null;
+  provider?: string | null;
+  region?: string | null;
 }
 
 Deno.serve(async (req) => {
@@ -182,16 +191,37 @@ Deno.serve(async (req) => {
     // finished after the launching tab was closed never stays stale.
     const { data: pendingVms } = await supabase
       .from("virtual_machines")
-      .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id, region")
+      .select(VM_COLS)
       .eq("status", "provisioning")
       .not("azure_vm_id", "is", null)
       .lt("created_at", new Date(now.getTime() - RECONCILE_AFTER_MINUTES * 60_000).toISOString())
       .limit(MAX_PER_RUN);
 
-    for (const vm of (pendingVms ?? []) as (WatchdogVm & { region?: string | null })[]) {
+    for (const vm of (pendingVms ?? []) as WatchdogVm[]) {
       if (!vm.azure_vm_id) continue;
       const vmName = extractVmName(vm.azure_vm_id);
       try {
+        // Only Azure VMs can be reconciled through ARM. AWS instances are handled
+        // by their own runtime; other providers are skipped instead of crashing
+        // the loop with an Azure credential error.
+        if ((vm.provider ?? "azure") !== "azure") {
+          if (vm.provider === "aws") {
+            const runtime = await resolveAwsRuntime(supabase, vm.provider_account_id);
+            const instance = await describeInstance(runtime, vm.azure_vm_id, normalizeAwsRegion(vm.region) || runtime.region);
+            const awsMapped = instance ? awsStateToVmStatus(instance.state) : "terminated";
+            if (awsMapped !== "provisioning") {
+              const awsPatch: Record<string, unknown> = { status: awsMapped };
+              if (instance?.publicIp) awsPatch.public_ip = instance.publicIp;
+              if (instance?.privateIp) awsPatch.private_ip = instance.privateIp;
+              await supabase.from("virtual_machines").update(awsPatch).eq("id", vm.id).eq("status", "provisioning");
+              if (awsMapped === "running" && !(vm.expires_at && vm.expires_at < nowIso)) targets.delete(vm.id);
+              actions.push(`vm ${vm.id.slice(0, 8)}: reconciled -> ${awsMapped}`);
+            }
+          } else {
+            skipped.push(`vm ${vm.id.slice(0, 8)}: reconcile skipped (${vm.provider} not supported)`);
+          }
+          continue;
+        }
         const az = await azureFor(vm.provider_account_id);
         const ivRes = await fetch(
           `https://management.azure.com/subscriptions/${az.subscriptionId}/resourceGroups/${az.resourceGroup}/providers/Microsoft.Compute/virtualMachines/${vmName}/instanceView?api-version=2024-03-01`,
@@ -277,11 +307,20 @@ Deno.serve(async (req) => {
 
         let azureDeleted = false;
         if (vm.azure_vm_id) {
+          const provider = vm.provider ?? "azure";
           try {
-            const az = await azureFor(vm.provider_account_id);
-            azureDeleted = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
+            if (provider === "aws") {
+              const runtime = await resolveAwsRuntime(supabase, vm.provider_account_id);
+              await terminateInstance(runtime, vm.azure_vm_id, normalizeAwsRegion(vm.region) || runtime.region);
+              azureDeleted = true;
+            } else if (provider === "azure") {
+              const az = await azureFor(vm.provider_account_id);
+              azureDeleted = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
+            } else {
+              await timeline.skipped(SOURCE, "cloud-delete", `No cleanup adapter for provider ${provider}`);
+            }
           } catch (e) {
-            await timeline.failed(SOURCE, "azure-delete", e instanceof Error ? e.message : "Azure delete failed");
+            await timeline.failed(SOURCE, "cloud-delete", e instanceof Error ? e.message : "Cloud delete failed");
           }
         }
 
