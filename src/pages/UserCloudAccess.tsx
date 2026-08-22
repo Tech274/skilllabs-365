@@ -221,6 +221,7 @@ function TemplateView({ id }: { id: string }) {
     if (error || !data) return null;
     const next = data as Readiness;
     setReadiness(next);
+    setLastCheckAt(Date.now());
     if (!next.ready) {
       // Remember the pending request (and what blocked it) so a refresh or a
       // later "Try again" continues the same lab request.
