@@ -380,41 +380,57 @@ function TemplateView({ id }: { id: string }) {
         </div>
 
         {!isLive ? (
-          <div className="rounded-xl border border-border bg-card p-6 text-center">
-            {notReady ? (
-              <div className="mx-auto max-w-xl text-left space-y-3">
-                <div className="flex items-center gap-2 text-warning">
-                  <AlertCircle className="h-4 w-4" />
-                  <span className="text-sm font-semibold">This lab isn't ready yet</span>
+          <div className="space-y-4">
+            <CloudCredentialChecklist
+              provider={tpl.provider}
+              blockers={readiness?.blockers ?? []}
+              ready={!!readiness?.ready}
+            />
+            <div className="rounded-xl border border-border bg-card p-6 text-center">
+              {notReady ? (
+                <div className="mx-auto max-w-xl text-left space-y-3">
+                  <div className="flex items-center gap-2 text-warning">
+                    <AlertCircle className="h-4 w-4" />
+                    <span className="text-sm font-semibold">This lab isn't ready yet</span>
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    Your administrator still has to finish connecting this {meta.label} template to a cloud account,
+                    so temporary credentials can't be issued right now. This page re-checks automatically — or use
+                    <strong> Try again</strong> once they tell you it's fixed.
+                  </p>
+                  <ul className="space-y-1.5 text-xs text-muted-foreground">
+                    {readiness!.blockers.map((b) => (
+                      <li key={`${b.field}-${b.message}`} className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2">
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-warning">{b.field}</span>
+                        <span className="block mt-0.5">{b.message}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-                <p className="text-sm text-muted-foreground">
-                  Your administrator still has to finish connecting this {meta.label} template to a cloud account,
-                  so temporary credentials can't be issued right now.
+              ) : (
+                <p className="text-sm text-muted-foreground mb-4">
+                  Click <strong>Generate Link</strong> to create a temporary session and obtain a federated console URL.
                 </p>
-                <ul className="space-y-1.5 text-xs text-muted-foreground">
-                  {readiness!.blockers.map((b) => (
-                    <li key={`${b.field}-${b.message}`} className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2">
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-warning">{b.field}</span>
-                      <span className="block mt-0.5">{b.message}</span>
-                    </li>
-                  ))}
-                </ul>
+              )}
+              <div className={`flex flex-wrap items-center justify-center gap-2 ${notReady ? "mt-4" : ""}`}>
+                <Button
+                  onClick={() => callSession("create", "generate")}
+                  disabled={busy === "generate" || retrying || !meta.implemented || notReady}
+                  size="lg"
+                >
+                  {busy === "generate" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
+                  Generate Link
+                </Button>
+                {notReady && (
+                  <Button variant="outline" size="lg" onClick={retryAfterFix} disabled={retrying || busy === "generate"}>
+                    {retrying ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
+                    Try again
+                  </Button>
+                )}
               </div>
-            ) : (
-              <p className="text-sm text-muted-foreground mb-4">
-                Click <strong>Generate Link</strong> to create a temporary session and obtain a federated console URL.
-              </p>
-            )}
-            <Button
-              onClick={() => callSession("create", "generate")}
-              disabled={busy === "generate" || !meta.implemented || notReady}
-              size="lg"
-              className={notReady ? "mt-4" : undefined}
-            >
-              {busy === "generate" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
-              Generate Link
-            </Button>
+            </div>
           </div>
+
         ) : session && (
           <div className="rounded-xl border border-border bg-card p-6 space-y-5">
             <div className="flex items-center justify-between flex-wrap gap-3">
