@@ -4,7 +4,9 @@ import { motion } from "framer-motion";
 import {
   ArrowLeft, Trash2, Archive, CheckCircle2, Plus, Clock, CreditCard,
   Calendar, Cloud, Layers, Users as UsersIcon, BarChart3, UserPlus, X, KeyRound,
+  ShieldCheck, AlertTriangle,
 } from "lucide-react";
+
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
