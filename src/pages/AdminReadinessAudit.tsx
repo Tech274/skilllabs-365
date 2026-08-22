@@ -182,7 +182,72 @@ export default function AdminReadinessAudit() {
           </Select>
         </div>
 
-        {loading ? (
+        <Tabs value={view} onValueChange={(v) => setView(v as typeof view)}>
+          <TabsList>
+            <TabsTrigger value="blocks">Blocks</TabsTrigger>
+            <TabsTrigger value="lab">Timeline by lab</TabsTrigger>
+            <TabsTrigger value="learner">Timeline by learner</TabsTrigger>
+          </TabsList>
+        </Tabs>
+
+        {view !== "blocks" ? (
+          loading ? (
+            <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
+          ) : timeline.length === 0 ? (
+            <EmptyState
+              icon={History}
+              title="No resolve activity"
+              description="No readiness fixes or re-validations match the current filters."
+            />
+          ) : (
+            <div className="space-y-3">
+              {timeline.map((group) => (
+                <div key={group.key} className="rounded-lg border border-border bg-card/60 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-medium truncate">
+                        {view === "learner" ? group.key : group.labLabel}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {view === "learner"
+                          ? group.labLabel
+                          : `${group.learners.length} learner(s) affected`}
+                        {" · "}{group.blockedCount} block(s) · {group.resolvedCount} resolved · {group.failedCount} failed re-validation
+                      </p>
+                    </div>
+                    <Badge variant="outline" className={KIND_META[group.currentState].className}>
+                      {KIND_META[group.currentState].label}
+                    </Badge>
+                  </div>
+                  <ol className="mt-3 space-y-2 border-l border-border pl-4">
+                    {group.events.map((e) => (
+                      <li key={`${group.key}-${e.id}`} className="relative">
+                        <span className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-primary" />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="outline" className={KIND_META[e.kind].className}>
+                            {e.kind === "resolved" && <CheckCircle2 className="h-3 w-3 mr-1" />}
+                            {e.kind === "resolve_failed" && <XCircle className="h-3 w-3 mr-1" />}
+                            {KIND_META[e.kind].label}
+                          </Badge>
+                          <span className="text-xs text-muted-foreground">{new Date(e.at).toLocaleString()}</span>
+                          <span className="text-xs">{e.actor}</span>
+                          <Badge variant="outline" className="uppercase text-[10px]">{e.provider}</Badge>
+                          {e.kind === "resolved" && (
+                            <span className="text-xs text-muted-foreground">{e.learnersNotified} learner(s) re-validated</span>
+                          )}
+                        </div>
+                        {e.missingFields.length > 0 && (
+                          <p className="text-xs mt-0.5 font-mono text-warning">{e.missingFields.join(", ")}</p>
+                        )}
+                        {e.message && <p className="text-xs text-muted-foreground mt-0.5">{e.message}</p>}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ))}
+            </div>
+          )
+        ) : loading ? (
           <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
         ) : filtered.length === 0 ? (
           <EmptyState
