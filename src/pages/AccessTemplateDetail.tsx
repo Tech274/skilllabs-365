@@ -132,6 +132,26 @@ export default function AccessTemplateDetail() {
     fetchAll();
   };
 
+  /** Ask the orchestrator to validate the binding and describe the scope it would issue. */
+  const previewBinding = async () => {
+    if (!tpl) return;
+    setPreviewing(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("cloud-access-session", {
+        body: { action: "preview_binding", provider: tpl.provider, binding, template_id: tpl.id },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      setPreview(data.preview as BindingPreview);
+    } catch (e) {
+      toast({ title: "Could not validate binding", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" });
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+
+
   const deleteTemplate = async () => {
     if (!id) return;
     const { error } = await supabase.from("access_templates").delete().eq("id", id);
