@@ -136,7 +136,7 @@ Deno.serve(async (req) => {
       .eq("status", "active")
       .limit(MAX_PER_RUN * 4);
 
-    const expiredSessions = (activeSessions ?? []).filter((s) => !s.vm_id || targetIds.includes(s.vm_id));
+    const expiredSessions = (activeSessions ?? []).filter((s) => !!s.vm_id && targetIds.includes(s.vm_id));
 
     if (dryRun) {
       return jsonResponse({
