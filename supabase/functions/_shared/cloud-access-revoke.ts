@@ -13,6 +13,8 @@ import { revokeSession as azureRevoke } from "./cloud-providers/azure.ts";
 import { revokeSession as gcpRevoke } from "./cloud-providers/gcp.ts";
 import { recordAudit } from "./admin-audit.ts";
 import { bindingFingerprint } from "./access-binding.ts";
+import { sendAccessRevokedEmail } from "./notify-email.ts";
+
 
 export type RevokeReason =
   | "timer_expired"
