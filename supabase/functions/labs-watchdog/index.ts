@@ -10,6 +10,13 @@ import { corsHeadersFor, requireAdmin, jsonResponse, errorResponse } from "../_s
 import { correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
 import { claimIdempotency, completeIdempotency, releaseIdempotency } from "../_shared/idempotency.ts";
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
+import {
+  awsStateToVmStatus,
+  describeInstance,
+  normalizeAwsRegion,
+  resolveAwsRuntime,
+  terminateInstance,
+} from "../_shared/cloud-providers/aws-runtime.ts";
 import { azureStatusToVmStatus } from "../_shared/vm-state.ts";
 
 const SOURCE = "labs-watchdog";
@@ -62,6 +69,8 @@ interface WatchdogVm {
   status: string;
   expires_at: string | null;
   provider_account_id: string | null;
+  provider?: string | null;
+  region?: string | null;
 }
 
 Deno.serve(async (req) => {
@@ -108,9 +117,10 @@ Deno.serve(async (req) => {
     }
 
     // 1. Labs past expires_at, plus labs wedged in provisioning far too long.
+    const VM_COLS = "id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id, provider, region";
     const { data: expiredVms } = await supabase
       .from("virtual_machines")
-      .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id")
+      .select(VM_COLS)
       .in("status", ["provisioning", "starting", "running", "deallocated"])
       .not("expires_at", "is", null)
       .lt("expires_at", nowIso)
@@ -118,7 +128,7 @@ Deno.serve(async (req) => {
 
     const { data: stuckVms } = await supabase
       .from("virtual_machines")
-      .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id")
+      .select(VM_COLS)
       .eq("status", "provisioning")
       .lt("created_at", stuckCutoff)
       .limit(MAX_PER_RUN);
@@ -126,42 +136,36 @@ Deno.serve(async (req) => {
     const targets = new Map<string, WatchdogVm>();
     for (const vm of [...(expiredVms ?? []), ...(stuckVms ?? [])] as WatchdogVm[]) targets.set(vm.id, vm);
 
-    // 2. Active sessions whose VM already died or whose expiry passed.
-    const { data: expiredSessions } = await supabase
+    // 2. Active sessions whose VM already expired or is gone. `sessions` has no
+    // expiry column of its own — expiry lives on virtual_machines.expires_at.
+    const targetIds = [...targets.keys()];
+    const { data: activeSessions } = await supabase
       .from("sessions")
-      .select("id, vm_id, user_id, expires_at")
+      .select("id, vm_id, user_id, status")
       .eq("status", "active")
-      .not("expires_at", "is", null)
-      .lt("expires_at", nowIso)
-      .limit(MAX_PER_RUN);
+      .limit(MAX_PER_RUN * 4);
+
+    const expiredSessions = (activeSessions ?? []).filter((s) => !!s.vm_id && targetIds.includes(s.vm_id));
 
     if (dryRun) {
       return jsonResponse({
         dry_run: true,
         correlation_id: correlationId,
-        expired_vms: [...targets.keys()],
-        expired_sessions: (expiredSessions ?? []).map((s) => s.id),
+        expired_vms: targetIds,
+        expired_sessions: expiredSessions.map((s) => s.id),
       });
     }
 
     // Close expired sessions first so the UI stops showing them as live.
-    for (const s of expiredSessions ?? []) {
+    for (const s of expiredSessions) {
       await supabase
         .from("sessions")
         .update({ status: "completed", ended_at: nowIso })
         .eq("id", s.id)
         .eq("status", "active");
       actions.push(`session ${s.id.slice(0, 8)}: closed (expired)`);
-      if (s.vm_id && !targets.has(s.vm_id)) {
-        const { data: vm } = await supabase
-          .from("virtual_machines")
-          .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id")
-          .eq("id", s.vm_id)
-          .not("status", "in", "(terminated,failed)")
-          .maybeSingle();
-        if (vm) targets.set(vm.id, vm as WatchdogVm);
-      }
     }
+
 
     // Azure credentials always come from the Resource Providers registry, keyed
     // by the account that provisioned each VM.
@@ -187,16 +191,37 @@ Deno.serve(async (req) => {
     // finished after the launching tab was closed never stays stale.
     const { data: pendingVms } = await supabase
       .from("virtual_machines")
-      .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id, region")
+      .select(VM_COLS)
       .eq("status", "provisioning")
       .not("azure_vm_id", "is", null)
       .lt("created_at", new Date(now.getTime() - RECONCILE_AFTER_MINUTES * 60_000).toISOString())
       .limit(MAX_PER_RUN);
 
-    for (const vm of (pendingVms ?? []) as (WatchdogVm & { region?: string | null })[]) {
+    for (const vm of (pendingVms ?? []) as WatchdogVm[]) {
       if (!vm.azure_vm_id) continue;
       const vmName = extractVmName(vm.azure_vm_id);
       try {
+        // Only Azure VMs can be reconciled through ARM. AWS instances are handled
+        // by their own runtime; other providers are skipped instead of crashing
+        // the loop with an Azure credential error.
+        if ((vm.provider ?? "azure") !== "azure") {
+          if (vm.provider === "aws") {
+            const runtime = await resolveAwsRuntime(supabase, vm.provider_account_id);
+            const instance = await describeInstance(runtime, vm.azure_vm_id, normalizeAwsRegion(vm.region) || runtime.region);
+            const awsMapped = instance ? awsStateToVmStatus(instance.state) : "terminated";
+            if (awsMapped !== "provisioning") {
+              const awsPatch: Record<string, unknown> = { status: awsMapped };
+              if (instance?.publicIp) awsPatch.public_ip = instance.publicIp;
+              if (instance?.privateIp) awsPatch.private_ip = instance.privateIp;
+              await supabase.from("virtual_machines").update(awsPatch).eq("id", vm.id).eq("status", "provisioning");
+              if (awsMapped === "running" && !(vm.expires_at && vm.expires_at < nowIso)) targets.delete(vm.id);
+              actions.push(`vm ${vm.id.slice(0, 8)}: reconciled -> ${awsMapped}`);
+            }
+          } else {
+            skipped.push(`vm ${vm.id.slice(0, 8)}: reconcile skipped (${vm.provider} not supported)`);
+          }
+          continue;
+        }
         const az = await azureFor(vm.provider_account_id);
         const ivRes = await fetch(
           `https://management.azure.com/subscriptions/${az.subscriptionId}/resourceGroups/${az.resourceGroup}/providers/Microsoft.Compute/virtualMachines/${vmName}/instanceView?api-version=2024-03-01`,
@@ -282,11 +307,20 @@ Deno.serve(async (req) => {
 
         let azureDeleted = false;
         if (vm.azure_vm_id) {
+          const provider = vm.provider ?? "azure";
           try {
-            const az = await azureFor(vm.provider_account_id);
-            azureDeleted = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
+            if (provider === "aws") {
+              const runtime = await resolveAwsRuntime(supabase, vm.provider_account_id);
+              await terminateInstance(runtime, vm.azure_vm_id, normalizeAwsRegion(vm.region) || runtime.region);
+              azureDeleted = true;
+            } else if (provider === "azure") {
+              const az = await azureFor(vm.provider_account_id);
+              azureDeleted = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
+            } else {
+              await timeline.skipped(SOURCE, "cloud-delete", `No cleanup adapter for provider ${provider}`);
+            }
           } catch (e) {
-            await timeline.failed(SOURCE, "azure-delete", e instanceof Error ? e.message : "Azure delete failed");
+            await timeline.failed(SOURCE, "cloud-delete", e instanceof Error ? e.message : "Cloud delete failed");
           }
         }
 
