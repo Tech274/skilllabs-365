@@ -39,6 +39,7 @@ import AdminProvisioningExport from "./pages/AdminProvisioningExport";
 import AdminAuditLog from "./pages/AdminAuditLog";
 import AdminReadinessAudit from "./pages/AdminReadinessAudit";
 import AdminCredentialValidation from "./pages/AdminCredentialValidation";
+import AdminWatchdogQueue from "./pages/AdminWatchdogQueue";
 import AdminSessionLifecycle from "./pages/AdminSessionLifecycle";
 import AdminProvisioningRetries from "./pages/AdminProvisioningRetries";
 import AdminProvisioningStatus from "./pages/AdminProvisioningStatus";
