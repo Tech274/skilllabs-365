@@ -19,6 +19,7 @@ export const AZURE_OID_MESSAGE =
 /** Single source of truth for the missing-Google-identity message shown to learners. */
 export { GCP_PRINCIPAL_EMAIL_MESSAGE, gcpGrantsUserRole } from "../_shared/gcp-identity.ts";
 import { GCP_PRINCIPAL_EMAIL_MESSAGE, gcpGrantsUserRole } from "../_shared/gcp-identity.ts";
+import { enforceBudget } from "../_shared/budget-policy.ts";
 
 interface ProviderResult {
   federated_url: string;
@@ -395,7 +396,7 @@ Deno.serve(async (req) => {
         provider: tpl.provider,
         estimatedCost: Number(tpl.credit_limit ?? 0),
         actorId: userId,
-        actorEmail: auth.email ?? null,
+        actorEmail: auth.user?.email ?? null,
         entityType: "access_template",
         entityId: template_id,
         entityLabel: tpl.name ?? null,
