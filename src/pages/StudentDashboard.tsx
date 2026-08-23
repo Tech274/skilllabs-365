@@ -24,6 +24,8 @@ import { useProvisioning } from "@/hooks/use-provisioning";
 import { estimateLabCost } from "@/lib/azure-pricing";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { RequestAccessDialog } from "@/components/RequestAccessDialog";
+import { VmLabReadinessNotice } from "@/components/VmLabReadinessNotice";
+import { isVmBindingBlocked, type VmBindingBlockedPayload } from "@/lib/vm-lab-readiness";
 
 type LabTemplate = Tables<"lab_templates">;
 type Session = Tables<"sessions">;
@@ -42,6 +44,9 @@ export default function StudentDashboard() {
 
   const [launchErrors, setLaunchErrors] = useState<Record<string, string>>({});
   const [launchErrorPayloads, setLaunchErrorPayloads] = useState<Record<string, { missing_fields?: string[]; setting?: string; suggestion?: string } | null>>({});
+  // Provider binding blocks are an admin configuration gap, not a lab failure —
+  // they get a checklist instead of a red provisioning error.
+  const [bindingBlocks, setBindingBlocks] = useState<Record<string, VmBindingBlockedPayload | null>>({});
 
   useEffect(() => {
     if (!user) return;
@@ -81,8 +86,16 @@ export default function StudentDashboard() {
       });
       if (error || data?.error) {
         if (data?.error) setLaunchErrorPayloads((prev) => ({ ...prev, [lab.id]: data }));
+        if (isVmBindingBlocked(data)) {
+          resetIdempotency(`provision:${lab.id}`);
+          setBindingBlocks((prev) => ({ ...prev, [lab.id]: data as VmBindingBlockedPayload }));
+          setLaunchErrors((prev) => ({ ...prev, [lab.id]: "" }));
+          toast({ title: "Lab not ready", description: "Your administrator still has to finish configuring this lab.", variant: "destructive" });
+          return;
+        }
         throw new Error(await readFunctionError(error, data));
       }
+      setBindingBlocks((prev) => ({ ...prev, [lab.id]: null }));
 
       if (data.status === "running") {
         toast({ title: "VM Ready", description: "Redirecting to your lab session..." });
@@ -268,6 +281,13 @@ export default function StudentDashboard() {
                     <Badge variant="outline" className="text-[10px]">{lab.region || "Default region"}</Badge>
                   </div>
                   {lab.provider === "aws" && <AwsNetworkPreflight labTemplateId={lab.id} />}
+                  {bindingBlocks[lab.id] && (
+                    <VmLabReadinessNotice
+                      labTemplateId={lab.id}
+                      payload={bindingBlocks[lab.id]!}
+                      onRecheck={(ready, next) => setBindingBlocks((prev) => ({ ...prev, [lab.id]: ready ? null : next }))}
+                    />
+                  )}
                   {launchErrors[lab.id] && (
                     <ProvisioningErrorPanel
                       message={launchErrors[lab.id]}
@@ -282,7 +302,7 @@ export default function StudentDashboard() {
                       cancelling={provisioning.cancelling}
                     />
                   )}
-                  <Button size="sm" className="w-full gap-2" disabled={launchingId === lab.id || (provisioning.isProvisioning && provisioning.labId === lab.id)} onClick={() => handleLaunchLab(lab)}>
+                  <Button size="sm" className="w-full gap-2" disabled={launchingId === lab.id || Boolean(bindingBlocks[lab.id]) || (provisioning.isProvisioning && provisioning.labId === lab.id)} onClick={() => handleLaunchLab(lab)}>
                     {(launchingId === lab.id || (provisioning.isProvisioning && provisioning.labId === lab.id)) ? (
                       <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Provisioning...</>
                     ) : launchErrors[lab.id] ? (
