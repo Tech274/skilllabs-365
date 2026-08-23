@@ -3,6 +3,7 @@ import { corsHeadersFor } from "../_shared/auth.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { mapAzureError, azureFailurePhase } from "../_shared/vm-state.ts";
 import { verifyAzureSubscription, detectConfigIssue } from "../_shared/azure-preflight.ts";
+import { vmBindingLaunchGate } from "../_shared/vm-binding-readiness.ts";
 import { notifyConfigIssue } from "../_shared/config-alerts.ts";
 import { correlationHeaders, correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
 import { claimIdempotency, completeIdempotency, findInFlightVm, idempotencyKeyFrom, releaseIdempotency } from "../_shared/idempotency.ts";
@@ -312,6 +313,35 @@ Deno.serve(async (req) => {
           suggestion: "Ask your instructor or platform administrator to assign this lab to your account.",
         }),
         { status: 403, headers: traceHeaders },
+      );
+    }
+
+    // --- Provider binding gate ----------------------------------------------
+    // Once an admin has created a provider binding for this template, the
+    // binding is the contract: a blocked binding stops the launch here with a
+    // structured checklist instead of a raw cloud error mid-provisioning.
+    // Templates without a binding keep the legacy preflight path.
+    const bindingGate = await vmBindingLaunchGate(service, lab_template_id);
+    if (bindingGate.blocked && bindingGate.readiness) {
+      const readiness = bindingGate.readiness;
+      await trace.failed(SOURCE, "binding-gate", "VM lab provider binding is not ready", {
+        provider: readiness.provider,
+        blockers: readiness.blockers.map((b) => b.field),
+      });
+      return new Response(
+        JSON.stringify({
+          error: `This lab's ${readiness.provider.toUpperCase()} provider binding is incomplete, so it cannot be launched yet.`,
+          code: "VM_BINDING_BLOCKED",
+          setting: "Lab Management → Provider Binding",
+          suggestion: "An administrator must complete the provider binding for this lab template.",
+          lab_template_id,
+          provider: readiness.provider,
+          blockers: readiness.blockers,
+          warnings: readiness.warnings,
+          missing_fields: readiness.blockers.map((b) => b.field),
+          correlation_id: correlationId,
+        }),
+        { status: 409, headers: traceHeaders },
       );
     }
 
