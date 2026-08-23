@@ -218,9 +218,16 @@ function TemplateView({ id }: { id: string }) {
   // learner sees "not configured yet" instead of a failed Generate Link.
   const checkReadiness = useCallback(async (): Promise<Readiness | null> => {
     if (!id) return null;
-    const { data, error } = await supabase.functions.invoke("cloud-access-session", {
-      body: { action: "readiness", template_id: id },
+    // Dedicated readiness endpoint first; fall back to the session function
+    // so an older deployment keeps working.
+    let { data, error } = await supabase.functions.invoke("template-readiness", {
+      body: { template_id: id },
     });
+    if (error || !data) {
+      ({ data, error } = await supabase.functions.invoke("cloud-access-session", {
+        body: { action: "readiness", template_id: id },
+      }));
+    }
     if (error || !data) return null;
     const next = data as Readiness;
     setReadiness(next);
