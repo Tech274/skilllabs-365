@@ -150,32 +150,6 @@ const Index = () => {
     }
   };
 
-  const handleLaunchLab = async (lab: LabTemplate) => {
-    setLaunchingId(lab.id);
-    try {
-      const { data, error } = await supabase.functions.invoke("provision-lab", {
-        body: { lab_template_id: lab.id },
-        headers: idempotencyHeaders(`provision:${lab.id}`),
-      });
-      if (error || data?.error) throw new Error(await readFunctionError(error, data));
-
-      if (data.status === "running") {
-        toast({ title: "VM Ready", description: "Redirecting to your lab session..." });
-        navigate(`/labs/session/${lab.id}?vm_id=${data.vm_id}`);
-      } else {
-        // Delegate polling to global provisioning context
-        provisioning.startProvisioning(lab.id, lab.name, data.vm_id);
-        toast({ title: "VM Provisioning", description: "Azure VM is starting up..." });
-      }
-    } catch (err: any) {
-      // Failed attempt: next click should be a fresh provisioning operation.
-      resetIdempotency(`provision:${lab.id}`);
-      toast({ title: "Launch Failed", description: err.message || "Failed to provision VM.", variant: "destructive" });
-    } finally {
-      setLaunchingId(null);
-    }
-  };
-
   useEffect(() => {
     fetchVMs();
     fetchQuotas();
