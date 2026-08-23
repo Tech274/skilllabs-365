@@ -128,32 +128,52 @@ export default function AdminAccessAudit() {
   const [search, setSearch] = useState("");
   const [provider, setProvider] = useState("all");
   const [action, setAction] = useState("all");
+  const [actor, setActor] = useState("all");
+  const [region, setRegion] = useState("all");
+  const [preset, setPreset] = useState<DatePreset>("30d");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+  const [columns, setColumns] = useState<string[]>(DEFAULT_AUDIT_COLUMNS);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from("template_access_audit")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(1000);
+    const [{ data, error }, { data: templates }] = await Promise.all([
+      supabase.from("template_access_audit").select("*").order("created_at", { ascending: false }).limit(1000),
+      supabase.from("access_templates").select("id, region"),
+    ]);
     setLoading(false);
     if (error) {
       toast.error("Unable to load access audit", { description: "Platform admin access is required." });
       return;
     }
-    setRows((data ?? []) as AccessAuditRow[]);
+    const regionById = new Map((templates ?? []).map((t) => [t.id, t.region]));
+    setRows(((data ?? []) as AccessAuditRow[]).map((r) => ({ ...r, region: regionById.get(r.template_id) ?? null })));
   }, []);
 
   useEffect(() => { load(); }, [load]);
 
-  const filtered = useMemo(
-    () => filterAccessAuditRows(rows, { search, provider, action }),
-    [rows, search, provider, action],
+  const actors = useMemo(
+    () => Array.from(new Set(rows.map((r) => r.actor_email ?? r.actor_id ?? "system"))).sort(),
+    [rows],
   );
+  const regions = useMemo(
+    () => Array.from(new Set(rows.map((r) => r.region).filter((v): v is string => !!v))).sort(),
+    [rows],
+  );
+
+  const filtered = useMemo(() => {
+    const { from, to } = resolveDateRange(preset, { from: customFrom, to: customTo });
+    return filterAccessAuditRows(rows, { search, provider, action, actor, region, from, to });
+  }, [rows, search, provider, action, actor, region, preset, customFrom, customTo]);
+
+  const toggleColumn = (key: string) => {
+    setColumns((prev) => (prev.includes(key) ? prev.filter((c) => c !== key) : [...prev, key]));
+  };
 
   const exportCsv = () => {
     if (filtered.length === 0) return toast.error("Nothing to export");
-    const blob = new Blob([toAccessAuditCsv(filtered)], { type: "text/csv;charset=utf-8" });
+    if (columns.length === 0) return toast.error("Select at least one column to export");
+    const blob = new Blob([toAccessAuditCsv(filtered, columns)], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -179,6 +199,27 @@ export default function AdminAccessAudit() {
               {loading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
               Refresh
             </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm">
+                  <Columns3 className="h-4 w-4 mr-2" /> Columns ({columns.length})
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel>CSV columns</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {AUDIT_COLUMNS.map((c) => (
+                  <DropdownMenuCheckboxItem
+                    key={c.key}
+                    checked={columns.includes(c.key)}
+                    onCheckedChange={() => toggleColumn(c.key)}
+                    onSelect={(e) => e.preventDefault()}
+                  >
+                    {c.label}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button size="sm" onClick={exportCsv}>
               <Download className="h-4 w-4 mr-2" /> Export CSV
             </Button>
@@ -193,18 +234,44 @@ export default function AdminAccessAudit() {
             className="max-w-xs"
             aria-label="Search cloud access audit"
           />
+          <Select value={preset} onValueChange={(v) => setPreset(v as DatePreset)}>
+            <SelectTrigger className="w-40" aria-label="Date range"><SelectValue placeholder="Date range" /></SelectTrigger>
+            <SelectContent>
+              {DATE_PRESETS.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          {preset === "custom" && (
+            <>
+              <Input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="w-40" aria-label="From date" />
+              <Input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="w-40" aria-label="To date" />
+            </>
+          )}
           <Select value={provider} onValueChange={setProvider}>
-            <SelectTrigger className="w-36"><SelectValue placeholder="Cloud" /></SelectTrigger>
+            <SelectTrigger className="w-36" aria-label="Cloud"><SelectValue placeholder="Cloud" /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All clouds</SelectItem>
               {PROVIDERS.map((p) => <SelectItem key={p} value={p}>{p.toUpperCase()}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={action} onValueChange={setAction}>
-            <SelectTrigger className="w-36"><SelectValue placeholder="Action" /></SelectTrigger>
+            <SelectTrigger className="w-36" aria-label="Action"><SelectValue placeholder="Action" /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All actions</SelectItem>
               {ACTIONS.map((a) => <SelectItem key={a} value={a}>{a}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Select value={actor} onValueChange={setActor}>
+            <SelectTrigger className="w-48" aria-label="Performed by"><SelectValue placeholder="Performed by" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All admins</SelectItem>
+              {actors.map((a) => <SelectItem key={a} value={a}>{a}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Select value={region} onValueChange={setRegion}>
+            <SelectTrigger className="w-40" aria-label="Region"><SelectValue placeholder="Region" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All regions</SelectItem>
+              {regions.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}
             </SelectContent>
           </Select>
           <span className="text-xs text-muted-foreground">{filtered.length} record(s)</span>
