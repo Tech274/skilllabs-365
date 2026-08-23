@@ -468,6 +468,20 @@ export default function UserManagement() {
                                       <DropdownMenuItem onClick={() => openIdentityDialog(u)} className="gap-2">
                                         <KeyRound className="h-3.5 w-3.5" /> Cloud identity
                                       </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => sendPasswordReset(u)}
+                                        disabled={resettingId === u.user_id || !u.email}
+                                        className="gap-2"
+                                      >
+                                        <Send className="h-3.5 w-3.5" />
+                                        {resettingId === u.user_id ? "Sending…" : "Send password reset"}
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => { setPasswordUser(u); setNewPassword(''); }}
+                                        className="gap-2"
+                                      >
+                                        <Lock className="h-3.5 w-3.5" /> Set password
+                                      </DropdownMenuItem>
                                       {u.user_id !== user?.id && (
                                         <>
                                           <DropdownMenuItem onClick={() => changeRole(u.user_id, 'admin')}>Set as Admin</DropdownMenuItem>
