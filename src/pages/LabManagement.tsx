@@ -162,6 +162,8 @@ export default function LabManagement() {
   const [assigningLab, setAssigningLab] = useState<LabTemplate | null>(null);
   const [instructors, setInstructors] = useState<InstructorProfile[]>([]);
   const [assignedInstructorIds, setAssignedInstructorIds] = useState<string[]>([]);
+  const [students, setStudents] = useState<InstructorProfile[]>([]);
+  const [assignedStudentIds, setAssignedStudentIds] = useState<string[]>([]);
   const [assignLoading, setAssignLoading] = useState(false);
 
   // Delete confirmation state
