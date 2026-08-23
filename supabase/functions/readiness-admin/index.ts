@@ -6,7 +6,7 @@
 import { corsHeadersFor, requireAdmin, errorResponse, jsonResponse } from "../_shared/auth.ts";
 import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
 import { evaluateTemplateReadiness, resolveReadinessBlock } from "../_shared/template-readiness.ts";
-import { recordAudit } from "../_shared/admin-audit.ts";
+import { recordAudit, diffRecords } from "../_shared/admin-audit.ts";
 
 Deno.serve(async (req) => {
   const cors = corsHeadersFor(req);
@@ -65,6 +65,40 @@ Deno.serve(async (req) => {
         message: `Downloaded binding artifact ${body.artifact ?? "(unnamed)"}`,
       });
       return jsonResponse({ allowed: true });
+    }
+
+    if (action === "record_binding_change") {
+      // Traceability for cloud access method edits: who changed which binding
+      // fields on which template, and when.
+      const templateId = String(body.template_id || "");
+      if (!templateId) return errorResponse("template_id is required", 400);
+      const before = (body.before ?? {}) as Record<string, unknown>;
+      const after = (body.after ?? {}) as Record<string, unknown>;
+      const changes = diffRecords(before, after);
+      if (Object.keys(changes).length === 0) return jsonResponse({ recorded: false });
+
+      const { data: tpl } = await admin
+        .from("access_templates").select("name, provider").eq("id", templateId).maybeSingle();
+      const readiness = await evaluateTemplateReadiness(admin, templateId);
+
+      await recordAudit(admin, {
+        actorId: auth.userId,
+        actorEmail: auth.email,
+        actorType: "user",
+        action: "template.binding_updated",
+        entityType: "access_template",
+        entityId: templateId,
+        entityLabel: tpl?.name ?? null,
+        outcome: readiness?.ready ? "success" : "blocked",
+        changes: {
+          provider: tpl?.provider ?? null,
+          fields: Object.keys(changes),
+          diff: changes,
+          blockers_after: readiness?.blockers ?? [],
+        },
+        message: `Updated ${tpl?.provider ?? "cloud"} access binding fields: ${Object.keys(changes).join(", ")}`,
+      });
+      return jsonResponse({ recorded: true, fields: Object.keys(changes), readiness });
     }
 
     return errorResponse(`Unknown action: ${action}`, 400);

@@ -27,6 +27,7 @@ import {
   PROVIDER_META, TEMPLATE_STATUS_STYLE, SESSION_STATUS_STYLE, formatDuration, formatCredit, bindingFieldsFor,
   type AccessTemplate, type TemplateBatch, type TemplateWorkspaceBatch, type CloudProvider,
   type AccessSession, type TemplateAssignment,
+  bindingSaveBlockers,
 } from "@/lib/cloud-access";
 import { CloudBindingWizard } from "@/components/CloudBindingWizard";
 import { BindingValidationReport } from "@/components/BindingValidationReport";
@@ -60,6 +61,7 @@ export default function AccessTemplateDetail() {
   const [tpl, setTpl] = useState<AccessTemplate | null>(null);
   const [binding, setBinding] = useState<Record<string, string>>({});
   const [savingBinding, setSavingBinding] = useState(false);
+  const [bindingErrors, setBindingErrors] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<BindingPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -142,13 +144,32 @@ export default function AccessTemplateDetail() {
 
   const saveBinding = async () => {
     if (!id || !tpl) return;
+    // Never persist a binding that could not mint credentials (GCP needs a
+    // project plus at least one access method).
+    const blockers = bindingSaveBlockers(tpl.provider, binding);
+    setBindingErrors(Object.fromEntries(blockers.map((b) => [b.field, b.message])));
+    if (blockers.length > 0) {
+      return toast({
+        title: "Fix the binding before saving",
+        description: blockers.map((b) => b.message).join(" "),
+        variant: "destructive",
+      });
+    }
     setSavingBinding(true);
+    const before = (tpl.provider_config ?? {}) as Record<string, unknown>;
     const provider_config = Object.fromEntries(
       Object.entries(binding).filter(([, v]) => v && v.trim()),
     );
     const { error } = await supabase.from("access_templates").update({ provider_config }).eq("id", id);
+    if (error) {
+      setSavingBinding(false);
+      return toast({ title: "Failed to save binding", description: error.message, variant: "destructive" });
+    }
+    // Audit who changed which access method fields, and when.
+    await supabase.functions.invoke("readiness-admin", {
+      body: { action: "record_binding_change", template_id: id, before, after: provider_config },
+    }).catch(() => undefined);
     setSavingBinding(false);
-    if (error) return toast({ title: "Failed to save binding", description: error.message, variant: "destructive" });
     toast({ title: "Access binding saved" });
     fetchAll();
   };
@@ -408,9 +429,15 @@ export default function AccessTemplateDetail() {
                     placeholder={f.placeholder}
                     onChange={(e) => setBinding((b) => ({ ...b, [f.key]: e.target.value }))}
                   />
+                  {bindingErrors[f.key] && (
+                    <p className="text-[11px] text-destructive">{bindingErrors[f.key]}</p>
+                  )}
                   {f.hint && <p className="text-[11px] text-muted-foreground">{f.hint}</p>}
                 </div>
               ))}
+              {bindingErrors.gcp_access_method && (
+                <p className="text-xs text-destructive">{bindingErrors.gcp_access_method}</p>
+              )}
               <div className="flex justify-end gap-2 flex-wrap">
                 {wizardFor(tpl.provider) && (
                   <Button variant="secondary" onClick={() => setWizardOpen(true)}>

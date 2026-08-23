@@ -219,3 +219,42 @@ export function gcpReadinessFromCreateError(
     warnings: [],
   };
 }
+
+/**
+ * Client-side mirror of the server binding validation for GCP. Used to block an
+ * admin from saving an unusable binding before it reaches a learner.
+ */
+export function gcpBindingBlockers(binding: Record<string, string | undefined>): { field: string; message: string }[] {
+  const val = (k: string) => (binding[k] ?? "").trim();
+  const blockers: { field: string; message: string }[] = [];
+  const project = val("project_id");
+  const sa = val("lab_service_account");
+  const role = val("user_role");
+
+  if (!project) {
+    blockers.push({ field: "project_id", message: "Project ID is required to scope the grant." });
+  } else if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project)) {
+    blockers.push({ field: "project_id", message: "Project ID must be 6–30 lowercase letters, digits or hyphens, starting with a letter." });
+  }
+  if (sa && !/^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(sa)) {
+    blockers.push({ field: "lab_service_account", message: "Service account must look like name@project.iam.gserviceaccount.com." });
+  }
+  if (role && !role.startsWith("roles/")) {
+    blockers.push({ field: "user_role", message: 'Learner IAM role must start with "roles/" (e.g. roles/viewer).' });
+  }
+  if (!sa && !role) {
+    blockers.push({ field: "gcp_access_method", message: GCP_ACCESS_METHOD_MESSAGE });
+  }
+  return blockers;
+}
+
+/** Provider-aware save guard. Only GCP has client-side rules today. */
+export function bindingSaveBlockers(
+  provider: string,
+  binding: Record<string, string | undefined>,
+): { field: string; message: string }[] {
+  return provider === "gcp" ? gcpBindingBlockers(binding) : [];
+}
+
+/** Binding keys whose changes are worth an explicit audit entry. */
+export const GCP_ACCESS_METHOD_FIELDS = ["project_id", "lab_service_account", "user_role"] as const;
