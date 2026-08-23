@@ -355,9 +355,14 @@ export default function UserManagement() {
               {loading ? "Loading…" : `${users.length} users across ${counts.admin} admins, ${counts.instructor} instructors, ${counts.student} students`}
             </p>
           </div>
-          <Button onClick={() => setDialogOpen(true)} className="gap-2">
-            <UserPlus className="h-4 w-4" /> Invite User
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => setDialogOpen(true)} className="gap-2">
+              <Mail className="h-4 w-4" /> Invite User
+            </Button>
+            <Button onClick={() => setCreateOpen(true)} className="gap-2">
+              <UserPlus className="h-4 w-4" /> Create User
+            </Button>
+          </div>
         </div>
 
         {/* Role summary cards */}
