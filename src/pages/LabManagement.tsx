@@ -1107,40 +1107,72 @@ export default function LabManagement() {
           </DialogContent>
         </Dialog>
 
-        {/* Assign Instructors Dialog */}
+        {/* Assign Users Dialog */}
         <Dialog open={assignDialogOpen} onOpenChange={setAssignDialogOpen}>
-          <DialogContent className="max-w-md">
-            <DialogHeader><DialogTitle>Assign Instructors — {assigningLab?.name}</DialogTitle></DialogHeader>
+          <DialogContent className="max-w-3xl">
+            <DialogHeader><DialogTitle>Assign Users — {assigningLab?.name}</DialogTitle></DialogHeader>
             {assignLoading ? (
               <div className="flex items-center justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-            ) : instructors.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-6 text-center">No instructors found. Promote a user to instructor role first.</p>
             ) : (
-              <div className="space-y-2 max-h-64 overflow-y-auto">
-                {instructors.map(inst => {
-                  const isAssigned = assignedInstructorIds.includes(inst.user_id);
-                  return (
-                    <div key={inst.user_id} className="flex items-center justify-between rounded-lg border border-border p-3">
-                      <div>
-                        <p className="text-sm font-medium text-foreground">{inst.display_name}</p>
-                        <p className="text-xs text-muted-foreground">{inst.email}</p>
-                      </div>
-                      {isAssigned ? (
-                        <Button size="sm" variant="outline" className="gap-1 text-destructive hover:text-destructive" onClick={() => handleUnassign(inst.user_id)}>
-                          <X className="h-3 w-3" /> Remove
-                        </Button>
-                      ) : (
-                        <Button size="sm" variant="outline" className="gap-1" onClick={() => handleAssign(inst.user_id)}>
-                          <UserPlus className="h-3 w-3" /> Assign
-                        </Button>
-                      )}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {[
+                  {
+                    title: "Instructors",
+                    subtitle: "Assigned instructors can manage this lab's learner activity.",
+                    people: instructors,
+                    assignedIds: assignedInstructorIds,
+                    empty: "No instructors found. Promote a user to instructor role first.",
+                    assign: handleAssign,
+                    unassign: handleUnassign,
+                  },
+                  {
+                    title: "Students",
+                    subtitle: "Only assigned students can see and launch this VM lab.",
+                    people: students,
+                    assignedIds: assignedStudentIds,
+                    empty: "No students found yet.",
+                    assign: handleAssignStudent,
+                    unassign: handleUnassignStudent,
+                  },
+                ].map(col => (
+                  <div key={col.title} className="rounded-xl border border-border p-3 space-y-3">
+                    <div>
+                      <p className="text-sm font-semibold text-foreground">{col.title}</p>
+                      <p className="text-xs text-muted-foreground">{col.subtitle}</p>
                     </div>
-                  );
-                })}
+                    {col.people.length === 0 ? (
+                      <p className="text-xs text-muted-foreground py-6 text-center">{col.empty}</p>
+                    ) : (
+                      <div className="space-y-2 max-h-72 overflow-y-auto">
+                        {col.people.map(person => {
+                          const isAssigned = col.assignedIds.includes(person.user_id);
+                          return (
+                            <div key={person.user_id} className="flex items-center justify-between gap-2 rounded-lg border border-border p-3">
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-foreground truncate">{person.display_name}</p>
+                                <p className="text-xs text-muted-foreground truncate">{person.email}</p>
+                              </div>
+                              {isAssigned ? (
+                                <Button size="sm" variant="outline" className="gap-1 text-destructive hover:text-destructive shrink-0" onClick={() => col.unassign(person.user_id)}>
+                                  <X className="h-3 w-3" /> Remove
+                                </Button>
+                              ) : (
+                                <Button size="sm" variant="outline" className="gap-1 shrink-0" onClick={() => col.assign(person.user_id)}>
+                                  <UserPlus className="h-3 w-3" /> Assign
+                                </Button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </DialogContent>
         </Dialog>
+
 
         {/* Delete Confirmation Dialog */}
         <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
