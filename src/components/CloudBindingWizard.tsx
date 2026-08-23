@@ -93,6 +93,12 @@ export function CloudBindingWizard({ open, onOpenChange, provider, templateId, i
     return () => { cancelled = true; };
   }, [open, isGcp, templateId]);
 
+  // Editing the target invalidates any previous proof of impersonation.
+  useEffect(() => {
+    setVerifyResult(null);
+    setTestResult(null);
+  }, [values.lab_service_account]);
+
   if (!def) return null;
 
   const binding = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, (v ?? "").trim()]));
