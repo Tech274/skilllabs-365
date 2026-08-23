@@ -67,7 +67,6 @@ export default function AdminPlatformAudit() {
     }
     setRows(mergeAuditTimelines(
       (governance.data ?? []) as unknown as PlatformAuditRow[],
-      // deno-lint-ignore-next-line -- rows are typed by the generated client
       ((provisioning.data ?? []) as Parameters<typeof provisioningEventToAuditRow>[0][]).map(provisioningEventToAuditRow),
       ((reconcile.data ?? []) as Parameters<typeof reconcileTrailToAuditRow>[0][]).map(reconcileTrailToAuditRow),
     ));
