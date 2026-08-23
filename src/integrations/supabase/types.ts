@@ -1128,6 +1128,116 @@ export type Database = {
         }
         Relationships: []
       }
+      platform_application_launch_events: {
+        Row: {
+          created_at: string
+          generated_email: string | null
+          id: string
+          launch_type: string
+          launch_url: string
+          user_id: string
+          workspace_id: string | null
+          workspace_name: string
+        }
+        Insert: {
+          created_at?: string
+          generated_email?: string | null
+          id?: string
+          launch_type?: string
+          launch_url: string
+          user_id: string
+          workspace_id?: string | null
+          workspace_name: string
+        }
+        Update: {
+          created_at?: string
+          generated_email?: string | null
+          id?: string
+          launch_type?: string
+          launch_url?: string
+          user_id?: string
+          workspace_id?: string | null
+          workspace_name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "platform_application_launch_events_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "platform_applications"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      platform_applications: {
+        Row: {
+          access_note: string | null
+          category: string
+          created_at: string
+          created_by: string | null
+          description: string
+          icon: string
+          icon_color: string
+          icon_label: string
+          id: string
+          launch_url: string
+          login_binding_note: string
+          name: string
+          password_placeholder: string
+          slug: string
+          status: string
+          trial_signup_url: string | null
+          updated_at: string
+          updated_by: string | null
+          username_placeholder: string
+          workspace_email_enabled: boolean
+        }
+        Insert: {
+          access_note?: string | null
+          category?: string
+          created_at?: string
+          created_by?: string | null
+          description?: string
+          icon?: string
+          icon_color?: string
+          icon_label?: string
+          id?: string
+          launch_url: string
+          login_binding_note?: string
+          name: string
+          password_placeholder?: string
+          slug: string
+          status?: string
+          trial_signup_url?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          username_placeholder?: string
+          workspace_email_enabled?: boolean
+        }
+        Update: {
+          access_note?: string | null
+          category?: string
+          created_at?: string
+          created_by?: string | null
+          description?: string
+          icon?: string
+          icon_color?: string
+          icon_label?: string
+          id?: string
+          launch_url?: string
+          login_binding_note?: string
+          name?: string
+          password_placeholder?: string
+          slug?: string
+          status?: string
+          trial_signup_url?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          username_placeholder?: string
+          workspace_email_enabled?: boolean
+        }
+        Relationships: []
+      }
       platform_settings: {
         Row: {
           id: string
@@ -2078,6 +2188,41 @@ export type Database = {
             columns: ["vm_id"]
             isOneToOne: true
             referencedRelation: "virtual_machines"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workspace_trial_identities: {
+        Row: {
+          created_at: string
+          generated_email: string
+          id: string
+          updated_at: string
+          user_id: string
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          generated_email: string
+          id?: string
+          updated_at?: string
+          user_id: string
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          generated_email?: string
+          id?: string
+          updated_at?: string
+          user_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_trial_identities_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "platform_applications"
             referencedColumns: ["id"]
           },
         ]

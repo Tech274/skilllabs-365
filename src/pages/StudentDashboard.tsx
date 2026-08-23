@@ -26,6 +26,7 @@ import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { RequestAccessDialog } from "@/components/RequestAccessDialog";
 import { VmLabReadinessNotice } from "@/components/VmLabReadinessNotice";
 import { isVmBindingBlocked, type VmBindingBlockedPayload } from "@/lib/vm-lab-readiness";
+import { WorkspacesSection } from "@/components/WorkspacesSection";
 
 type LabTemplate = Tables<"lab_templates">;
 type Session = Tables<"sessions">;
@@ -225,6 +226,9 @@ export default function StudentDashboard() {
             );
           })}
         </div>
+
+        {/* Cloud Workspaces */}
+        <WorkspacesSection />
 
         {/* Available Labs */}
         <section id="available-labs" className="scroll-mt-20">

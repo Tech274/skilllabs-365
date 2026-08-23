@@ -50,6 +50,8 @@ import AdminProvisioningRetries from "./pages/AdminProvisioningRetries";
 import AdminProvisioningStatus from "./pages/AdminProvisioningStatus";
 import AdminPlatformAudit from "./pages/AdminPlatformAudit";
 import AccessRequests from "./pages/AccessRequests";
+import Applications from "./pages/Applications";
+import AdminApplications from "./pages/AdminApplications";
 
 
 const queryClient = new QueryClient();
@@ -101,6 +103,8 @@ const App = () => (
                 <Route path="/admin/access-requests" element={<RoleProtectedRoute allowedRoles={["admin", "instructor"]}><AccessRequests /></RoleProtectedRoute>} />
                 <Route path="/admin/platform-audit" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminPlatformAudit /></RoleProtectedRoute>} />
                 <Route path="/admin/provisioning-retries" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminProvisioningRetries /></RoleProtectedRoute>} />
+                <Route path="/admin/applications" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminApplications /></RoleProtectedRoute>} />
+                <Route path="/applications" element={<ProtectedRoute><Applications /></ProtectedRoute>} />
                 <Route path="/cloud-access" element={<ProtectedRoute><UserCloudAccess /></ProtectedRoute>} />
                 <Route path="/cloud-access/:id" element={<ProtectedRoute><UserCloudAccess /></ProtectedRoute>} />
 
