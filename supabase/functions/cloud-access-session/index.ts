@@ -1,7 +1,7 @@
 import { corsHeadersFor, requireUser, errorResponse, jsonResponse } from "../_shared/auth.ts";
 import { createSession as awsCreate } from "../_shared/cloud-providers/aws.ts";
 import { createSession as azureCreate } from "../_shared/cloud-providers/azure.ts";
-import { createSession as gcpCreate, platformIdentity, verifyImpersonationBinding, testImpersonation } from "../_shared/cloud-providers/gcp.ts";
+import { createSession as gcpCreate, platformIdentity, verifyImpersonationBinding, testImpersonation, bulkVerifyImpersonation, type BulkTarget } from "../_shared/cloud-providers/gcp.ts";
 import { recordAudit, diffRecords } from "../_shared/admin-audit.ts";
 
 import { resolveAccount, serviceClient, type ProviderKey } from "../_shared/cloud-providers/accounts.ts";
@@ -153,6 +153,48 @@ Deno.serve(async (req) => {
     // Admin-facing helpers for the binding wizard: reveal the governing service
     // account, verify roles/iam.serviceAccountTokenCreator before impersonation
     // is enabled, and run a live (token-minting) impersonation test.
+    // Bulk verifier: check roles/iam.serviceAccountTokenCreator for many lab
+    // service accounts (across environments) in one consolidated report.
+    if (action === "gcp_bulk_verify") {
+      const { data: isAdmin } = await supabase.rpc("is_platform_admin", { _user_id: userId });
+      if (!isAdmin) return errorResponse("Forbidden", 403);
+
+      const accountId = body.account_id ? String(body.account_id) : null;
+      const account = await resolveAccount(admin, "gcp", accountId);
+      if (!account) return errorResponse("No GCP resource provider account is connected.", 400);
+
+      const rawTargets = Array.isArray(body.targets) ? body.targets : [];
+      const targets: BulkTarget[] = rawTargets
+        .map((t) => t as Record<string, unknown>)
+        .map((t) => ({
+          label: t.label ? String(t.label) : null,
+          lab_service_account: String(t.lab_service_account ?? "").trim(),
+          project_id: t.project_id ? String(t.project_id) : null,
+        }))
+        .filter((t) => t.lab_service_account.length > 0)
+        .slice(0, 25);
+      if (targets.length === 0) return errorResponse("At least one lab_service_account is required", 400);
+
+      const report = await bulkVerifyImpersonation(account.credentials, targets);
+      await recordAudit(admin, {
+        actorId: userId,
+        action: "gcp.impersonation.bulk_verify",
+        entityType: "cloud_provider_account",
+        entityId: account.id ?? null,
+        entityLabel: account.display_name ?? "GCP provider",
+        outcome: report.failed === 0 ? "success" : "failed",
+        changes: {
+          checked: report.rows.length,
+          passed: report.passed,
+          failed: report.failed,
+          rate_limited: report.rate_limited,
+          targets: report.rows.map((r) => ({ lab_service_account: r.lab_service_account, ok: r.ok })),
+        },
+        message: `Bulk impersonation verification: ${report.passed} passed, ${report.failed} failed.`,
+      });
+      return jsonResponse({ report });
+    }
+
     if (action === "gcp_identity" || action === "gcp_verify_impersonation" || action === "gcp_impersonation_test" || action === "gcp_record_binding_change") {
       const { data: isAdmin } = await supabase.rpc("is_platform_admin", { _user_id: userId });
       if (!isAdmin) return errorResponse("Forbidden", 403);

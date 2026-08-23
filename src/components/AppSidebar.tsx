@@ -33,6 +33,8 @@ const adminItems: NavNode[] = [
       { title: "Export", url: "/admin/provisioning-export", icon: FileText },
       { title: "Resource Providers", url: "/admin/resource-providers", icon: Cloud },
       { title: "Credential Validation", url: "/admin/credential-validation", icon: KeyRound },
+      { title: "Impersonation", url: "/admin/impersonation", icon: KeyRound },
+
       { title: "Regions", url: "/regions", icon: Globe },
     ],
   },
