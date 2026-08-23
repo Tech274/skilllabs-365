@@ -46,6 +46,10 @@ export default function AdminReadinessAudit() {
   const [lab, setLab] = useState("all");
   const [cloud, setCloud] = useState("all");
   const [field, setField] = useState("all");
+  const [status, setStatus] = useState<TimelineKind | "all">("all");
+  const [range, setRange] = useState<TimeRange>("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
 
   // Rows contain learner emails and binding details, so they are fetched through
   // the admin-only `readiness-admin` function rather than straight from the table.
