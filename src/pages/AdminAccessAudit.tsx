@@ -303,6 +303,8 @@ export default function AdminAccessAudit() {
                   <TableHead>Template</TableHead>
                   <TableHead>Learner / Org</TableHead>
                   <TableHead>Azure Identity</TableHead>
+                  <TableHead>GCP Identity</TableHead>
+
                   <TableHead>Performed by</TableHead>
                 </TableRow>
               </TableHeader>
