@@ -327,6 +327,9 @@ systemctl restart sshd || systemctl restart ssh || true
     });
     throw e;
   }
+  if (!instance) throw new Error("EC2 launch returned no instance");
+
+
 
   await supabase.from("vm_access_credentials").upsert({
     vm_id: vmRecord.id, username: labUsername, password: labPassword,
