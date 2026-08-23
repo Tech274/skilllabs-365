@@ -303,6 +303,79 @@ export function platformIdentity(credentials?: Record<string, string> | null): P
   return { client_email: sa.client_email, project_id: sa.project_id ?? null };
 }
 
+// --- resilient IAM fetch -----------------------------------------------------
+
+export interface RetryMeta {
+  /** How many HTTP attempts were made against Google IAM. */
+  attempts: number;
+  /** True when Google returned 429 at least once. */
+  rate_limited: boolean;
+  /** Seconds Google asked us to wait, when it said so. */
+  retry_after_seconds: number | null;
+}
+
+export function newRetryMeta(): RetryMeta {
+  return { attempts: 0, rate_limited: false, retry_after_seconds: null };
+}
+
+/** Human-readable explanation for an IAM failure, tuned for admins. */
+export function describeIamFailure(status: number, body: string, meta: RetryMeta): string {
+  const detail = body.slice(0, 240);
+  if (status === 429) {
+    return `Google IAM rate-limited this check (429) after ${meta.attempts} attempt(s)`
+      + (meta.retry_after_seconds ? `; retry in about ${meta.retry_after_seconds}s.` : "; wait a minute and retry.")
+      + ` ${detail}`;
+  }
+  if (status >= 500) {
+    return `Google IAM is temporarily unavailable (${status}) after ${meta.attempts} attempt(s). This is transient — retry shortly. ${detail}`;
+  }
+  if (status === 403) {
+    return `Google denied the request (403). The platform service account lacks permission on this resource. ${detail}`;
+  }
+  if (status === 404) return `Resource not found (404). ${detail}`;
+  return `Google IAM call failed (${status}): ${detail}`;
+}
+
+/**
+ * Fetch against Google IAM with exponential backoff on 429 / 5xx, honouring
+ * Retry-After. Records what happened in `meta` so the UI can explain it.
+ */
+export async function iamFetch(
+  url: string,
+  init: RequestInit,
+  meta: RetryMeta,
+  maxAttempts = 4,
+): Promise<{ ok: boolean; status: number; text: string }> {
+  let last = { ok: false, status: 0, text: "" };
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    meta.attempts = attempt;
+    let status = 0;
+    let text = "";
+    try {
+      const resp = await fetch(url, init);
+      status = resp.status;
+      text = await resp.text();
+      if (resp.ok) return { ok: true, status, text };
+      if (status === 429) {
+        meta.rate_limited = true;
+        const ra = Number(resp.headers.get("retry-after"));
+        if (Number.isFinite(ra) && ra > 0) meta.retry_after_seconds = ra;
+      }
+      if (status !== 429 && status < 500) return { ok: false, status, text };
+    } catch (e) {
+      text = e instanceof Error ? e.message : String(e);
+      status = 0;
+    }
+    last = { ok: false, status, text };
+    if (attempt === maxAttempts) break;
+    const waitMs = meta.retry_after_seconds
+      ? meta.retry_after_seconds * 1000
+      : Math.min(500 * 2 ** (attempt - 1), 4000) + Math.random() * 250;
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
+  return last;
+}
+
 export interface ImpersonationCheck {
   ok: boolean;
   platform_service_account: string;
@@ -318,6 +391,8 @@ export interface ImpersonationCheck {
   };
   message: string;
   remediation?: string;
+  /** Rate-limit / retry telemetry for this check. */
+  retry?: RetryMeta;
 }
 
 const TOKEN_CREATOR_PERMISSIONS = [
@@ -358,23 +433,24 @@ export async function verifyImpersonationBinding(
   if (!labSa) {
     return { ...base, message: "No lab service account configured — nothing to impersonate." };
   }
+  const meta = newRetryMeta();
   const token = await getServiceAccountToken(sa, DEFAULT_SCOPES);
   const resource = `projects/-/serviceAccounts/${encodeURIComponent(labSa)}`;
 
   // 1. Does the platform SA have the token-creator permissions on the lab SA?
-  const permRes = await fetch(`https://iam.googleapis.com/v1/${resource}:testIamPermissions`, {
+  const permRes = await iamFetch(`https://iam.googleapis.com/v1/${resource}:testIamPermissions`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({ permissions: TOKEN_CREATOR_PERMISSIONS }),
-  });
-  const permTxt = await permRes.text();
+  }, meta);
+  const permTxt = permRes.text;
   if (!permRes.ok) {
-    const notFound = permRes.status === 404;
     return {
       ...base,
-      message: notFound
+      retry: meta,
+      message: permRes.status === 404
         ? `Lab service account ${labSa} was not found (or the platform service account cannot see it).`
-        : `Permission check failed (${permRes.status}): ${permTxt.slice(0, 240)}`,
+        : describeIamFailure(permRes.status, permTxt, meta),
       remediation: grantHint(sa.client_email, labSa, projectHint ?? sa.project_id),
     };
   }
@@ -406,6 +482,7 @@ export async function verifyImpersonationBinding(
     granted_permissions: granted,
     missing_permissions: missing,
     service_account: details,
+    retry: meta,
     message: details?.disabled
       ? `${labSa} exists but is disabled — enable it before using impersonation.`
       : hasTokenCreation
