@@ -235,7 +235,7 @@ export async function createSession(ctx: CreateCtx): Promise<Result> {
   let grantedRole: string | null = null;
   if (userRole) {
     if (!ctx.userEmail) {
-      throw new Error("This template grants a GCP IAM role to the learner, but the user has no email on their profile.");
+      throw new Error("This user is missing gcp_principal_email on their profile. An admin must set it before granting GCP IAM role access.");
     }
     await grantTimeBoxedUserRole(govToken, projectId, userRole, ctx.userEmail, endIso, sessionKey);
     grantedRole = userRole;

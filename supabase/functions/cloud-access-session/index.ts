@@ -14,6 +14,19 @@ type Provider = ProviderKey;
 export const AZURE_OID_MESSAGE =
   "This user is missing azure_object_id on their profile. An admin must set it before granting Azure access.";
 
+/** Single source of truth for the missing-Google-identity message shown to learners. */
+export const GCP_PRINCIPAL_EMAIL_MESSAGE =
+  "This user is missing gcp_principal_email on their profile. An admin must set it before granting GCP IAM role access.";
+
+/** True when the template (or its account defaults) grants the learner an IAM role directly. */
+export function gcpGrantsUserRole(
+  templateConfig: Record<string, unknown> | null | undefined,
+  accountConfig: Record<string, unknown> | null | undefined,
+): boolean {
+  const pick = (k: string) => String((templateConfig ?? {})[k] ?? (accountConfig ?? {})[k] ?? "").trim();
+  return pick("user_role").length > 0;
+}
+
 interface ProviderResult {
   federated_url: string;
   provider_session_ref: string | null;
@@ -65,8 +78,13 @@ async function loadProviderExtras(
   };
   if (provider === "azure" || provider === "gcp") {
     const { data: profile } = await supabase
-      .from("profiles").select("azure_object_id, email").eq("user_id", userId).maybeSingle();
+      .from("profiles").select("azure_object_id, gcp_principal_email, email").eq("user_id", userId).maybeSingle();
     extras.userEmail = profile?.email ?? null;
+    if (provider === "gcp") {
+      // GCP IAM grants must target the learner's real Google identity, which is
+      // recorded separately from the platform login email.
+      extras.userEmail = profile?.gcp_principal_email?.trim() || null;
+    }
     if (provider === "azure") {
       extras.azureObjectId = profile?.azure_object_id ?? null;
       extras.azureDefaults = account?.config ?? null;
@@ -159,6 +177,15 @@ Deno.serve(async (req) => {
           blockers.unshift({ field: "azure_object_id", message: AZURE_OID_MESSAGE });
         }
       }
+      // GCP mints a per-learner IAM grant when user_role is set, so the
+      // learner's Google identity is mandatory in that mode only.
+      if (tpl.provider === "gcp" && gcpGrantsUserRole(tpl.provider_config as Record<string, unknown>, account?.config ?? null)) {
+        const { data: prof } = await admin
+          .from("profiles").select("gcp_principal_email").eq("user_id", userId).maybeSingle();
+        if (!prof?.gcp_principal_email || !String(prof.gcp_principal_email).trim()) {
+          blockers.unshift({ field: "gcp_principal_email", message: GCP_PRINCIPAL_EMAIL_MESSAGE });
+        }
+      }
       if (!account) {
         blockers.unshift({
           field: "provider_account",
@@ -228,6 +255,15 @@ Deno.serve(async (req) => {
           .from("profiles").select("azure_object_id").eq("user_id", userId).maybeSingle();
         if (!prof?.azure_object_id || !String(prof.azure_object_id).trim()) {
           return errorResponse(AZURE_OID_MESSAGE, 422);
+        }
+      }
+
+      // GCP: an IAM-role template cannot be issued without the learner's Google identity.
+      if (tpl.provider === "gcp" && gcpGrantsUserRole(tpl.provider_config as Record<string, unknown>, createAccount?.config ?? null)) {
+        const { data: prof } = await admin
+          .from("profiles").select("gcp_principal_email").eq("user_id", userId).maybeSingle();
+        if (!prof?.gcp_principal_email || !String(prof.gcp_principal_email).trim()) {
+          return errorResponse(GCP_PRINCIPAL_EMAIL_MESSAGE, 422);
         }
       }
 
