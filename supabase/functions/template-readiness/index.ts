@@ -1,0 +1,68 @@
+// Dedicated learner-facing readiness endpoint.
+//
+// The student page used to discover configuration gaps only when "Generate
+// link" failed. This endpoint answers "can this template mint credentials right
+// now?" cheaply and returns structured blockers (e.g. `gcp_access_method`) so
+// the UI can render the checklist, poll, and auto-resume a pending request.
+import { corsHeadersFor, requireUser, errorResponse, jsonResponse } from "../_shared/auth.ts";
+import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
+import { evaluateTemplateReadiness } from "../_shared/template-readiness.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
+
+Deno.serve(async (req) => {
+  const cors = corsHeadersFor(req);
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+
+  try {
+    const auth = await requireUser(req);
+    if (auth instanceof Response) return auth;
+
+    const body = await req.json().catch(() => ({}));
+    const templateId = String(body.template_id || "");
+    if (!templateId) return errorResponse("template_id is required", 400);
+
+    const admin = serviceClient();
+
+    // Entitlement is enforced server-side: readiness leaks binding field names.
+    const userClient = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_ANON_KEY")!,
+      { global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } } },
+    );
+    const { data: allowed } = await userClient.rpc("user_can_access_template", {
+      _user_id: auth.userId,
+      _template_id: templateId,
+    });
+    if (allowed !== true) return errorResponse("Forbidden: not entitled to this template", 403);
+
+    const readiness = await evaluateTemplateReadiness(admin, templateId);
+    if (!readiness) return errorResponse("Template not found", 404);
+
+    // Azure mints a per-learner RBAC assignment, so the Entra object id is
+    // part of *this learner's* readiness, not the template's.
+    const blockers = [...readiness.blockers];
+    if (readiness.provider === "azure") {
+      const { data: prof } = await admin
+        .from("profiles").select("azure_object_id").eq("user_id", auth.userId).maybeSingle();
+      if (!prof?.azure_object_id || !String(prof.azure_object_id).trim()) {
+        blockers.unshift({
+          field: "azure_object_id",
+          message: "Your Azure (Entra ID) object ID is not set. An administrator must add it before Azure access can be issued.",
+        });
+      }
+    }
+
+    return jsonResponse({
+      ready: blockers.length === 0,
+      provider: readiness.provider,
+      template_id: readiness.template_id,
+      template_name: readiness.template_name,
+      provider_account_linked: readiness.provider_account_linked,
+      blockers,
+      warnings: readiness.warnings,
+    });
+  } catch (e) {
+    console.error("template-readiness error:", e);
+    return errorResponse(e instanceof Error ? e.message : "Readiness check failed", 500);
+  }
+});

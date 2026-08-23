@@ -44,3 +44,6 @@ verify_jwt = false
 
 [functions.reconcile-replay]
 verify_jwt = false
+
+[functions.template-readiness]
+verify_jwt = false
