@@ -2,7 +2,7 @@ import { DashboardLayout } from "@/components/DashboardLayout";
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { Monitor, Terminal, Users, Clock, Play, Loader2, BarChart3, TrendingUp, AlertCircle } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { readFunctionError } from "@/lib/function-error";
 import { useAuth } from "@/hooks/use-auth";
@@ -151,6 +151,10 @@ export default function InstructorDashboard() {
     } finally {
       setLaunchingId(null);
     }
+  };
+
+  const scrollToSection = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   // Chart data
@@ -347,7 +351,7 @@ export default function InstructorDashboard() {
         </div>
 
         {/* Assigned Labs */}
-        <div>
+        <div id="instructor-labs" className="scroll-mt-20">
           <h2 className="text-lg font-semibold text-foreground mb-3">Your Labs</h2>
           {labs.length === 0 ? (
             <Card>
@@ -410,7 +414,7 @@ export default function InstructorDashboard() {
         </div>
 
         {/* Student Progress Table */}
-        <div>
+        <div id="instructor-students" className="scroll-mt-20">
           <h2 className="text-lg font-semibold text-foreground mb-3">Student Progress</h2>
           {students.length === 0 ? (
             <Card>
