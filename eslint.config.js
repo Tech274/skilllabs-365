@@ -5,7 +5,10 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist"] },
+  // `supabase/functions/mcp/index.ts` is a build artifact of the MCP server
+  // bundler, not hand-written source, so linting it is noise.
+  { ignores: ["dist", "supabase/functions/mcp/index.ts"] },
+
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],
