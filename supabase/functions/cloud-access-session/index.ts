@@ -17,17 +17,8 @@ export const AZURE_OID_MESSAGE =
   "This user is missing azure_object_id on their profile. An admin must set it before granting Azure access.";
 
 /** Single source of truth for the missing-Google-identity message shown to learners. */
-export const GCP_PRINCIPAL_EMAIL_MESSAGE =
-  "This user is missing gcp_principal_email on their profile. An admin must set it before granting GCP IAM role access.";
-
-/** True when the template (or its account defaults) grants the learner an IAM role directly. */
-export function gcpGrantsUserRole(
-  templateConfig: Record<string, unknown> | null | undefined,
-  accountConfig: Record<string, unknown> | null | undefined,
-): boolean {
-  const pick = (k: string) => String((templateConfig ?? {})[k] ?? (accountConfig ?? {})[k] ?? "").trim();
-  return pick("user_role").length > 0;
-}
+export { GCP_PRINCIPAL_EMAIL_MESSAGE, gcpGrantsUserRole } from "../_shared/gcp-identity.ts";
+import { GCP_PRINCIPAL_EMAIL_MESSAGE, gcpGrantsUserRole } from "../_shared/gcp-identity.ts";
 
 interface ProviderResult {
   federated_url: string;
