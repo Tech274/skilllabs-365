@@ -37,8 +37,46 @@ jobs:
           deno-version: v1.x
       - name: Type-check edge functions
         run: bash scripts/deno-check.sh
+      # Full suite. scripts/deno-test.sh falls back to `npx deno@1` or the
+      # denoland/deno container if the runtime is missing, and fails loudly
+      # (exit 2) rather than silently skipping.
       - name: Run edge function tests
-        run: deno test --allow-all --no-check supabase/functions/
+        run: bash scripts/deno-test.sh supabase/functions/
+      # Focused re-runs so a regression names the guard that broke.
+      - name: Publish guard regression tests
+        run: bash scripts/deno-test.sh supabase/functions/cloud-access-session/
+      - name: Readiness / access-binding regression tests
+        run: bash scripts/deno-test.sh supabase/functions/_shared/
+      - name: Report skipped runtime
+        if: failure()
+        run: |
+          echo "::error::Edge Function tests did not pass."
+          echo "Reproduce locally with: npm run functions:test"
+          echo "No Deno locally? npm run functions:test:ci uses npx/docker fallbacks."
+
+  e2e:
+    name: Playwright end-to-end (entitlement gating)
+    runs-on: ubuntu-latest
+    needs: [frontend]
+    env:
+      VITE_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+      LOVABLE_BROWSER_SUPABASE_SESSION_JSON: ${{ secrets.E2E_STUDENT_SESSION_JSON }}
+      LOVABLE_BROWSER_SUPABASE_STORAGE_KEY: ${{ secrets.E2E_STUDENT_STORAGE_KEY }}
+      E2E_UNENTITLED_TEMPLATE_IDS: ${{ secrets.E2E_UNENTITLED_TEMPLATE_IDS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Skip notice
+        if: ${{ !secrets.STAGING_SUPABASE_URL }}
+        run: echo "::warning::No staging backend secrets configured — entitlement e2e specs self-skip."
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test tests/
+        continue-on-error: ${{ !secrets.STAGING_SUPABASE_URL }}
 
   staging-smoke:
     name: Staging smoke test (provision / connect / cleanup)

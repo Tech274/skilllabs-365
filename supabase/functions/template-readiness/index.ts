@@ -9,6 +9,7 @@ import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
 import { evaluateTemplateReadiness } from "../_shared/template-readiness.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { cacheKey, consumeToken, getCached, setCached, READINESS_CACHE_TTL_MS } from "../_shared/readiness-cache.ts";
+import { recordReadinessMetric } from "../_shared/readiness-metrics.ts";
 
 Deno.serve(async (req) => {
   const cors = corsHeadersFor(req);
@@ -17,6 +18,10 @@ Deno.serve(async (req) => {
   try {
     const auth = await requireUser(req);
     if (auth instanceof Response) return auth;
+
+    // Monitoring writes go through the service client and are never awaited on
+    // the response path.
+    const metrics = serviceClient();
 
     const body = await req.json().catch(() => ({}));
     const templateId = String(body.template_id || "");
@@ -27,6 +32,7 @@ Deno.serve(async (req) => {
     const verdict = consumeToken(key);
     if (!verdict.allowed) {
       const stale = getCached<Record<string, unknown>>(key);
+      void recordReadinessMetric(metrics, stale ? "cache_stale" : "rate_limited", { templateId });
       if (stale) {
         return new Response(JSON.stringify(stale), {
           status: 200,
@@ -41,13 +47,17 @@ Deno.serve(async (req) => {
 
     const cached = getCached<Record<string, unknown>>(key);
     if (cached) {
+      void recordReadinessMetric(metrics, "cache_hit", {
+        templateId,
+        provider: typeof cached.provider === "string" ? cached.provider : null,
+      });
       return new Response(JSON.stringify(cached), {
         status: 200,
         headers: { ...cors, "Content-Type": "application/json", "X-Readiness-Cache": "hit" },
       });
     }
 
-    const admin = serviceClient();
+    const admin = metrics;
 
     // Entitlement is enforced server-side: readiness leaks binding field names.
     const userClient = createClient(
@@ -59,7 +69,10 @@ Deno.serve(async (req) => {
       _user_id: auth.userId,
       _template_id: templateId,
     });
-    if (allowed !== true) return errorResponse("Forbidden: not entitled to this template", 403);
+    if (allowed !== true) {
+      void recordReadinessMetric(metrics, "forbidden", { templateId });
+      return errorResponse("Forbidden: not entitled to this template", 403);
+    }
 
     const readiness = await evaluateTemplateReadiness(admin, templateId);
     if (!readiness) return errorResponse("Template not found", 404);
@@ -89,6 +102,7 @@ Deno.serve(async (req) => {
       cache_ttl_ms: READINESS_CACHE_TTL_MS,
     };
     setCached(key, payload);
+    void recordReadinessMetric(metrics, "cache_miss", { templateId, provider: readiness.provider });
     return jsonResponse(payload);
   } catch (e) {
     console.error("template-readiness error:", e);

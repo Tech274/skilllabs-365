@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Server, Users, Globe, DollarSign, Activity, Shield,
   Settings, Cloud, BookOpen, LogOut, GraduationCap, FileText,
-  Loader2, X, KeyRound, Sparkles, ChevronRight, Rocket, ClipboardList, ShieldCheck, History } from "lucide-react";
+  Loader2, X, KeyRound, Sparkles, ChevronRight, Rocket, ClipboardList, ShieldCheck, History, Gauge } from "lucide-react";
 
 import { BRAND } from "@/lib/brand";
 import { NavLink } from "@/components/NavLink";
@@ -67,6 +67,7 @@ const adminItems: NavNode[] = [
       { title: "Session Audit Log", url: "/audit-log", icon: ClipboardList },
       { title: "Readiness Blocks", url: "/admin/readiness-audit", icon: ClipboardList },
       { title: "Readiness Timeline", url: "/admin/readiness-timeline", icon: History },
+      { title: "Readiness Monitor", url: "/admin/readiness-metrics", icon: Gauge },
       { title: "Cloud Access Audit", url: "/admin/access-audit", icon: ShieldCheck },
       { title: "Lab Assignments", url: "/admin/lab-assignment-audit", icon: ClipboardList },
       { title: "Watchdog Queue", url: "/admin/watchdog-queue", icon: Activity },

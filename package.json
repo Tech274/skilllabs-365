@@ -4,9 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "predev": "bunx tsx scripts/generate-sitemap.ts",
+    "predev": "bunx tsx scripts/generate-headers.ts && bunx tsx scripts/generate-sitemap.ts",
     "dev": "vite",
-    "prebuild": "bunx tsx scripts/generate-sitemap.ts && bunx tsx scripts/validate-sitemap.ts",
+    "prebuild": "bunx tsx scripts/generate-headers.ts && bunx tsx scripts/generate-sitemap.ts && bunx tsx scripts/validate-sitemap.ts",
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
@@ -18,7 +18,9 @@
     "functions:check": "bash scripts/deno-check.sh",
     "functions:test": "deno test --allow-all --no-check supabase/functions/",
     "sitemap:generate": "bunx tsx scripts/generate-sitemap.ts",
-    "sitemap:validate": "bunx tsx scripts/validate-sitemap.ts"
+    "sitemap:validate": "bunx tsx scripts/validate-sitemap.ts",
+    "headers:generate": "bunx tsx scripts/generate-headers.ts",
+    "functions:test:ci": "bash scripts/deno-test.sh"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

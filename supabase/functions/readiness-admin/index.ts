@@ -8,6 +8,10 @@ import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
 import { evaluateTemplateReadiness, resolveReadinessBlock } from "../_shared/template-readiness.ts";
 import { recordAudit, diffRecords } from "../_shared/admin-audit.ts";
 import { broadcastReadinessChange, invalidateTemplate } from "../_shared/readiness-cache.ts";
+import {
+  recordReadinessMetric, summariseMetrics, evaluateReadinessAlerts,
+  READINESS_ALERT_THRESHOLDS, type MetricRow,
+} from "../_shared/readiness-metrics.ts";
 
 Deno.serve(async (req) => {
   const cors = corsHeadersFor(req);
@@ -164,7 +168,69 @@ Deno.serve(async (req) => {
         },
         message,
       });
+      if (event === "publish_blocked") {
+        void recordReadinessMetric(admin, "publish_blocked", {
+          templateId,
+          provider: typeof tpl.provider === "string" ? tpl.provider : null,
+        });
+      }
       return jsonResponse({ recorded: true });
+    }
+
+    if (action === "readiness_metrics") {
+      // Polling-cost dashboard: raw minute buckets + rolling summary + alerts.
+      const hours = Math.min(Math.max(Number(body.hours ?? 24) || 24, 1), 168);
+      const since = new Date(Date.now() - hours * 3_600_000).toISOString();
+
+      let query = admin
+        .from("readiness_metrics")
+        .select("bucket_minute, metric, provider, template_id, count")
+        .gte("bucket_minute", since)
+        .order("bucket_minute", { ascending: true })
+        .limit(10_000);
+      if (body.provider) query = query.eq("provider", String(body.provider));
+      if (body.template_id) query = query.eq("template_id", String(body.template_id));
+
+      const { data, error } = await query;
+      if (error) return errorResponse(error.message, 500);
+
+      const rows = (data ?? []) as MetricRow[];
+      const summary = summariseMetrics(rows, hours);
+      // The alert window is the last hour, so a spike is not diluted by a long lookback.
+      const recentCut = Date.now() - 3_600_000;
+      const recent = rows.filter((r) => new Date(r.bucket_minute).getTime() >= recentCut);
+      const alerts = evaluateReadinessAlerts(summariseMetrics(recent, 1));
+
+      if (alerts.length && body.persist_alerts !== false) {
+        // Reuse the existing operational alert feed instead of a parallel one.
+        const { data: existing } = await admin
+          .from("capacity_cost_alerts")
+          .select("metric")
+          .eq("kind", "readiness_polling")
+          .gte("created_at", new Date(Date.now() - 3_600_000).toISOString());
+        const seen = new Set((existing ?? []).map((r: { metric: string }) => r.metric));
+        const fresh = alerts.filter((a) => !seen.has(a.metric));
+        if (fresh.length) {
+          await admin.from("capacity_cost_alerts").insert(
+            fresh.map((a) => ({
+              kind: "readiness_polling",
+              metric: a.metric,
+              value: a.value,
+              threshold: a.threshold,
+              severity: a.severity,
+              message: a.message,
+            })),
+          );
+        }
+      }
+
+      return jsonResponse({
+        window_hours: hours,
+        rows,
+        summary,
+        alerts,
+        thresholds: READINESS_ALERT_THRESHOLDS,
+      });
     }
 
     if (action === "record_identity_change") {

@@ -1245,6 +1245,39 @@ export type Database = {
           },
         ]
       }
+      readiness_metrics: {
+        Row: {
+          bucket_minute: string
+          count: number
+          created_at: string
+          id: string
+          metric: string
+          provider: string | null
+          template_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          bucket_minute: string
+          count?: number
+          created_at?: string
+          id?: string
+          metric: string
+          provider?: string | null
+          template_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          bucket_minute?: string
+          count?: number
+          created_at?: string
+          id?: string
+          metric?: string
+          provider?: string | null
+          template_id?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
       reconcile_audit_trail: {
         Row: {
           attempt: number
@@ -1966,6 +1999,15 @@ export type Database = {
         Returns: boolean
       }
       is_platform_admin: { Args: { _user_id: string }; Returns: boolean }
+      record_readiness_metric: {
+        Args: {
+          _count?: number
+          _metric: string
+          _provider?: string
+          _template_id?: string
+        }
+        Returns: undefined
+      }
       user_can_access_lab_template: {
         Args: { _lab_template_id: string; _user_id: string }
         Returns: boolean
