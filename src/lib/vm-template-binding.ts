@@ -225,7 +225,7 @@ export function validateVmBinding(
     if (zone && !/^[a-z]+-[a-z0-9]+-[a-z]$/.test(zone)) {
       blockers.push({ field: "zone", message: "Zone must look like us-central1-a." });
     }
-    if (str(cfg.image_project") === undefined) { /* unreachable */ }
+    
     if (!str(cfg.image_family) && !str(cfg.image_id)) {
       blockers.push({ field: "image_family", message: "Provide either an image family or an image ID." });
     }
