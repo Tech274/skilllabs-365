@@ -128,8 +128,8 @@ const CONFIG_FIELDS: Record<string, { key: string; label: string; placeholder?: 
 
   gcp: [
     { key: "project_id", label: "Project ID" },
-    { key: "lab_service_account", label: "Lab service account (optional)", placeholder: "lab-runner@my-project.iam.gserviceaccount.com" },
-    { key: "user_role", label: "Learner IAM role (optional)", placeholder: "roles/viewer" },
+    { key: "lab_service_account", label: "Lab service account (required unless learner IAM role is set)", placeholder: "lab-runner@my-project.iam.gserviceaccount.com" },
+    { key: "user_role", label: "Learner IAM role (required unless lab service account is set)", placeholder: "roles/viewer" },
   ],
 
 };

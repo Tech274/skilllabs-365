@@ -163,13 +163,13 @@ export const BINDING_WIZARDS: Record<WizardProvider, WizardDefinition> = {
       },
       {
         key: "lab_service_account",
-        label: "Lab service account (recommended)",
+        label: "Lab service account (required unless a learner IAM role is set)",
         placeholder: "lab-runner@project.iam.gserviceaccount.com",
         hint: "Impersonated to mint a short-lived access token for the learner.",
       },
       {
         key: "user_role",
-        label: "Learner IAM role (optional)",
+        label: "Learner IAM role (required unless a lab service account is set)",
         placeholder: "roles/viewer",
         hint: "Granted to the learner's Google identity with an expiry condition.",
       },

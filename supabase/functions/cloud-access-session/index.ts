@@ -208,9 +208,11 @@ Deno.serve(async (req) => {
       if (tpl.status !== "published") return errorResponse("Template is not published", 400);
 
       // Refuse to mint credentials for a binding that would not be least-privilege valid.
+      const createAccount = await resolveAccount(admin, tpl.provider as Provider, tpl.provider_account_id);
       const check = validateBinding(tpl.provider, (tpl.provider_config ?? {}) as Record<string, unknown>, {
         durationMinutes: tpl.session_duration_minutes,
         region: tpl.region,
+        accountDefaults: createAccount?.config ?? null,
       });
       if (!check.valid) {
         return errorResponse(
