@@ -22,10 +22,12 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      - name: Edge function config guard (verify_jwt / orphans)
+        run: npx tsx scripts/check-function-config.ts
+      # `prebuild` already regenerates and validates headers + sitemap.
       - run: npm run build
-      - name: Validate sitemap.xml
-        run: npx tsx scripts/validate-sitemap.ts
-      - run: npm test
+      - name: Unit tests with coverage thresholds
+        run: npm run test:coverage
 
   edge-functions:
     name: Supabase Edge Functions (check / test)
@@ -37,16 +39,12 @@ jobs:
           deno-version: v1.x
       - name: Type-check edge functions
         run: bash scripts/deno-check.sh
-      # Full suite. scripts/deno-test.sh falls back to `npx deno@1` or the
-      # denoland/deno container if the runtime is missing, and fails loudly
-      # (exit 2) rather than silently skipping.
+      # Full suite (covers the publish-guard and readiness regressions too).
+      # scripts/deno-test.sh falls back to `npx deno@1` or the denoland/deno
+      # container if the runtime is missing, and fails loudly (exit 2) rather
+      # than silently skipping.
       - name: Run edge function tests
         run: bash scripts/deno-test.sh supabase/functions/
-      # Focused re-runs so a regression names the guard that broke.
-      - name: Publish guard regression tests
-        run: bash scripts/deno-test.sh supabase/functions/cloud-access-session/
-      - name: Readiness / access-binding regression tests
-        run: bash scripts/deno-test.sh supabase/functions/_shared/
       - name: Report skipped runtime
         if: failure()
         run: |

@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 npm ci
 npm run lint
 npm run typecheck
+npx tsx scripts/check-function-config.ts
 npm run build
 npm test
 bash scripts/deno-check.sh
