@@ -38,6 +38,7 @@ import AiStatus from "./pages/AiStatus";
 import AdminProvisioningExport from "./pages/AdminProvisioningExport";
 import AdminAuditLog from "./pages/AdminAuditLog";
 import AdminReadinessAudit from "./pages/AdminReadinessAudit";
+import AdminLabAssignmentAudit from "./pages/AdminLabAssignmentAudit";
 import AdminCredentialValidation from "./pages/AdminCredentialValidation";
 import AdminWatchdogQueue from "./pages/AdminWatchdogQueue";
 import AdminSessionLifecycle from "./pages/AdminSessionLifecycle";
