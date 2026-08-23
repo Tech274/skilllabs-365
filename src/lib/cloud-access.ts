@@ -171,6 +171,7 @@ export const CREDENTIAL_CHECKLIST: Record<string, CredentialChecklistItem[]> = {
     { field: "gcp_access_method", label: "Access method", detail: "At least one is required: a lab service account for a short-lived token, or a learner IAM role for console access.", required: true },
     { field: "lab_service_account", label: "Lab service account", detail: "Impersonated to give you a short-lived OAuth access token.", required: false },
     { field: "user_role", label: "Learner IAM role", detail: "Granted to your identity with an expiry matching the session.", required: false },
+    { field: "gcp_principal_email", label: "Your Google identity", detail: "Required only when the lab grants you an IAM role — an admin must record your Google account email on your profile.", required: false },
   ],
 };
 
