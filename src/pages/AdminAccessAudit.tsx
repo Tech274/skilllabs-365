@@ -295,6 +295,7 @@ export default function AdminAccessAudit() {
                   <TableHead>When</TableHead>
                   <TableHead>Action</TableHead>
                   <TableHead>Cloud</TableHead>
+                  <TableHead>Region</TableHead>
                   <TableHead>Template</TableHead>
                   <TableHead>Learner / Org</TableHead>
                   <TableHead>Azure Identity</TableHead>
@@ -319,6 +320,7 @@ export default function AdminAccessAudit() {
                       )}
                     </TableCell>
                     <TableCell className="text-xs uppercase">{r.provider ?? "—"}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{r.region ?? "—"}</TableCell>
                     <TableCell className="text-sm">{r.template_name ?? r.template_id.slice(0, 8)}</TableCell>
                     <TableCell className="text-sm">
                       {r.assignee_email ?? r.assignee_id?.slice(0, 8) ?? r.assignee_type}
