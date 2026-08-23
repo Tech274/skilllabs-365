@@ -80,7 +80,7 @@ export function VmBindingDialog({
   accounts: VmBindingAccountOption[];
 }) {
   const provider = (lab && isSupported(lab.provider) ? lab.provider : "azure") as VmBindingProvider;
-  const fields = VM_BINDING_FIELDS[provider] ?? [];
+  const fields = useMemo(() => VM_BINDING_FIELDS[provider] ?? [], [provider]);
 
   const [config, setConfig] = useState<Record<string, string>>({});
   const [accountId, setAccountId] = useState<string>(NO_ACCOUNT);
