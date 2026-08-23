@@ -23,6 +23,8 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+      - name: Validate sitemap.xml
+        run: npx tsx scripts/validate-sitemap.ts
       - run: npm test
 
   edge-functions:
