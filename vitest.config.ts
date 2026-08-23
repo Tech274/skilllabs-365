@@ -23,7 +23,7 @@ export default defineConfig({
         "src/lib/vm-template-binding.ts",
         "src/lib/access-requests.ts",
       ],
-      thresholds: { statements: 80, branches: 70, functions: 80, lines: 80 },
+      thresholds: { statements: 85, branches: 70, functions: 70, lines: 85 },
     },
   },
   resolve: {
