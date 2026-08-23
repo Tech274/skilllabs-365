@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Loader2, ShieldCheck, CheckCircle2, Copy, KeyRound, XCircle, PlayCircle } from "lucide-react";
+import { Loader2, ShieldCheck, CheckCircle2, Copy, KeyRound, XCircle, PlayCircle, Lock } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,7 @@ import { toast } from "@/hooks/use-toast";
 import { edgeErrorMessage } from "@/lib/edge-error";
 import { wizardFor, type WizardContext } from "@/lib/binding-wizard";
 import { BindingValidationReport, type BindingPreviewShape } from "@/components/BindingValidationReport";
+import { useAuth } from "@/hooks/use-auth";
 
 export type { BindingPreviewShape };
 
@@ -40,6 +41,10 @@ interface ImpersonationResult {
   remediation?: string;
   token_minted?: boolean;
   token_expires_at?: string | null;
+  token_expires_in_seconds?: number | null;
+  token_revocation?: "revoked" | "revoke_failed" | "not_attempted";
+  test_id?: string;
+  retry?: { attempts: number; rate_limited: boolean; retry_after_seconds: number | null };
   duration_ms?: number;
 }
 
@@ -53,6 +58,10 @@ interface ImpersonationResult {
 export function CloudBindingWizard({ open, onOpenChange, provider, templateId, initial, onSaved }: Props) {
   const def = wizardFor(provider);
   const isGcp = provider === "gcp";
+  // Only platform admins may read or change IAM impersonation settings, so the
+  // verify / live-test controls stay disabled for everyone else.
+  const { isAdmin, roleLoading } = useAuth();
+  const canManageImpersonation = isAdmin && !roleLoading;
   const steps = useMemo(
     () => (isGcp ? ["Identifiers", "Policy", "Verify impersonation", "Validate & save"] : ["Identifiers", "Policy", "Validate & save"]),
     [isGcp],
@@ -208,7 +217,19 @@ export function CloudBindingWizard({ open, onOpenChange, provider, templateId, i
         {result.service_account?.unique_id && (<><dt className="text-muted-foreground">Unique ID</dt><dd>{result.service_account.unique_id}</dd></>)}
         {result.service_account?.project_id && (<><dt className="text-muted-foreground">Project</dt><dd>{result.service_account.project_id}</dd></>)}
         {result.service_account?.disabled != null && (<><dt className="text-muted-foreground">Disabled</dt><dd>{String(result.service_account.disabled)}</dd></>)}
-        {result.token_expires_at && (<><dt className="text-muted-foreground">Token expiry</dt><dd>{result.token_expires_at}</dd></>)}
+        {result.token_expires_at && (
+          <><dt className="text-muted-foreground">Token expiry</dt>
+            <dd>
+              {new Date(result.token_expires_at).toLocaleString()}
+              {typeof result.token_expires_in_seconds === "number" && ` (${result.token_expires_in_seconds}s)`}
+            </dd></>
+        )}
+        {result.token_revocation && (<><dt className="text-muted-foreground">Revocation</dt><dd>{result.token_revocation.replace("_", " ")}</dd></>)}
+        {result.test_id && (<><dt className="text-muted-foreground">Test ID</dt><dd className="break-all">{result.test_id}</dd></>)}
+        {result.retry?.rate_limited && (
+          <><dt className="text-muted-foreground">Rate limit</dt>
+            <dd>Google returned 429 — {result.retry.attempts} attempt(s){result.retry.retry_after_seconds ? `, retry after ${result.retry.retry_after_seconds}s` : ""}</dd></>
+        )}
         <dt className="text-muted-foreground">Granted</dt>
         <dd className="break-all">{result.granted_permissions.length ? result.granted_permissions.join(", ") : "none"}</dd>
         {result.missing_permissions.length > 0 && (<><dt className="text-muted-foreground">Missing</dt><dd className="break-all">{result.missing_permissions.join(", ")}</dd></>)}
@@ -305,6 +326,13 @@ export function CloudBindingWizard({ open, onOpenChange, provider, templateId, i
               <code className="mx-1 font-mono">roles/iam.serviceAccountTokenCreator</code>
               on the lab service account. Verify the binding, then run a live test that mints and discards a short-lived token.
             </p>
+            {!canManageImpersonation && (
+              <div className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-[11px] text-warning">
+                <Lock className="h-3.5 w-3.5 inline mr-1.5" />
+                You do not have permission to view or modify IAM impersonation settings. Ask a platform administrator to
+                verify the token-creator binding.
+              </div>
+            )}
             {!labSa ? (
               <div className="rounded-lg border border-border bg-muted/30 p-3 text-[11px] text-muted-foreground">
                 No lab service account is set, so impersonation is not used by this template. It will issue a learner IAM role grant only.
@@ -312,11 +340,11 @@ export function CloudBindingWizard({ open, onOpenChange, provider, templateId, i
             ) : (
               <>
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" onClick={() => runImpersonation("verify")} disabled={busy !== null}>
+                  <Button size="sm" variant="outline" onClick={() => runImpersonation("verify")} disabled={busy !== null || !canManageImpersonation}>
                     {busy === "verify" ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5 mr-1.5" />}
                     Verify token-creator binding
                   </Button>
-                  <Button size="sm" onClick={() => runImpersonation("test")} disabled={busy !== null}>
+                  <Button size="sm" onClick={() => runImpersonation("test")} disabled={busy !== null || !canManageImpersonation}>
                     {busy === "test" ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <PlayCircle className="h-3.5 w-3.5 mr-1.5" />}
                     Run live impersonation test
                   </Button>
