@@ -38,6 +38,7 @@ import AiStatus from "./pages/AiStatus";
 import AdminProvisioningExport from "./pages/AdminProvisioningExport";
 import AdminAuditLog from "./pages/AdminAuditLog";
 import AdminReadinessAudit from "./pages/AdminReadinessAudit";
+import AdminAccessAudit from "./pages/AdminAccessAudit";
 import AdminLabAssignmentAudit from "./pages/AdminLabAssignmentAudit";
 import AdminCredentialValidation from "./pages/AdminCredentialValidation";
 import AdminWatchdogQueue from "./pages/AdminWatchdogQueue";
@@ -83,6 +84,7 @@ const App = () => (
                 <Route path="/admin/provisioning-export" element={<RoleProtectedRoute allowedRoles={["admin", "instructor"]}><AdminProvisioningExport /></RoleProtectedRoute>} />
                 <Route path="/admin/provisioning-status" element={<RoleProtectedRoute allowedRoles={["admin", "instructor"]}><AdminProvisioningStatus /></RoleProtectedRoute>} />
                 <Route path="/admin/credential-validation" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminCredentialValidation /></RoleProtectedRoute>} />
+                <Route path="/admin/access-audit" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminAccessAudit /></RoleProtectedRoute>} />
                 <Route path="/admin/readiness-audit" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminReadinessAudit /></RoleProtectedRoute>} />
                 <Route path="/admin/watchdog-queue" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminWatchdogQueue /></RoleProtectedRoute>} />
                 <Route path="/admin/audit-log" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminAuditLog /></RoleProtectedRoute>} />
