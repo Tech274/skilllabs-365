@@ -226,6 +226,9 @@ export default function StudentDashboard() {
           })}
         </div>
 
+        {/* Cloud Workspaces */}
+        <WorkspacesSection />
+
         {/* Available Labs */}
         <section id="available-labs" className="scroll-mt-20">
           <div className="mb-3">
