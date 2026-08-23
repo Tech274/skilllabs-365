@@ -164,8 +164,8 @@ const Sidebar = React.forwardRef<
           }
           side={side}
         >
-          <SheetTitle className="sr-only">Application navigation</SheetTitle>
-          <SheetDescription className="sr-only">Primary navigation for the Skilltrack dashboard.</SheetDescription>
+          <SheetPrimitive.Title className="sr-only">Application navigation</SheetPrimitive.Title>
+          <SheetPrimitive.Description className="sr-only">Primary navigation for the Skilltrack dashboard.</SheetPrimitive.Description>
           <div className="flex h-full w-full flex-col">{children}</div>
         </SheetContent>
       </Sheet>
