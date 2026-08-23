@@ -389,11 +389,30 @@ Deno.serve(async (req) => {
         }
       }
 
+      // Provider-aware budget policy: refuse paid session creation when the
+      // platform (or that specific cloud) has burned through its cap.
+      const sessionBudgetBlock = await enforceBudget(admin, {
+        provider: tpl.provider,
+        estimatedCost: Number(tpl.credit_limit ?? 0),
+        actorId: userId,
+        actorEmail: auth.email ?? null,
+        entityType: "access_template",
+        entityId: template_id,
+        entityLabel: tpl.name ?? null,
+      });
+      if (sessionBudgetBlock) {
+        return new Response(
+          JSON.stringify({ error: sessionBudgetBlock.message, code: "BUDGET_BLOCKED", limit: sessionBudgetBlock.limit }),
+          { status: 402, headers: { ...cors, "Content-Type": "application/json" } },
+        );
+      }
+
       // One active session per user per template
       const { data: existing } = await supabase
         .from("access_sessions").select("id").eq("user_id", userId).eq("template_id", template_id)
         .in("status", ["created", "active"]).limit(1).maybeSingle();
       if (existing) return errorResponse("You already have an active session for this template", 409);
+
 
       const expiresAt = new Date(Date.now() + tpl.session_duration_minutes * 60_000).toISOString();
 
