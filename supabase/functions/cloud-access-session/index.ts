@@ -1,7 +1,9 @@
 import { corsHeadersFor, requireUser, errorResponse, jsonResponse } from "../_shared/auth.ts";
 import { createSession as awsCreate } from "../_shared/cloud-providers/aws.ts";
 import { createSession as azureCreate } from "../_shared/cloud-providers/azure.ts";
-import { createSession as gcpCreate } from "../_shared/cloud-providers/gcp.ts";
+import { createSession as gcpCreate, platformIdentity, verifyImpersonationBinding, testImpersonation } from "../_shared/cloud-providers/gcp.ts";
+import { recordAudit, diffRecords } from "../_shared/admin-audit.ts";
+
 import { resolveAccount, serviceClient, type ProviderKey } from "../_shared/cloud-providers/accounts.ts";
 import { revokeAccessSession, auditMint, type AccessSessionRow } from "../_shared/cloud-access-revoke.ts";
 import { validateBinding } from "../_shared/access-binding.ts";
