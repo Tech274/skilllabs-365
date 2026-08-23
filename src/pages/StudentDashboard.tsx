@@ -346,8 +346,10 @@ export default function StudentDashboard() {
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-border bg-muted/30">
-                        <th className="text-left p-3 text-xs font-medium text-muted-foreground">Date</th>
+                        <th className="text-left p-3 text-xs font-medium text-muted-foreground">Started</th>
+                        <th className="text-left p-3 text-xs font-medium text-muted-foreground">Ended</th>
                         <th className="text-left p-3 text-xs font-medium text-muted-foreground">Region</th>
+                        <th className="text-center p-3 text-xs font-medium text-muted-foreground">Idle</th>
                         <th className="text-center p-3 text-xs font-medium text-muted-foreground">Status</th>
                         <th className="text-center p-3 text-xs font-medium text-muted-foreground">Quality</th>
                         <th className="text-center p-3 text-xs font-medium text-muted-foreground">Duration</th>
