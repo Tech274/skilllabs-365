@@ -31,6 +31,8 @@ interface AccessAuditRow {
   actor_id: string | null;
   actor_email: string | null;
   azure_object_id_present: boolean;
+  gcp_principal_email_present: boolean;
+
   created_at: string;
   /** Resolved client-side from the parent access template. */
   region?: string | null;
