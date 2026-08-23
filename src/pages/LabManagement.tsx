@@ -566,11 +566,13 @@ export default function LabManagement() {
 
   const handleUnassignStudent = async (studentId: string) => {
     if (!assigningLab) return;
+    // Soft revoke keeps an auditable history of who removed the assignment and when.
     const { error } = await supabase
       .from("student_lab_assignments")
-      .delete()
+      .update({ revoked_at: new Date().toISOString() })
       .eq("lab_template_id", assigningLab.id)
-      .eq("student_id", studentId);
+      .eq("student_id", studentId)
+      .is("revoked_at", null);
     if (error) { toast({ title: "Error", description: error.message, variant: "destructive" }); return; }
     setAssignedStudentIds(prev => prev.filter(id => id !== studentId));
     toast({ title: "Removed", description: "Student removed from this lab." });

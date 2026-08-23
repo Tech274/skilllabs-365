@@ -293,6 +293,44 @@ export default function StudentDashboard() {
           <h2 className="text-lg font-semibold text-foreground mb-3 flex items-center gap-2">
             <History className="h-4 w-4" /> Session History
           </h2>
+
+          {latestSession && (
+            <Card className="mb-3">
+              <CardContent className="p-4">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">Most recent session</p>
+                    <div className="mt-1 flex items-center gap-2">
+                      <Badge variant="outline" className={cn(
+                        "text-[10px] capitalize",
+                        latestSession.status === "active" ? "text-success border-success/30" :
+                        latestSession.status === "completed" ? "text-primary border-primary/30" :
+                        "text-muted-foreground",
+                      )}>{latestSession.status}</Badge>
+                      <span className="text-sm text-foreground">{latestSession.region}</span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-8 gap-y-2">
+                    <div>
+                      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Started</p>
+                      <p className="text-sm font-mono text-foreground">{new Date(latestSession.started_at).toLocaleString()}</p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Ended</p>
+                      <p className="text-sm font-mono text-foreground">
+                        {latestSession.ended_at ? new Date(latestSession.ended_at).toLocaleString() : "In progress"}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Idle time</p>
+                      <p className="text-sm font-mono text-foreground">{latestSession.idle_minutes ?? 0}m</p>
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           {sessions.length === 0 ? (
             <Card>
               <CardContent className="py-10 text-center space-y-1">
@@ -308,8 +346,10 @@ export default function StudentDashboard() {
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-border bg-muted/30">
-                        <th className="text-left p-3 text-xs font-medium text-muted-foreground">Date</th>
+                        <th className="text-left p-3 text-xs font-medium text-muted-foreground">Started</th>
+                        <th className="text-left p-3 text-xs font-medium text-muted-foreground">Ended</th>
                         <th className="text-left p-3 text-xs font-medium text-muted-foreground">Region</th>
+                        <th className="text-center p-3 text-xs font-medium text-muted-foreground">Idle</th>
                         <th className="text-center p-3 text-xs font-medium text-muted-foreground">Status</th>
                         <th className="text-center p-3 text-xs font-medium text-muted-foreground">Quality</th>
                         <th className="text-center p-3 text-xs font-medium text-muted-foreground">Duration</th>
@@ -323,8 +363,10 @@ export default function StudentDashboard() {
                           : null;
                         return (
                           <tr key={s.id} className="border-b border-border/50 hover:bg-muted/20 transition-colors">
-                            <td className="p-3 text-foreground">{new Date(s.started_at).toLocaleDateString()}</td>
+                            <td className="p-3 text-foreground font-mono text-xs">{new Date(s.started_at).toLocaleString()}</td>
+                            <td className="p-3 text-muted-foreground font-mono text-xs">{s.ended_at ? new Date(s.ended_at).toLocaleString() : "—"}</td>
                             <td className="p-3 text-muted-foreground">{s.region}</td>
+                            <td className="text-center p-3 font-mono text-foreground">{s.idle_minutes ?? 0}m</td>
                             <td className="text-center p-3">
                               <Badge variant="outline" className={cn(
                                 "text-[10px]",
