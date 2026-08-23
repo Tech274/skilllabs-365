@@ -1,7 +1,7 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { motion } from "framer-motion";
-import { UserPlus, Shield, GraduationCap, BookOpen, MoreVertical, Search, Mail, Users, History, Clock, ArrowRight, KeyRound } from "lucide-react";
+import { UserPlus, Shield, GraduationCap, BookOpen, MoreVertical, Search, Mail, Users, History, Clock, ArrowRight, KeyRound, Send, LockKeyhole, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -61,6 +61,7 @@ export default function UserManagement() {
   const [search, setSearch] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [inviteForm, setInviteForm] = useState({ email: '', role: 'student' as Role });
+  const [inviting, setInviting] = useState(false);
   const [tab, setTab] = useState('all');
   const [mainTab, setMainTab] = useState('users');
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
@@ -68,6 +69,32 @@ export default function UserManagement() {
   const [identityUser, setIdentityUser] = useState<UserRecord | null>(null);
   const [azureObjectId, setAzureObjectId] = useState('');
   const [savingIdentity, setSavingIdentity] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createForm, setCreateForm] = useState({ email: '', display_name: '', password: '', role: 'student' as Role });
+  const [creating, setCreating] = useState(false);
+  const [passwordUser, setPasswordUser] = useState<UserRecord | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [resettingId, setResettingId] = useState<string | null>(null);
+
+  const generatePassword = () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    const bytes = crypto.getRandomValues(new Uint32Array(14));
+    return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('') + '7a';
+  };
+
+  const callAdminUsers = async (payload: Record<string, unknown>) => {
+    const { data, error } = await supabase.functions.invoke('admin-users', { body: payload });
+    if (error) {
+      let message = error.message;
+      try {
+        const ctx = (error as { context?: Response }).context;
+        if (ctx) message = (await ctx.clone().json())?.error ?? message;
+      } catch { /* keep original message */ }
+      throw new Error(message);
+    }
+    return data as Record<string, unknown>;
+  };
 
   const fetchUsers = async () => {
     const { data: profiles } = await supabase
@@ -227,28 +254,85 @@ export default function UserManagement() {
 
   const handleInvite = async () => {
     if (!inviteForm.email.trim() || !user) return;
-
-    const { error } = await supabase.from("pending_invitations").insert({
-      email: inviteForm.email.trim().toLowerCase(),
-      role: inviteForm.role,
-      invited_by: user.id,
-    });
-
-    if (error) {
-      if (error.code === '23505') {
-        toast({ title: "Already invited", description: "This email already has a pending invitation.", variant: "destructive" });
-      } else {
-        toast({ title: "Error", description: error.message, variant: "destructive" });
-      }
-    } else {
-      toast({
-        title: "Invitation saved",
-        description: `When ${inviteForm.email} signs up, they'll be auto-assigned the ${inviteForm.role} role.`,
+    setInviting(true);
+    try {
+      await callAdminUsers({
+        action: 'invite',
+        email: inviteForm.email.trim().toLowerCase(),
+        role: inviteForm.role,
       });
+      toast({
+        title: "Invitation sent",
+        description: `${inviteForm.email} will receive an email invite and join as ${inviteForm.role}.`,
+      });
+      setDialogOpen(false);
+      setInviteForm({ email: '', role: 'student' });
       fetchPendingInvitations();
+    } catch (e) {
+      toast({ title: "Invite failed", description: (e as Error).message, variant: "destructive" });
+    } finally {
+      setInviting(false);
     }
-    setDialogOpen(false);
-    setInviteForm({ email: '', role: 'student' });
+  };
+
+  const handleCreateUser = async () => {
+    if (!createForm.email.trim() || !createForm.password) return;
+    setCreating(true);
+    try {
+      await callAdminUsers({
+        action: 'create',
+        email: createForm.email.trim().toLowerCase(),
+        password: createForm.password,
+        display_name: createForm.display_name.trim() || undefined,
+        role: createForm.role,
+      });
+      toast({
+        title: "User created",
+        description: `${createForm.email} can sign in now with the password you set.`,
+      });
+      setCreateOpen(false);
+      setCreateForm({ email: '', display_name: '', password: '', role: 'student' });
+      fetchUsers();
+    } catch (e) {
+      toast({ title: "Could not create user", description: (e as Error).message, variant: "destructive" });
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const sendPasswordReset = async (u: UserRecord) => {
+    if (!u.email) {
+      return toast({ title: "No email on file", description: "This user has no email address to reset.", variant: "destructive" });
+    }
+    setResettingId(u.user_id);
+    try {
+      await callAdminUsers({ action: 'reset', email: u.email, user_id: u.user_id });
+      toast({ title: "Reset email sent", description: `A password reset link is on its way to ${u.email}.` });
+    } catch (e) {
+      toast({ title: "Reset failed", description: (e as Error).message, variant: "destructive" });
+    } finally {
+      setResettingId(null);
+    }
+  };
+
+  const savePassword = async () => {
+    if (!passwordUser) return;
+    setSavingPassword(true);
+    try {
+      await callAdminUsers({
+        action: 'password',
+        user_id: passwordUser.user_id,
+        email: passwordUser.email,
+        password: newPassword,
+      });
+      toast({ title: "Password updated", description: `${passwordUser.email} can sign in with the new password.` });
+      setPasswordUser(null);
+      setNewPassword('');
+    } catch (e) {
+      toast({ title: "Could not set password", description: (e as Error).message, variant: "destructive" });
+    } finally {
+      setSavingPassword(false);
+    }
   };
 
   const cancelInvitation = async (id: string) => {
@@ -271,9 +355,14 @@ export default function UserManagement() {
               {loading ? "Loading…" : `${users.length} users across ${counts.admin} admins, ${counts.instructor} instructors, ${counts.student} students`}
             </p>
           </div>
-          <Button onClick={() => setDialogOpen(true)} className="gap-2">
-            <UserPlus className="h-4 w-4" /> Invite User
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => setDialogOpen(true)} className="gap-2">
+              <Mail className="h-4 w-4" /> Invite User
+            </Button>
+            <Button onClick={() => setCreateOpen(true)} className="gap-2">
+              <UserPlus className="h-4 w-4" /> Create User
+            </Button>
+          </div>
         </div>
 
         {/* Role summary cards */}
@@ -378,6 +467,20 @@ export default function UserManagement() {
                                     <DropdownMenuContent align="end">
                                       <DropdownMenuItem onClick={() => openIdentityDialog(u)} className="gap-2">
                                         <KeyRound className="h-3.5 w-3.5" /> Cloud identity
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => sendPasswordReset(u)}
+                                        disabled={resettingId === u.user_id || !u.email}
+                                        className="gap-2"
+                                      >
+                                        <Send className="h-3.5 w-3.5" />
+                                        {resettingId === u.user_id ? "Sending…" : "Send password reset"}
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => { setPasswordUser(u); setNewPassword(''); }}
+                                        className="gap-2"
+                                      >
+                                        <LockKeyhole className="h-3.5 w-3.5" /> Set password
                                       </DropdownMenuItem>
                                       {u.user_id !== user?.id && (
                                         <>
@@ -537,12 +640,100 @@ export default function UserManagement() {
                 </Select>
               </div>
               <p className="text-xs text-muted-foreground">
-                When this user signs up with this email, they'll automatically be assigned the selected role instead of the default student role.
+                An invitation email is sent immediately. When they accept and sign up, they're automatically assigned the selected role instead of the default student role.
               </p>
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-              <Button onClick={handleInvite} disabled={!inviteForm.email.trim()}>Save Invitation</Button>
+              <Button onClick={handleInvite} disabled={!inviteForm.email.trim() || inviting}>
+                {inviting ? "Sending…" : "Send Invitation"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Create User Dialog */}
+        <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Create User</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 py-2">
+              <div className="space-y-2">
+                <Label htmlFor="create-email">Email Address</Label>
+                <div className="relative">
+                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input id="create-email" type="email" className="pl-9" placeholder="user@example.com"
+                    value={createForm.email} onChange={e => setCreateForm({ ...createForm, email: e.target.value })} />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="create-name">Display Name</Label>
+                <Input id="create-name" placeholder="Optional"
+                  value={createForm.display_name} onChange={e => setCreateForm({ ...createForm, display_name: e.target.value })} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="create-password">Password</Label>
+                <div className="flex gap-2">
+                  <Input id="create-password" type="text" placeholder="At least 10 characters, letters + numbers"
+                    value={createForm.password} onChange={e => setCreateForm({ ...createForm, password: e.target.value })} />
+                  <Button type="button" variant="outline" size="icon" aria-label="Generate password"
+                    onClick={() => setCreateForm({ ...createForm, password: generatePassword() })}>
+                    <RefreshCw className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label>Role</Label>
+                <Select value={createForm.role} onValueChange={v => setCreateForm({ ...createForm, role: v as Role })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="admin">Admin</SelectItem>
+                    <SelectItem value="instructor">Instructor</SelectItem>
+                    <SelectItem value="student">Student</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                The account is created and confirmed immediately. Share the password securely — it is only shown here.
+              </p>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
+              <Button onClick={handleCreateUser} disabled={creating || !createForm.email.trim() || createForm.password.length < 10}>
+                {creating ? "Creating…" : "Create User"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Set Password Dialog */}
+        <Dialog open={!!passwordUser} onOpenChange={(o) => { if (!o) { setPasswordUser(null); setNewPassword(''); } }}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Set Password</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 py-2">
+              <p className="text-sm text-muted-foreground">
+                Set a new password for <span className="text-foreground font-medium">{passwordUser?.email ?? passwordUser?.display_name}</span>.
+              </p>
+              <div className="space-y-2">
+                <Label htmlFor="new-password">New Password</Label>
+                <div className="flex gap-2">
+                  <Input id="new-password" type="text" placeholder="At least 10 characters, letters + numbers"
+                    value={newPassword} onChange={e => setNewPassword(e.target.value)} />
+                  <Button type="button" variant="outline" size="icon" aria-label="Generate password"
+                    onClick={() => setNewPassword(generatePassword())}>
+                    <RefreshCw className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => { setPasswordUser(null); setNewPassword(''); }}>Cancel</Button>
+              <Button onClick={savePassword} disabled={savingPassword || newPassword.length < 10}>
+                {savingPassword ? "Saving…" : "Update Password"}
+              </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

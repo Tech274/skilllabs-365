@@ -14,6 +14,7 @@
 import { corsHeadersFor, errorResponse, jsonResponse } from "../_shared/auth.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { revokeAccessSession, type AccessSessionRow, type RevokeReason } from "../_shared/cloud-access-revoke.ts";
+import { reasonForMode } from "../_shared/revocation-paths.ts";
 
 const ACTIVE = ["created", "active"];
 
@@ -76,6 +77,12 @@ Deno.serve(async (req) => {
       query = query.eq("user_id", uid);
       if (body.provider) query = query.eq("provider", String(body.provider));
       reason = (body.reason as RevokeReason) ?? "webhook";
+    } else if (mode === "deprovision") {
+      // Full user deprovision: kill every live cloud grant this learner holds.
+      const uid = String(body.user_id || "");
+      if (!uid) return errorResponse("user_id required", 400);
+      query = query.eq("user_id", uid);
+      reason = reasonForMode("deprovision");
     } else if (mode === "vm_stopped") {
       const uid = String(body.user_id || "");
       if (!uid) return errorResponse("user_id required", 400);

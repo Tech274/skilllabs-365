@@ -313,6 +313,17 @@ Deno.serve(async (req) => {
       if (!sess) return errorResponse("Session not found", 404);
       if (sess.user_id !== userId) return errorResponse("Forbidden", 403);
 
+      // Entitlement can be revoked mid-session: never re-mint for a learner who
+      // is no longer assigned to the template.
+      const { data: stillEntitled } = await supabase.rpc("user_can_access_template", {
+        _user_id: userId,
+        _template_id: sess.template_id,
+      });
+      if (stillEntitled !== true) {
+        await revokeAccessSession(admin, sess, { reason: "admin_revoked", actorId: null, actorType: "system" });
+        return errorResponse("Your access to this template has been removed.", 403);
+      }
+
       const remainingMs = new Date(sess.expires_at).getTime() - Date.now();
 
       // Timer already gone: revoke rather than re-mint.
