@@ -26,4 +26,16 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": "off",
     },
   },
+  {
+    // Edge functions run on Deno, not in the browser, and talk to Supabase
+    // through service clients that have no generated types available in this
+    // (Node/Vite) tsconfig — `any` there is unavoidable, so surface it as a
+    // warning rather than a build-blocking error.
+    files: ["supabase/functions/**/*.ts"],
+    languageOptions: { globals: { ...globals.node, Deno: "readonly" } },
+    rules: {
+      "@typescript-eslint/no-explicit-any": "warn",
+    },
+  },
 );
+
