@@ -85,6 +85,7 @@ const App = () => (
                 <Route path="/admin/readiness-audit" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminReadinessAudit /></RoleProtectedRoute>} />
                 <Route path="/admin/watchdog-queue" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminWatchdogQueue /></RoleProtectedRoute>} />
                 <Route path="/admin/audit-log" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminAuditLog /></RoleProtectedRoute>} />
+                <Route path="/admin/lab-assignment-audit" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminLabAssignmentAudit /></RoleProtectedRoute>} />
                 <Route path="/admin/session-lifecycle" element={<RoleProtectedRoute allowedRoles={["admin", "instructor"]}><AdminSessionLifecycle /></RoleProtectedRoute>} />
                 <Route path="/admin/provisioning-retries" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminProvisioningRetries /></RoleProtectedRoute>} />
                 <Route path="/cloud-access" element={<ProtectedRoute><UserCloudAccess /></ProtectedRoute>} />
