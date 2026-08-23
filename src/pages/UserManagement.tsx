@@ -640,12 +640,100 @@ export default function UserManagement() {
                 </Select>
               </div>
               <p className="text-xs text-muted-foreground">
-                When this user signs up with this email, they'll automatically be assigned the selected role instead of the default student role.
+                An invitation email is sent immediately. When they accept and sign up, they're automatically assigned the selected role instead of the default student role.
               </p>
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-              <Button onClick={handleInvite} disabled={!inviteForm.email.trim()}>Save Invitation</Button>
+              <Button onClick={handleInvite} disabled={!inviteForm.email.trim() || inviting}>
+                {inviting ? "Sending…" : "Send Invitation"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Create User Dialog */}
+        <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Create User</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 py-2">
+              <div className="space-y-2">
+                <Label htmlFor="create-email">Email Address</Label>
+                <div className="relative">
+                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input id="create-email" type="email" className="pl-9" placeholder="user@example.com"
+                    value={createForm.email} onChange={e => setCreateForm({ ...createForm, email: e.target.value })} />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="create-name">Display Name</Label>
+                <Input id="create-name" placeholder="Optional"
+                  value={createForm.display_name} onChange={e => setCreateForm({ ...createForm, display_name: e.target.value })} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="create-password">Password</Label>
+                <div className="flex gap-2">
+                  <Input id="create-password" type="text" placeholder="At least 8 characters"
+                    value={createForm.password} onChange={e => setCreateForm({ ...createForm, password: e.target.value })} />
+                  <Button type="button" variant="outline" size="icon" aria-label="Generate password"
+                    onClick={() => setCreateForm({ ...createForm, password: generatePassword() })}>
+                    <RefreshCw className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label>Role</Label>
+                <Select value={createForm.role} onValueChange={v => setCreateForm({ ...createForm, role: v as Role })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="admin">Admin</SelectItem>
+                    <SelectItem value="instructor">Instructor</SelectItem>
+                    <SelectItem value="student">Student</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                The account is created and confirmed immediately. Share the password securely — it is only shown here.
+              </p>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
+              <Button onClick={handleCreateUser} disabled={creating || !createForm.email.trim() || createForm.password.length < 8}>
+                {creating ? "Creating…" : "Create User"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Set Password Dialog */}
+        <Dialog open={!!passwordUser} onOpenChange={(o) => { if (!o) { setPasswordUser(null); setNewPassword(''); } }}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Set Password</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 py-2">
+              <p className="text-sm text-muted-foreground">
+                Set a new password for <span className="text-foreground font-medium">{passwordUser?.email ?? passwordUser?.display_name}</span>.
+              </p>
+              <div className="space-y-2">
+                <Label htmlFor="new-password">New Password</Label>
+                <div className="flex gap-2">
+                  <Input id="new-password" type="text" placeholder="At least 8 characters"
+                    value={newPassword} onChange={e => setNewPassword(e.target.value)} />
+                  <Button type="button" variant="outline" size="icon" aria-label="Generate password"
+                    onClick={() => setNewPassword(generatePassword())}>
+                    <RefreshCw className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => { setPasswordUser(null); setNewPassword(''); }}>Cancel</Button>
+              <Button onClick={savePassword} disabled={savingPassword || newPassword.length < 8}>
+                {savingPassword ? "Saving…" : "Update Password"}
+              </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
