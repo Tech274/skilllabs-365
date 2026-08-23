@@ -129,8 +129,8 @@ export const ACCESS_BINDING_FIELDS: Record<string, { key: string; label: string;
   ],
   gcp: [
     { key: "project_id", label: "Project ID" },
-    { key: "lab_service_account", label: "Lab service account (optional)", placeholder: "lab-runner@project.iam.gserviceaccount.com", hint: "Impersonated to mint a short-lived access token." },
-    { key: "user_role", label: "Learner IAM role (optional)", placeholder: "roles/viewer", hint: "Granted to the learner's email with an expiry condition." },
+    { key: "lab_service_account", label: "Lab service account", placeholder: "lab-runner@project.iam.gserviceaccount.com", hint: "Required if no learner IAM role is set. Impersonated to mint a short-lived access token." },
+    { key: "user_role", label: "Learner IAM role", placeholder: "roles/viewer", hint: "Required if no lab service account is set. Granted to the learner's email with an expiry condition." },
   ],
 };
 
@@ -168,8 +168,9 @@ export const CREDENTIAL_CHECKLIST: Record<string, CredentialChecklistItem[]> = {
   gcp: [
     { field: "provider_account", label: "GCP account connection", detail: "A GCP resource provider account must be linked so the platform can mint tokens.", required: true },
     { field: "project_id", label: "Project", detail: "The Google Cloud project your access is scoped to.", required: true },
-    { field: "lab_service_account", label: "Lab service account", detail: "Optional — impersonated to give you a short-lived OAuth access token.", required: false },
-    { field: "user_role", label: "Learner IAM role", detail: "Optional — granted to your identity with an expiry matching the session.", required: false },
+    { field: "gcp_access_method", label: "Access method", detail: "At least one is required: a lab service account for a short-lived token, or a learner IAM role for console access.", required: true },
+    { field: "lab_service_account", label: "Lab service account", detail: "Impersonated to give you a short-lived OAuth access token.", required: false },
+    { field: "user_role", label: "Learner IAM role", detail: "Granted to your identity with an expiry matching the session.", required: false },
   ],
 };
 
