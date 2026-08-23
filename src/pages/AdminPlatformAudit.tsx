@@ -16,8 +16,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { DATE_PRESETS, resolveDateRange, type DatePreset } from "@/pages/AdminAccessAudit";
 import {
-  DEFAULT_PLATFORM_AUDIT_COLUMNS, PLATFORM_AUDIT_COLUMNS, actorOf,
-  filterPlatformAuditRows, providerOf, toPlatformAuditCsv, type PlatformAuditRow,
+  AUDIT_SOURCE_LABEL, DEFAULT_PLATFORM_AUDIT_COLUMNS, PLATFORM_AUDIT_COLUMNS, actorOf,
+  filterPlatformAuditRows, mergeAuditTimelines, providerOf, provisioningEventToAuditRow,
+  reconcileTrailToAuditRow, sourceOf, toPlatformAuditCsv,
+  type AuditSource, type PlatformAuditRow,
 } from "@/lib/platform-audit";
 
 const PROVIDERS = ["aws", "azure", "gcp"];
@@ -45,6 +47,7 @@ export default function AdminPlatformAudit() {
   const [entityType, setEntityType] = useState("all");
   const [provider, setProvider] = useState("all");
   const [outcome, setOutcome] = useState("all");
+  const [source, setSource] = useState("all");
   const [preset, setPreset] = useState<DatePreset>("7d");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
@@ -52,14 +55,22 @@ export default function AdminPlatformAudit() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from("admin_audit_logs").select("*").order("created_at", { ascending: false }).limit(2000);
+    const [governance, provisioning, reconcile] = await Promise.all([
+      supabase.from("admin_audit_logs").select("*").order("created_at", { ascending: false }).limit(2000),
+      supabase.from("provisioning_events").select("*").order("created_at", { ascending: false }).limit(1000),
+      supabase.from("reconcile_audit_trail").select("*").order("created_at", { ascending: false }).limit(1000),
+    ]);
     setLoading(false);
-    if (error) {
+    if (governance.error) {
       toast.error("Unable to load platform audit", { description: "Platform admin access is required." });
       return;
     }
-    setRows((data ?? []) as unknown as PlatformAuditRow[]);
+    setRows(mergeAuditTimelines(
+      (governance.data ?? []) as unknown as PlatformAuditRow[],
+      // deno-lint-ignore-next-line -- rows are typed by the generated client
+      ((provisioning.data ?? []) as Parameters<typeof provisioningEventToAuditRow>[0][]).map(provisioningEventToAuditRow),
+      ((reconcile.data ?? []) as Parameters<typeof reconcileTrailToAuditRow>[0][]).map(reconcileTrailToAuditRow),
+    ));
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -71,8 +82,8 @@ export default function AdminPlatformAudit() {
 
   const filtered = useMemo(() => {
     const { from, to } = resolveDateRange(preset, { from: customFrom, to: customTo });
-    return filterPlatformAuditRows(rows, { search, action, actor, entityType, provider, outcome, from, to });
-  }, [rows, search, action, actor, entityType, provider, outcome, preset, customFrom, customTo]);
+    return filterPlatformAuditRows(rows, { source, search, action, actor, entityType, provider, outcome, from, to });
+  }, [rows, source, search, action, actor, entityType, provider, outcome, preset, customFrom, customTo]);
 
   const toggleColumn = (key: string) =>
     setColumns((prev) => (prev.includes(key) ? prev.filter((c) => c !== key) : [...prev, key]));
@@ -98,7 +109,7 @@ export default function AdminPlatformAudit() {
               <ClipboardList className="h-5 w-5 text-primary" /> Platform Audit
             </h1>
             <p className="text-sm text-muted-foreground mt-1">
-              Every governed action across access requests, templates, cloud identities, readiness and budgets.
+              One timeline across governance, provisioning and VM lifecycle events — same filters, one export.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -153,6 +164,15 @@ export default function AdminPlatformAudit() {
               <Input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="w-40" aria-label="To date" />
             </>
           )}
+          <Select value={source} onValueChange={setSource}>
+            <SelectTrigger className="w-44" aria-label="Timeline source"><SelectValue placeholder="Source" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All sources</SelectItem>
+              {(Object.keys(AUDIT_SOURCE_LABEL) as AuditSource[]).map((s) => (
+                <SelectItem key={s} value={s}>{AUDIT_SOURCE_LABEL[s]}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Select value={action} onValueChange={setAction}>
             <SelectTrigger className="w-52" aria-label="Action"><SelectValue placeholder="Action" /></SelectTrigger>
             <SelectContent>
@@ -203,6 +223,7 @@ export default function AdminPlatformAudit() {
               <TableHeader>
                 <TableRow>
                   <TableHead>When</TableHead>
+                  <TableHead>Source</TableHead>
                   <TableHead>Action</TableHead>
                   <TableHead>Outcome</TableHead>
                   <TableHead>Entity</TableHead>
@@ -216,6 +237,9 @@ export default function AdminPlatformAudit() {
                   <TableRow key={r.id}>
                     <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
                       {new Date(r.created_at).toLocaleString()}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      <Badge variant="outline" className="text-[10px]">{AUDIT_SOURCE_LABEL[sourceOf(r)]}</Badge>
                     </TableCell>
                     <TableCell className="text-xs font-mono">{r.action}</TableCell>
                     <TableCell>{outcomeBadge(r.outcome)}</TableCell>
