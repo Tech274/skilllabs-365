@@ -171,7 +171,8 @@ export default function AdminReadinessAudit() {
               <span className="ml-1.5">Refresh</span>
             </Button>
             <Button variant="outline" size="sm" onClick={exportCsv} disabled={matching.length === 0}>
-              <Download className="h-4 w-4 mr-1.5" /> Export CSV
+              <Download className="h-4 w-4 mr-1.5" />
+              {view === "blocks" ? "Export CSV" : `Export ${view} timeline CSV`}
             </Button>
           </div>
         </div>
