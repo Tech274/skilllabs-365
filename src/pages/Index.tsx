@@ -2,12 +2,12 @@ import { DashboardLayout } from "@/components/DashboardLayout";
 import { MetricCard } from "@/components/MetricCard";
 import { StatusBadge } from "@/components/StatusBadge";
 import type { VMStatus } from "@/lib/types";
-import { Server, Users, Activity, Clock, Globe, Zap, Loader2, AlertTriangle, Cpu, Trash2, Play, Monitor, Terminal } from "lucide-react";
+import { Server, Users, Activity, Clock, Globe, Loader2, AlertTriangle, Cpu, Trash2, Monitor, BookOpen, ArrowRight } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { readFunctionError } from "@/lib/function-error";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
@@ -37,10 +37,7 @@ import {
 import { Tooltip as UITooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Progress } from "@/components/ui/progress";
 import { AiInsightCard } from "@/components/AiInsightCard";
-import { ProvisioningProgress } from "@/components/ProvisioningProgress";
-import { useProvisioning } from "@/hooks/use-provisioning";
-import { estimateLabCost } from "@/lib/azure-pricing";
-import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
+import { cn } from "@/lib/utils";
 
 interface QuotaItem {
   name: string;
