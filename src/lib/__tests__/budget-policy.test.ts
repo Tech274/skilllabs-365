@@ -125,3 +125,28 @@ describe("evaluateBudget", () => {
     expect(evaluateBudget(...args)).toEqual(evaluateBudget(...args));
   });
 });
+
+describe("budget preflight hardening", () => {
+  it("clamps an inverted warn/block policy instead of trusting it", () => {
+    const { policy: fixed, errors } = clampBudgetPolicy(policy({ warn_at_percent: 90, block_at_percent: 50 }));
+    expect(errors.length).toBeGreaterThan(0);
+    expect(fixed.block_at_percent).toBe(90);
+  });
+
+  it("reports every breached limit with remaining headroom", () => {
+    const d = evaluateBudget(
+      policy(),
+      spend({ daily: 100, monthly: 1000, perProvider: { aws: 300 } }),
+      { provider: "aws" },
+    );
+    expect(d.level).toBe("block");
+    expect(d.blockers.length).toBeGreaterThanOrEqual(3);
+    expect(d.blockers.every((b) => b.level === "block")).toBe(true);
+    expect(d.remaining).toBe(0);
+  });
+
+  it("surfaces policy errors on the decision", () => {
+    const d = evaluateBudget(policy({ global_monthly_cap: 1, global_daily_cap: 100 }), spend({ daily: 1, monthly: 1 }));
+    expect(d.policyErrors.length).toBeGreaterThan(0);
+  });
+});
