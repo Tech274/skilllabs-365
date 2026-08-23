@@ -61,6 +61,7 @@ export default function UserManagement() {
   const [search, setSearch] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [inviteForm, setInviteForm] = useState({ email: '', role: 'student' as Role });
+  const [inviting, setInviting] = useState(false);
   const [tab, setTab] = useState('all');
   const [mainTab, setMainTab] = useState('users');
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
@@ -68,6 +69,32 @@ export default function UserManagement() {
   const [identityUser, setIdentityUser] = useState<UserRecord | null>(null);
   const [azureObjectId, setAzureObjectId] = useState('');
   const [savingIdentity, setSavingIdentity] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createForm, setCreateForm] = useState({ email: '', display_name: '', password: '', role: 'student' as Role });
+  const [creating, setCreating] = useState(false);
+  const [passwordUser, setPasswordUser] = useState<UserRecord | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [resettingId, setResettingId] = useState<string | null>(null);
+
+  const generatePassword = () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    const bytes = crypto.getRandomValues(new Uint32Array(14));
+    return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('') + '7a';
+  };
+
+  const callAdminUsers = async (payload: Record<string, unknown>) => {
+    const { data, error } = await supabase.functions.invoke('admin-users', { body: payload });
+    if (error) {
+      let message = error.message;
+      try {
+        const ctx = (error as { context?: Response }).context;
+        if (ctx) message = (await ctx.clone().json())?.error ?? message;
+      } catch { /* keep original message */ }
+      throw new Error(message);
+    }
+    return data as Record<string, unknown>;
+  };
 
   const fetchUsers = async () => {
     const { data: profiles } = await supabase
