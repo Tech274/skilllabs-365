@@ -336,9 +336,18 @@ function TemplateView({ id }: { id: string }) {
       if (action === "refresh") toast({ title: "Credentials refreshed" });
       if (action === "end") toast({ title: "Session ended", description: "Cloud credentials were revoked." });
     } catch (e) {
+      const description = await edgeErrorMessage(e, "Unknown error");
+      // Legacy create-time GCP error → structured readiness blocker so the
+      // checklist and Generate Link behave like a normal readiness block.
+      const fallback = gcpReadinessFromCreateError(tpl?.provider, description);
+      if (fallback) {
+        setReadiness(fallback as unknown as Readiness);
+        setLastCheckAt(Date.now());
+        setPending(savePendingLabRequest(id, { provider: "gcp", blockedFields: ["gcp_access_method"] }));
+      }
       toast({
         title: `Failed to ${action}`,
-        description: await edgeErrorMessage(e, "Unknown error"),
+        description,
         variant: "destructive",
       });
     } finally {
