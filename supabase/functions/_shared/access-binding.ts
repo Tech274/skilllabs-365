@@ -44,6 +44,10 @@ const AZURE_BUILTIN_ROLES: Record<string, string> = {
 
 const HIGH_RISK_GCP_ROLES = ["roles/owner", "roles/editor", "roles/iam.securityAdmin"];
 
+/** Learner-facing blocker copy when a GCP template has no access method configured. */
+export const GCP_ACCESS_METHOD_MESSAGE =
+  "Set lab_service_account for a short-lived OAuth token and/or user_role for time-boxed console access.";
+
 function str(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
 }
@@ -152,7 +156,8 @@ export function validateBinding(
       warnings.push({ field: "user_role", message: `${role} is a highly privileged basic role. Prefer a predefined or custom least-privilege role.` });
     }
     if (!sa && !role) {
-      warnings.push({ field: "lab_service_account", message: "Neither a lab service account nor a learner role is set — the session issues a console link only." });
+      // No access method at all: nothing can be minted, so this blocks the learner.
+      errors.push({ field: "gcp_access_method", message: GCP_ACCESS_METHOD_MESSAGE });
     }
 
     principal = sa ? `Impersonated service account ${sa}` : "The learner's Google identity";
