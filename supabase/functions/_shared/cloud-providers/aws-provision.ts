@@ -275,7 +275,7 @@ systemctl restart sshd || systemctl restart ssh || true
 
   // --- Launch --------------------------------------------------------------
   await trace.start(SOURCE, "vm-create", `Launching EC2 ${instanceType} in ${region}`);
-  let instance;
+  let instance: AwsInstance | undefined;
   try {
     try {
       instance = await runLabInstance(runtime, { region, amiId: image.amiId, instanceType, network, tags, userData });
