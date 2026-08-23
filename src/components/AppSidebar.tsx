@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Server, Users, Globe, DollarSign, Activity, Shield,
   Settings, Cloud, BookOpen, LogOut, GraduationCap, FileText,
-  Loader2, X, KeyRound, Sparkles, ChevronRight, Rocket, ClipboardList, ShieldCheck, History } from "lucide-react";
+  Loader2, X, KeyRound, Sparkles, ChevronRight, Rocket, ClipboardList, ShieldCheck, History, Gauge } from "lucide-react";
 
 import { BRAND } from "@/lib/brand";
 import { NavLink } from "@/components/NavLink";
