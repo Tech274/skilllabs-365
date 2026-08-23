@@ -385,7 +385,93 @@ export default function Settings() {
                   </div>
                 )}
               </div>
+
+              {/* Provider-aware budget policies */}
+              <div className="border-t border-border pt-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <Label className="text-base font-semibold">Budget Policies</Label>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Per-cloud caps with warning and blocking thresholds, enforced on every new lab and cloud access session
+                    </p>
+                  </div>
+                  <Switch
+                    checked={budgetPolicy.enabled}
+                    onCheckedChange={(enabled) => setBudgetPolicy((p) => ({ ...p, enabled }))}
+                  />
+                </div>
+
+                {budgetPolicy.enabled && (
+                  <>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <Label>Global daily cap (USD)</Label>
+                        <Input
+                          type="number" min={1} className="font-mono"
+                          value={budgetPolicy.global_daily_cap}
+                          onChange={(e) => setBudgetPolicy((p) => ({ ...p, global_daily_cap: Number(e.target.value) }))}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Global monthly cap (USD)</Label>
+                        <Input
+                          type="number" min={1} className="font-mono"
+                          value={budgetPolicy.global_monthly_cap}
+                          onChange={(e) => setBudgetPolicy((p) => ({ ...p, global_monthly_cap: Number(e.target.value) }))}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Warn at (% of cap)</Label>
+                        <Input
+                          type="number" min={0} max={200} className="font-mono"
+                          value={budgetPolicy.warn_at_percent}
+                          onChange={(e) => setBudgetPolicy((p) => ({ ...p, warn_at_percent: Number(e.target.value) }))}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Block at (% of cap)</Label>
+                        <Input
+                          type="number" min={0} max={200} className="font-mono"
+                          value={budgetPolicy.block_at_percent}
+                          onChange={(e) => setBudgetPolicy((p) => ({ ...p, block_at_percent: Number(e.target.value) }))}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label>Monthly caps per cloud (USD)</Label>
+                      <div className="grid gap-4 sm:grid-cols-3">
+                        {(["aws", "azure", "gcp"] as CloudProviderKey[]).map((provider) => (
+                          <div key={provider} className="space-y-1.5">
+                            <span className="text-xs font-medium uppercase text-muted-foreground">{provider}</span>
+                            <Input
+                              type="number" min={0} className="font-mono"
+                              value={budgetPolicy.provider_caps[provider]}
+                              onChange={(e) => setBudgetPolicy((p) => ({
+                                ...p,
+                                provider_caps: { ...p.provider_caps, [provider]: Number(e.target.value) },
+                              }))}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Set a cap to 0 to leave that cloud uncapped. Blocked launches are recorded in the platform audit log.
+                      </p>
+                    </div>
+
+                    {budgetPolicyErrors.length > 0 && (
+                      <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 space-y-1">
+                        {budgetPolicyErrors.map((err) => (
+                          <p key={err} className="text-xs text-destructive font-medium">{err}</p>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             </motion.div>
+
           </TabsContent>
 
           {/* Network */}
