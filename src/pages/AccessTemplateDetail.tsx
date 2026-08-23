@@ -265,7 +265,16 @@ export default function AccessTemplateDetail() {
       assignee_id: assignUserId,
       granted_by: user?.id,
     });
-    if (error) return toast({ title: "Failed", description: error.message, variant: "destructive" });
+    if (error) {
+      const azureBlocked = error.message?.includes("AZURE_OBJECT_ID_REQUIRED");
+      return toast({
+        title: azureBlocked ? "Azure Object ID required" : "Failed",
+        description: azureBlocked
+          ? "Set the learner's Entra ID object ID before enabling Azure access."
+          : error.message,
+        variant: "destructive",
+      });
+    }
     toast({ title: "User assigned" });
     setAssignDialog(false);
     setAssignUserId("");
