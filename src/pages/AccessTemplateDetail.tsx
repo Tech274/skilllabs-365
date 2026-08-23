@@ -51,7 +51,7 @@ interface BindingPreview {
 
 
 
-interface Profile { user_id: string; display_name: string | null; email: string | null; }
+interface Profile { user_id: string; display_name: string | null; email: string | null; azure_object_id: string | null; }
 
 export default function AccessTemplateDetail() {
   const { id } = useParams<{ id: string }>();
@@ -78,6 +78,7 @@ export default function AccessTemplateDetail() {
   const [wsDraft, setWsDraft] = useState(emptyWsBatch);
   const [assignDialog, setAssignDialog] = useState(false);
   const [assignUserId, setAssignUserId] = useState<string>("");
+  const [assignAzureObjectId, setAssignAzureObjectId] = useState<string>("");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [accounts, setAccounts] = useState<{ id: string; display_name: string; provider: string; status: string; is_default: boolean }[]>([]);
 
@@ -90,7 +91,7 @@ export default function AccessTemplateDetail() {
       supabase.from("template_workspace_batches").select("*").eq("template_id", id).order("created_at", { ascending: false }),
       supabase.from("access_sessions").select("*").eq("template_id", id).order("started_at", { ascending: false }).limit(100),
       supabase.from("template_assignments").select("*").eq("template_id", id).is("revoked_at", null),
-      supabase.from("profiles").select("user_id, display_name, email").limit(500),
+      supabase.from("profiles").select("user_id, display_name, email, azure_object_id").limit(500),
     ]);
     const { data: accRows } = await supabase
       .from("cloud_provider_accounts")
@@ -235,7 +236,28 @@ export default function AccessTemplateDetail() {
   };
 
   const addAssignment = async () => {
-    if (!id || !assignUserId) return;
+    if (!id || !assignUserId || !tpl) return;
+    const isAzure = tpl.provider === "azure";
+    const objectId = assignAzureObjectId.trim();
+
+    if (isAzure && !objectId) {
+      return toast({
+        title: "Azure Object ID required",
+        description: "Set the learner's Entra ID object ID before enabling Azure access.",
+        variant: "destructive",
+      });
+    }
+
+    if (isAzure) {
+      const { error: profileError } = await supabase
+        .from("profiles")
+        .update({ azure_object_id: objectId })
+        .eq("user_id", assignUserId);
+      if (profileError) {
+        return toast({ title: "Failed to save Azure identity", description: profileError.message, variant: "destructive" });
+      }
+    }
+
     const { data: { user } } = await supabase.auth.getUser();
     const { error } = await supabase.from("template_assignments").insert({
       template_id: id,
@@ -247,6 +269,7 @@ export default function AccessTemplateDetail() {
     toast({ title: "User assigned" });
     setAssignDialog(false);
     setAssignUserId("");
+    setAssignAzureObjectId("");
     fetchAll();
   };
 
