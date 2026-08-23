@@ -31,6 +31,8 @@ interface AccessAuditRow {
   actor_id: string | null;
   actor_email: string | null;
   azure_object_id_present: boolean;
+  gcp_principal_email_present: boolean;
+
   created_at: string;
   /** Resolved client-side from the parent access template. */
   region?: string | null;
@@ -80,7 +82,9 @@ export const AUDIT_COLUMNS = [
   { key: "actor_email", label: "Actor email", value: (r: AccessAuditRow) => r.actor_email ?? "" },
   { key: "actor_id", label: "Actor ID", value: (r: AccessAuditRow) => r.actor_id ?? "" },
   { key: "azure_identity", label: "Azure identity", value: (r: AccessAuditRow) => (r.azure_object_id_present ? "present" : "missing") },
+  { key: "gcp_identity", label: "GCP identity", value: (r: AccessAuditRow) => (r.gcp_principal_email_present ? "present" : "missing") },
 ] as const;
+
 
 export const DEFAULT_AUDIT_COLUMNS = AUDIT_COLUMNS
   .filter((c) => c.key !== "template_id" && c.key !== "assignee_id" && c.key !== "actor_id")
@@ -299,6 +303,8 @@ export default function AdminAccessAudit() {
                   <TableHead>Template</TableHead>
                   <TableHead>Learner / Org</TableHead>
                   <TableHead>Azure Identity</TableHead>
+                  <TableHead>GCP Identity</TableHead>
+
                   <TableHead>Performed by</TableHead>
                 </TableRow>
               </TableHeader>
@@ -341,6 +347,22 @@ export default function AdminAccessAudit() {
                         <span className="text-xs text-muted-foreground">Not required</span>
                       )}
                     </TableCell>
+                    <TableCell>
+                      {r.provider === "gcp" ? (
+                        r.gcp_principal_email_present ? (
+                          <Badge variant="outline" className="bg-success/10 text-success border-success/30 gap-1">
+                            <KeyRound className="h-3 w-3" /> Principal saved
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="bg-warning/10 text-warning border-warning/30">
+                            May be required
+                          </Badge>
+                        )
+                      ) : (
+                        <span className="text-xs text-muted-foreground">Not required</span>
+                      )}
+                    </TableCell>
+
                     <TableCell className="text-xs text-muted-foreground">
                       {r.actor_email ?? r.actor_id?.slice(0, 8) ?? "system"}
                     </TableCell>

@@ -17,17 +17,9 @@ export const AZURE_OID_MESSAGE =
   "This user is missing azure_object_id on their profile. An admin must set it before granting Azure access.";
 
 /** Single source of truth for the missing-Google-identity message shown to learners. */
-export const GCP_PRINCIPAL_EMAIL_MESSAGE =
-  "This user is missing gcp_principal_email on their profile. An admin must set it before granting GCP IAM role access.";
-
-/** True when the template (or its account defaults) grants the learner an IAM role directly. */
-export function gcpGrantsUserRole(
-  templateConfig: Record<string, unknown> | null | undefined,
-  accountConfig: Record<string, unknown> | null | undefined,
-): boolean {
-  const pick = (k: string) => String((templateConfig ?? {})[k] ?? (accountConfig ?? {})[k] ?? "").trim();
-  return pick("user_role").length > 0;
-}
+export { GCP_PRINCIPAL_EMAIL_MESSAGE, gcpGrantsUserRole } from "../_shared/gcp-identity.ts";
+import { GCP_PRINCIPAL_EMAIL_MESSAGE, gcpGrantsUserRole } from "../_shared/gcp-identity.ts";
+import { enforceBudget } from "../_shared/budget-policy.ts";
 
 interface ProviderResult {
   federated_url: string;
@@ -398,11 +390,30 @@ Deno.serve(async (req) => {
         }
       }
 
+      // Provider-aware budget policy: refuse paid session creation when the
+      // platform (or that specific cloud) has burned through its cap.
+      const sessionBudgetBlock = await enforceBudget(admin, {
+        provider: tpl.provider,
+        estimatedCost: Number(tpl.credit_limit ?? 0),
+        actorId: userId,
+        actorEmail: auth.email ?? null,
+        entityType: "access_template",
+        entityId: template_id,
+        entityLabel: tpl.name ?? null,
+      });
+      if (sessionBudgetBlock) {
+        return new Response(
+          JSON.stringify({ error: sessionBudgetBlock.message, code: "BUDGET_BLOCKED", limit: sessionBudgetBlock.limit }),
+          { status: 402, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
       // One active session per user per template
       const { data: existing } = await supabase
         .from("access_sessions").select("id").eq("user_id", userId).eq("template_id", template_id)
         .in("status", ["created", "active"]).limit(1).maybeSingle();
       if (existing) return errorResponse("You already have an active session for this template", 409);
+
 
       const expiresAt = new Date(Date.now() + tpl.session_duration_minutes * 60_000).toISOString();
 

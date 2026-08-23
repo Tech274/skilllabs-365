@@ -7,6 +7,7 @@
 import { corsHeadersFor, requireUser, errorResponse, jsonResponse } from "../_shared/auth.ts";
 import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
 import { evaluateTemplateReadiness } from "../_shared/template-readiness.ts";
+import { GCP_PRINCIPAL_EMAIL_MESSAGE, gcpGrantsUserRole } from "../_shared/gcp-identity.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { cacheKey, consumeToken, getCached, setCached, READINESS_CACHE_TTL_MS } from "../_shared/readiness-cache.ts";
 import { recordReadinessMetric } from "../_shared/readiness-metrics.ts";
@@ -88,6 +89,18 @@ Deno.serve(async (req) => {
           field: "azure_object_id",
           message: "Your Azure (Entra ID) object ID is not set. An administrator must add it before Azure access can be issued.",
         });
+      }
+    }
+    // GCP only needs a learner identity when the template grants the learner an
+    // IAM role directly; lab_service_account-only templates do not.
+    if (
+      readiness.provider === "gcp"
+      && gcpGrantsUserRole(readiness.effective_config, readiness.account_config)
+    ) {
+      const { data: prof } = await admin
+        .from("profiles").select("gcp_principal_email").eq("user_id", auth.userId).maybeSingle();
+      if (!prof?.gcp_principal_email || !String(prof.gcp_principal_email).trim()) {
+        blockers.unshift({ field: "gcp_principal_email", message: GCP_PRINCIPAL_EMAIL_MESSAGE });
       }
     }
 

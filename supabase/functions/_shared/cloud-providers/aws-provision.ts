@@ -8,7 +8,7 @@ import { selectAwsRegion, type RegionSelection } from "./aws-region-select.ts";
 import {
   awsCredentials, awsHourlyRate, AwsConfigError, buildLabTags, ensureAwsNetwork,
   instanceStatusEvents, resolveAwsImage, resolveAwsRuntime,
-  resolveInstanceType, runLabInstance, listSubnets, type AwsRuntime,
+  resolveInstanceType, runLabInstance, listSubnets, type AwsRuntime, type AwsInstance,
 } from "./aws-runtime.ts";
 import {
   gatewaySourceCidrs, healLabNetwork, labPortRules, validateLabNetwork,
@@ -275,7 +275,7 @@ systemctl restart sshd || systemctl restart ssh || true
 
   // --- Launch --------------------------------------------------------------
   await trace.start(SOURCE, "vm-create", `Launching EC2 ${instanceType} in ${region}`);
-  let instance;
+  let instance: AwsInstance | undefined;
   try {
     try {
       instance = await runLabInstance(runtime, { region, amiId: image.amiId, instanceType, network, tags, userData });
@@ -327,6 +327,9 @@ systemctl restart sshd || systemctl restart ssh || true
     });
     throw e;
   }
+  if (!instance) throw new Error("EC2 launch returned no instance");
+
+
 
   await supabase.from("vm_access_credentials").upsert({
     vm_id: vmRecord.id, username: labUsername, password: labPassword,

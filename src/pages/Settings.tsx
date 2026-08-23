@@ -12,6 +12,11 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  BUDGET_POLICY_KEY, DEFAULT_BUDGET_POLICY, normalizeBudgetPolicy, validateBudgetPolicy,
+  type BudgetPolicy, type CloudProviderKey,
+} from "@/lib/budget-policy";
+
 
 export default function Settings() {
   const [idleTimeout, setIdleTimeout] = useState(20);
@@ -33,6 +38,8 @@ export default function Settings() {
   const [budgetEnabled, setBudgetEnabled] = useState(false);
   const [budgetPeriod, setBudgetPeriod] = useState<"daily" | "monthly">("monthly");
   const [budgetCap, setBudgetCap] = useState(100);
+  const [budgetPolicy, setBudgetPolicy] = useState<BudgetPolicy>(DEFAULT_BUDGET_POLICY);
+
   const [perLabThreshold, setPerLabThreshold] = useState(0);
   const [perLabAlertEnabled, setPerLabAlertEnabled] = useState(false);
   const [network, setNetwork] = useState({
@@ -96,7 +103,8 @@ export default function Settings() {
       supabase.from("platform_settings").select("key, value").eq("key", "azure_network_defaults").maybeSingle(),
       supabase.from("platform_settings").select("key, value").eq("key", "capacity_cost_alerts").maybeSingle(),
       supabase.from("platform_settings").select("key, value").eq("key", "guacamole_gateway").maybeSingle(),
-    ]).then(([budgetData, labAlertData, networkData, capacityData, gatewayData]) => {
+      supabase.from("platform_settings").select("key, value").eq("key", BUDGET_POLICY_KEY).maybeSingle(),
+    ]).then(([budgetData, labAlertData, networkData, capacityData, gatewayData, policyData]) => {
       if (budgetData.data?.value) {
         const v = budgetData.data.value as any;
         setBudgetEnabled(v.enabled ?? false);
@@ -120,12 +128,19 @@ export default function Settings() {
         const v = gatewayData.data.value as any;
         setGateway((prev) => ({ ...prev, ...v }));
       }
+      if (policyData.data?.value) setBudgetPolicy(normalizeBudgetPolicy(policyData.data.value));
     });
   }, []);
+
+  const budgetPolicyErrors = validateBudgetPolicy(budgetPolicy);
 
   const handleSave = async () => {
     if (gatewayUrlError) {
       toast({ title: "Invalid gateway URL", description: gatewayUrlError, variant: "destructive" });
+      return;
+    }
+    if (budgetPolicyErrors.length > 0) {
+      toast({ title: "Invalid budget policy", description: budgetPolicyErrors[0], variant: "destructive" });
       return;
     }
     setSaving(true);
@@ -136,6 +151,11 @@ export default function Settings() {
           { key: "budget_cap", value: { enabled: budgetEnabled, period: budgetPeriod, amount: budgetCap } as any, updated_at: new Date().toISOString() },
           { onConflict: "key" }
         ),
+        supabase.from("platform_settings").upsert(
+          { key: BUDGET_POLICY_KEY, value: budgetPolicy as any, updated_at: new Date().toISOString() },
+          { onConflict: "key" }
+        ),
+
         supabase.from("platform_settings").upsert(
           { key: "per_lab_cost_alert", value: { enabled: perLabAlertEnabled, threshold: perLabThreshold } as any, updated_at: new Date().toISOString() },
           { onConflict: "key" }
@@ -365,7 +385,93 @@ export default function Settings() {
                   </div>
                 )}
               </div>
+
+              {/* Provider-aware budget policies */}
+              <div className="border-t border-border pt-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <Label className="text-base font-semibold">Budget Policies</Label>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Per-cloud caps with warning and blocking thresholds, enforced on every new lab and cloud access session
+                    </p>
+                  </div>
+                  <Switch
+                    checked={budgetPolicy.enabled}
+                    onCheckedChange={(enabled) => setBudgetPolicy((p) => ({ ...p, enabled }))}
+                  />
+                </div>
+
+                {budgetPolicy.enabled && (
+                  <>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <Label>Global daily cap (USD)</Label>
+                        <Input
+                          type="number" min={1} className="font-mono"
+                          value={budgetPolicy.global_daily_cap}
+                          onChange={(e) => setBudgetPolicy((p) => ({ ...p, global_daily_cap: Number(e.target.value) }))}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Global monthly cap (USD)</Label>
+                        <Input
+                          type="number" min={1} className="font-mono"
+                          value={budgetPolicy.global_monthly_cap}
+                          onChange={(e) => setBudgetPolicy((p) => ({ ...p, global_monthly_cap: Number(e.target.value) }))}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Warn at (% of cap)</Label>
+                        <Input
+                          type="number" min={0} max={200} className="font-mono"
+                          value={budgetPolicy.warn_at_percent}
+                          onChange={(e) => setBudgetPolicy((p) => ({ ...p, warn_at_percent: Number(e.target.value) }))}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Block at (% of cap)</Label>
+                        <Input
+                          type="number" min={0} max={200} className="font-mono"
+                          value={budgetPolicy.block_at_percent}
+                          onChange={(e) => setBudgetPolicy((p) => ({ ...p, block_at_percent: Number(e.target.value) }))}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label>Monthly caps per cloud (USD)</Label>
+                      <div className="grid gap-4 sm:grid-cols-3">
+                        {(["aws", "azure", "gcp"] as CloudProviderKey[]).map((provider) => (
+                          <div key={provider} className="space-y-1.5">
+                            <span className="text-xs font-medium uppercase text-muted-foreground">{provider}</span>
+                            <Input
+                              type="number" min={0} className="font-mono"
+                              value={budgetPolicy.provider_caps[provider]}
+                              onChange={(e) => setBudgetPolicy((p) => ({
+                                ...p,
+                                provider_caps: { ...p.provider_caps, [provider]: Number(e.target.value) },
+                              }))}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Set a cap to 0 to leave that cloud uncapped. Blocked launches are recorded in the platform audit log.
+                      </p>
+                    </div>
+
+                    {budgetPolicyErrors.length > 0 && (
+                      <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 space-y-1">
+                        {budgetPolicyErrors.map((err) => (
+                          <p key={err} className="text-xs text-destructive font-medium">{err}</p>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             </motion.div>
+
           </TabsContent>
 
           {/* Network */}
