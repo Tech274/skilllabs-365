@@ -266,6 +266,29 @@ function TemplateView({ id }: { id: string }) {
     return () => { cancelled = true; supabase.removeChannel(channel); };
   }, [id, checkReadiness]);
 
+  // Instant push: `readiness-admin` broadcasts on `template-readiness:<id>` the
+  // moment an admin edits a binding (e.g. gcp_access_method) or resolves a
+  // block, so the learner's checklist updates without waiting for the poll.
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    const channel = supabase
+      .channel(`template-readiness:${id}`)
+      .on("broadcast", { event: "readiness_changed" }, (msg) => {
+        if (cancelled) return;
+        const ready = Boolean((msg?.payload as { ready?: boolean } | undefined)?.ready);
+        toast({
+          title: ready ? "Cloud setup completed" : "Cloud setup updated",
+          description: ready
+            ? "An admin finished the configuration — continuing your request…"
+            : "An admin changed this lab's cloud configuration — re-checking…",
+        });
+        checkReadiness();
+      })
+      .subscribe();
+    return () => { cancelled = true; supabase.removeChannel(channel); };
+  }, [id, checkReadiness]);
+
   // While the admin is still finishing the bindings, keep re-checking quietly so
   // the screen unblocks itself as soon as the template becomes usable.
   useEffect(() => {
