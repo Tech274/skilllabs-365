@@ -10,6 +10,10 @@ import { sendAccessGrantedEmail } from "../_shared/notify-email.ts";
 
 type Provider = ProviderKey;
 
+/** Single source of truth for the missing-Entra-identity message shown to learners. */
+export const AZURE_OID_MESSAGE =
+  "This user is missing azure_object_id on their profile. An admin must set it before granting Azure access.";
+
 interface ProviderResult {
   federated_url: string;
   provider_session_ref: string | null;
@@ -146,6 +150,15 @@ Deno.serve(async (req) => {
       });
 
       const blockers = check.errors.map((e) => ({ field: e.field, message: e.message }));
+
+      // Azure mints a per-learner RBAC assignment, so the Entra object id is mandatory.
+      if (tpl.provider === "azure") {
+        const { data: prof } = await admin
+          .from("profiles").select("azure_object_id").eq("user_id", userId).maybeSingle();
+        if (!prof?.azure_object_id || !String(prof.azure_object_id).trim()) {
+          blockers.unshift({ field: "azure_object_id", message: AZURE_OID_MESSAGE });
+        }
+      }
       if (!account) {
         blockers.unshift({
           field: "provider_account",
@@ -205,6 +218,15 @@ Deno.serve(async (req) => {
             + `Ask your administrator to complete it: ${check.errors.map((e) => e.message).join(" ")}`,
           400,
         );
+      }
+
+      // Azure requires the learner's Entra object id before any RBAC assignment is attempted.
+      if (tpl.provider === "azure") {
+        const { data: prof } = await admin
+          .from("profiles").select("azure_object_id").eq("user_id", userId).maybeSingle();
+        if (!prof?.azure_object_id || !String(prof.azure_object_id).trim()) {
+          return errorResponse(AZURE_OID_MESSAGE, 422);
+        }
       }
 
       // One active session per user per template

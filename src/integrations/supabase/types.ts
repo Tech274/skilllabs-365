@@ -1572,6 +1572,57 @@ export type Database = {
         }
         Relationships: []
       }
+      template_access_audit: {
+        Row: {
+          action: string
+          actor_email: string | null
+          actor_id: string | null
+          assignee_email: string | null
+          assignee_id: string | null
+          assignee_type: string
+          assignment_id: string | null
+          azure_object_id_present: boolean
+          created_at: string
+          detail: Json
+          id: string
+          provider: string | null
+          template_id: string
+          template_name: string | null
+        }
+        Insert: {
+          action: string
+          actor_email?: string | null
+          actor_id?: string | null
+          assignee_email?: string | null
+          assignee_id?: string | null
+          assignee_type: string
+          assignment_id?: string | null
+          azure_object_id_present?: boolean
+          created_at?: string
+          detail?: Json
+          id?: string
+          provider?: string | null
+          template_id: string
+          template_name?: string | null
+        }
+        Update: {
+          action?: string
+          actor_email?: string | null
+          actor_id?: string | null
+          assignee_email?: string | null
+          assignee_id?: string | null
+          assignee_type?: string
+          assignment_id?: string | null
+          azure_object_id_present?: boolean
+          created_at?: string
+          detail?: Json
+          id?: string
+          provider?: string | null
+          template_id?: string
+          template_name?: string | null
+        }
+        Relationships: []
+      }
       template_assignments: {
         Row: {
           assignee_id: string | null
