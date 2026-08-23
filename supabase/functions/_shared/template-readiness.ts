@@ -67,6 +67,8 @@ export async function evaluateTemplateReadiness(
     blockers.unshift({ field: "status", message: "This template is not published yet." });
   }
 
+  const accountConfig = (account?.config ?? null) as Record<string, unknown> | null;
+
   return {
     ready: blockers.length === 0,
     provider: tpl.provider,
@@ -75,6 +77,8 @@ export async function evaluateTemplateReadiness(
     blockers,
     warnings: check.warnings.map((w) => ({ field: w.field, message: w.message })),
     provider_account_linked: Boolean(account),
+    effective_config: { ...(accountConfig ?? {}), ...((tpl.provider_config ?? {}) as Record<string, unknown>) },
+    account_config: accountConfig,
   };
 }
 
