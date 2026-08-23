@@ -86,6 +86,10 @@ export function NotificationsDropdown() {
       <button
         onClick={() => setOpen(!open)}
         className="relative p-2 rounded-md hover:bg-secondary transition-colors"
+        aria-label={unreadCount > 0 ? `${unreadCount} unread notifications` : "Notifications"}
+        title={unreadCount > 0 ? `${unreadCount} unread notifications` : "Notifications"}
+        aria-expanded={open}
+        aria-haspopup="dialog"
       >
         <Bell className="h-4 w-4 text-muted-foreground" />
         {unreadCount > 0 && (
