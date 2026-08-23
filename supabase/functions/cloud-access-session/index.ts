@@ -404,7 +404,7 @@ Deno.serve(async (req) => {
       if (sessionBudgetBlock) {
         return new Response(
           JSON.stringify({ error: sessionBudgetBlock.message, code: "BUDGET_BLOCKED", limit: sessionBudgetBlock.limit }),
-          { status: 402, headers: { ...cors, "Content-Type": "application/json" } },
+          { status: 402, headers: { ...corsHeaders, "Content-Type": "application/json" } },
         );
       }
 
