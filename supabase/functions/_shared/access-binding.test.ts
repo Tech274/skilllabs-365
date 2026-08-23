@@ -39,3 +39,12 @@ Deno.test("fingerprint never leaks the external id", () => {
   const fp = bindingFingerprint("aws", { role_arn: "arn:aws:iam::123456789012:role/X", external_id: "s3cret" });
   assertEquals(fp.external_id, "«set»");
 });
+
+Deno.test("gcp binding blocks when neither service account nor learner role is set", () => {
+  const p = validateBinding("gcp", { project_id: "lab-project-01" });
+  assertEquals(p.valid, false);
+  assert(p.errors.some((e) => e.field === "gcp_access_method"));
+
+  const ok = validateBinding("gcp", { project_id: "lab-project-01", user_role: "roles/viewer" });
+  assertEquals(ok.valid, true);
+});
