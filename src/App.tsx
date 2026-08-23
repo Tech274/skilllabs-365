@@ -50,6 +50,8 @@ import AdminProvisioningRetries from "./pages/AdminProvisioningRetries";
 import AdminProvisioningStatus from "./pages/AdminProvisioningStatus";
 import AdminPlatformAudit from "./pages/AdminPlatformAudit";
 import AccessRequests from "./pages/AccessRequests";
+import Applications from "./pages/Applications";
+import AdminApplications from "./pages/AdminApplications";
 
 
 const queryClient = new QueryClient();
