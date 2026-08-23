@@ -96,7 +96,8 @@ export default function Settings() {
       supabase.from("platform_settings").select("key, value").eq("key", "azure_network_defaults").maybeSingle(),
       supabase.from("platform_settings").select("key, value").eq("key", "capacity_cost_alerts").maybeSingle(),
       supabase.from("platform_settings").select("key, value").eq("key", "guacamole_gateway").maybeSingle(),
-    ]).then(([budgetData, labAlertData, networkData, capacityData, gatewayData]) => {
+      supabase.from("platform_settings").select("key, value").eq("key", BUDGET_POLICY_KEY).maybeSingle(),
+    ]).then(([budgetData, labAlertData, networkData, capacityData, gatewayData, policyData]) => {
       if (budgetData.data?.value) {
         const v = budgetData.data.value as any;
         setBudgetEnabled(v.enabled ?? false);
@@ -120,12 +121,19 @@ export default function Settings() {
         const v = gatewayData.data.value as any;
         setGateway((prev) => ({ ...prev, ...v }));
       }
+      if (policyData.data?.value) setBudgetPolicy(normalizeBudgetPolicy(policyData.data.value));
     });
   }, []);
+
+  const budgetPolicyErrors = validateBudgetPolicy(budgetPolicy);
 
   const handleSave = async () => {
     if (gatewayUrlError) {
       toast({ title: "Invalid gateway URL", description: gatewayUrlError, variant: "destructive" });
+      return;
+    }
+    if (budgetPolicyErrors.length > 0) {
+      toast({ title: "Invalid budget policy", description: budgetPolicyErrors[0], variant: "destructive" });
       return;
     }
     setSaving(true);
@@ -136,6 +144,11 @@ export default function Settings() {
           { key: "budget_cap", value: { enabled: budgetEnabled, period: budgetPeriod, amount: budgetCap } as any, updated_at: new Date().toISOString() },
           { onConflict: "key" }
         ),
+        supabase.from("platform_settings").upsert(
+          { key: BUDGET_POLICY_KEY, value: budgetPolicy as any, updated_at: new Date().toISOString() },
+          { onConflict: "key" }
+        ),
+
         supabase.from("platform_settings").upsert(
           { key: "per_lab_cost_alert", value: { enabled: perLabAlertEnabled, threshold: perLabThreshold } as any, updated_at: new Date().toISOString() },
           { onConflict: "key" }
