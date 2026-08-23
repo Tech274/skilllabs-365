@@ -128,8 +128,18 @@ function connectBlockedReason(vm: VMRow): string {
 
 
 export default function VirtualMachines() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilterState] = useState<string>(searchParams.get('status') ?? 'all');
+
+  const setStatusFilter = (value: string) => {
+    setStatusFilterState(value);
+    const next = new URLSearchParams(searchParams);
+    if (value === 'all') next.delete('status');
+    else next.set('status', value);
+    setSearchParams(next, { replace: true });
+  };
+
   const [vms, setVms] = useState<VMRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
