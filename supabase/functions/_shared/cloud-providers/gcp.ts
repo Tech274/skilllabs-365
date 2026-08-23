@@ -497,14 +497,37 @@ export async function verifyImpersonationBinding(
 export interface ImpersonationTestResult extends ImpersonationCheck {
   token_minted: boolean;
   token_expires_at?: string | null;
+  /** Seconds left on the minted token at the moment it was reported. */
+  token_expires_in_seconds?: number | null;
+  /** Unique correlation id for this single-use test token. */
+  test_id: string;
+  /** "revoked" | "revoke_failed" | "not_attempted" — best-effort cleanup state. */
+  token_revocation: "revoked" | "revoke_failed" | "not_attempted";
   scopes: string[];
   duration_ms: number;
 }
 
+/** Shortest lifetime Google accepts for an impersonated token. */
+const TEST_TOKEN_LIFETIME_SECONDS = 900;
+
+/** Best-effort immediate revocation of a freshly minted test token. */
+async function revokeAccessToken(token: string): Promise<boolean> {
+  try {
+    const resp = await fetch("https://oauth2.googleapis.com/revoke", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token }).toString(),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Live impersonation test: actually mints (and immediately discards) a
- * short-lived access token for the lab service account. The token itself is
- * never returned to the browser.
+ * Live impersonation test: mints a unique, short-lived access token for the lab
+ * service account, immediately revokes it and reports the exact expiry plus the
+ * revocation outcome. The token itself never reaches the browser.
  */
 export async function testImpersonation(
   credentials: Record<string, string> | null | undefined,
@@ -513,35 +536,122 @@ export async function testImpersonation(
   projectHint?: string | null,
 ): Promise<ImpersonationTestResult> {
   const started = Date.now();
+  const testId = crypto.randomUUID();
   const check = await verifyImpersonationBinding(credentials, labServiceAccount, projectHint);
   const sa = parseServiceAccount(credentials);
   const labSa = labServiceAccount.trim();
+  const shell = { test_id: testId, token_revocation: "not_attempted" as const, scopes, duration_ms: 0 };
   if (!labSa) {
-    return { ...check, token_minted: false, scopes, duration_ms: Date.now() - started };
+    return { ...check, ...shell, token_minted: false, duration_ms: Date.now() - started };
   }
+  const meta = check.retry ?? newRetryMeta();
   try {
     const govToken = await getServiceAccountToken(sa, DEFAULT_SCOPES);
-    const minted = await generateImpersonatedToken(govToken, labSa, scopes, 900);
+    const url = `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(labSa)}:generateAccessToken`;
+    const res = await iamFetch(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${govToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ scope: scopes, lifetime: `${TEST_TOKEN_LIFETIME_SECONDS}s` }),
+    }, meta);
+    if (!res.ok) {
+      return {
+        ...check,
+        ...shell,
+        ok: false,
+        token_minted: false,
+        retry: meta,
+        duration_ms: Date.now() - started,
+        message: describeIamFailure(res.status, res.text, meta),
+        remediation: check.remediation ?? grantHint(sa.client_email, labSa, projectHint ?? sa.project_id),
+      };
+    }
+    const json = JSON.parse(res.text || "{}");
+    const expireTime: string | null = json.expireTime ?? null;
+    const expiresIn = expireTime ? Math.round((Date.parse(expireTime) - Date.now()) / 1000) : null;
+    const revoked = json.accessToken ? await revokeAccessToken(json.accessToken as string) : false;
     return {
       ...check,
+      ...shell,
       ok: true,
       token_minted: true,
-      token_expires_at: minted.expireTime ?? null,
-      scopes,
+      token_expires_at: expireTime,
+      token_expires_in_seconds: expiresIn,
+      token_revocation: revoked ? "revoked" : "revoke_failed",
+      retry: meta,
       duration_ms: Date.now() - started,
-      message: `Impersonation succeeded: minted a short-lived token for ${labSa}.`,
+      message: `Impersonation succeeded: minted a unique ${TEST_TOKEN_LIFETIME_SECONDS}s token for ${labSa}`
+        + (expireTime ? ` (expires ${expireTime}` + (expiresIn != null ? `, in ${expiresIn}s)` : ")") : "")
+        + (revoked ? " and revoked it immediately." : "; automatic revocation did not confirm, the token expires on its own."),
       remediation: undefined,
     };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return {
       ...check,
+      ...shell,
       ok: false,
       token_minted: false,
-      scopes,
+      retry: meta,
       duration_ms: Date.now() - started,
       message: msg.slice(0, 400),
       remediation: check.remediation ?? grantHint(sa.client_email, labSa, projectHint ?? sa.project_id),
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Bulk verification across environments
+// ---------------------------------------------------------------------------
+
+export interface BulkTarget {
+  /** Friendly label, e.g. the environment or template name. */
+  label?: string | null;
+  lab_service_account: string;
+  project_id?: string | null;
+}
+
+export interface BulkVerifyRow extends ImpersonationCheck {
+  label: string;
+  project_id: string | null;
+}
+
+export interface BulkVerifyReport {
+  rows: BulkVerifyRow[];
+  passed: number;
+  failed: number;
+  rate_limited: boolean;
+  checked_at: string;
+}
+
+/** Verify token-creator bindings for many lab service accounts at once. */
+export async function bulkVerifyImpersonation(
+  credentials: Record<string, string> | null | undefined,
+  targets: BulkTarget[],
+): Promise<BulkVerifyReport> {
+  const rows: BulkVerifyRow[] = [];
+  for (const t of targets) {
+    const labSa = (t.lab_service_account ?? "").trim();
+    try {
+      const check = await verifyImpersonationBinding(credentials, labSa, t.project_id ?? null);
+      rows.push({ ...check, label: t.label?.trim() || labSa, project_id: t.project_id ?? check.service_account?.project_id ?? null });
+    } catch (e) {
+      rows.push({
+        ok: false,
+        platform_service_account: "",
+        lab_service_account: labSa,
+        granted_permissions: [],
+        missing_permissions: TOKEN_CREATOR_PERMISSIONS,
+        message: e instanceof Error ? e.message : String(e),
+        label: t.label?.trim() || labSa,
+        project_id: t.project_id ?? null,
+      });
+    }
+  }
+  return {
+    rows,
+    passed: rows.filter((r) => r.ok).length,
+    failed: rows.filter((r) => !r.ok).length,
+    rate_limited: rows.some((r) => r.retry?.rate_limited),
+    checked_at: new Date().toISOString(),
+  };
 }
