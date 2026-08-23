@@ -1,7 +1,7 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { motion } from "framer-motion";
-import { UserPlus, Shield, GraduationCap, BookOpen, MoreVertical, Search, Mail, Users, History, Clock, ArrowRight } from "lucide-react";
+import { UserPlus, Shield, GraduationCap, BookOpen, MoreVertical, Search, Mail, Users, History, Clock, ArrowRight, KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -25,6 +25,7 @@ interface UserRecord {
   email: string | null;
   role: Role;
   created_at: string;
+  azure_object_id: string | null;
 }
 
 interface ActivityLog {
@@ -64,11 +65,14 @@ export default function UserManagement() {
   const [mainTab, setMainTab] = useState('users');
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [pendingInvitations, setPendingInvitations] = useState<PendingInvitation[]>([]);
+  const [identityUser, setIdentityUser] = useState<UserRecord | null>(null);
+  const [azureObjectId, setAzureObjectId] = useState('');
+  const [savingIdentity, setSavingIdentity] = useState(false);
 
   const fetchUsers = async () => {
     const { data: profiles } = await supabase
       .from("profiles")
-      .select("id, user_id, display_name, email, created_at");
+      .select("id, user_id, display_name, email, created_at, azure_object_id");
 
     const { data: roles } = await supabase
       .from("user_roles")
@@ -83,6 +87,7 @@ export default function UserManagement() {
         email: p.email,
         role: roleMap.get(p.user_id) ?? 'student',
         created_at: p.created_at,
+        azure_object_id: p.azure_object_id ?? null,
       }));
       setUsers(merged);
     }
@@ -195,6 +200,29 @@ export default function UserManagement() {
     }
 
     toast({ title: "Role updated", description: `User role changed from ${oldRole} to ${newRole}.` });
+  };
+
+  const openIdentityDialog = (u: UserRecord) => {
+    setIdentityUser(u);
+    setAzureObjectId(u.azure_object_id ?? '');
+  };
+
+  const saveCloudIdentity = async () => {
+    if (!identityUser) return;
+    setSavingIdentity(true);
+    const { error } = await supabase
+      .from("profiles")
+      .update({ azure_object_id: azureObjectId.trim() || null })
+      .eq("user_id", identityUser.user_id);
+    setSavingIdentity(false);
+    if (error) {
+      toast({ title: "Error", description: error.message, variant: "destructive" });
+      return;
+    }
+    toast({ title: "Cloud identity updated", description: "Azure access can now use this user's Entra object ID." });
+    setIdentityUser(null);
+    setAzureObjectId('');
+    fetchUsers();
   };
 
   const handleInvite = async () => {
@@ -341,20 +369,25 @@ export default function UserManagement() {
                                   {new Date(u.created_at).toLocaleDateString()}
                                 </td>
                                 <td className="p-3 text-right">
-                                  {u.user_id !== user?.id && (
-                                    <DropdownMenu>
-                                      <DropdownMenuTrigger asChild>
-                                        <button className="p-1 rounded hover:bg-muted transition-colors">
-                                          <MoreVertical className="h-4 w-4 text-muted-foreground" />
-                                        </button>
-                                      </DropdownMenuTrigger>
-                                      <DropdownMenuContent align="end">
-                                        <DropdownMenuItem onClick={() => changeRole(u.user_id, 'admin')}>Set as Admin</DropdownMenuItem>
-                                        <DropdownMenuItem onClick={() => changeRole(u.user_id, 'instructor')}>Set as Instructor</DropdownMenuItem>
-                                        <DropdownMenuItem onClick={() => changeRole(u.user_id, 'student')}>Set as Student</DropdownMenuItem>
-                                      </DropdownMenuContent>
-                                    </DropdownMenu>
-                                  )}
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <button className="p-1 rounded hover:bg-muted transition-colors" aria-label={`Actions for ${u.display_name}`}>
+                                        <MoreVertical className="h-4 w-4 text-muted-foreground" />
+                                      </button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end">
+                                      <DropdownMenuItem onClick={() => openIdentityDialog(u)} className="gap-2">
+                                        <KeyRound className="h-3.5 w-3.5" /> Cloud identity
+                                      </DropdownMenuItem>
+                                      {u.user_id !== user?.id && (
+                                        <>
+                                          <DropdownMenuItem onClick={() => changeRole(u.user_id, 'admin')}>Set as Admin</DropdownMenuItem>
+                                          <DropdownMenuItem onClick={() => changeRole(u.user_id, 'instructor')}>Set as Instructor</DropdownMenuItem>
+                                          <DropdownMenuItem onClick={() => changeRole(u.user_id, 'student')}>Set as Student</DropdownMenuItem>
+                                        </>
+                                      )}
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
                                 </td>
                               </motion.tr>
                             );
@@ -513,7 +546,43 @@ export default function UserManagement() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        {/* Cloud identity dialog */}
+        <Dialog open={!!identityUser} onOpenChange={(o) => { if (!o) { setIdentityUser(null); setAzureObjectId(''); } }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2"><KeyRound className="h-4 w-4 text-primary" /> Cloud Identity</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4">
+              <div className="rounded-lg border border-border bg-muted/20 p-3">
+                <p className="text-sm font-medium text-foreground">{identityUser?.display_name || identityUser?.email}</p>
+                <p className="text-xs text-muted-foreground">{identityUser?.email}</p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="azure-object-id">Azure Object ID</Label>
+                <Input
+                  id="azure-object-id"
+                  value={azureObjectId}
+                  onChange={(e) => setAzureObjectId(e.target.value)}
+                  placeholder="00000000-0000-0000-0000-000000000000"
+                  className="font-mono text-xs"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Required for Azure Cloud Access because the platform creates a temporary RBAC assignment for this Entra ID user.
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-muted/10 p-3 text-xs text-muted-foreground">
+                AWS access does not require a per-user object ID. Assign the user to an AWS access template from Cloud Access Catalogue.
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => { setIdentityUser(null); setAzureObjectId(''); }}>Cancel</Button>
+              <Button onClick={saveCloudIdentity} disabled={savingIdentity}>Save Identity</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </div>
+
     </DashboardLayout>
   );
 }

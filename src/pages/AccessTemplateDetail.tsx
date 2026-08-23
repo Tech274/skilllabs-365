@@ -51,7 +51,7 @@ interface BindingPreview {
 
 
 
-interface Profile { user_id: string; display_name: string | null; email: string | null; }
+interface Profile { user_id: string; display_name: string | null; email: string | null; azure_object_id: string | null; }
 
 export default function AccessTemplateDetail() {
   const { id } = useParams<{ id: string }>();
@@ -78,6 +78,7 @@ export default function AccessTemplateDetail() {
   const [wsDraft, setWsDraft] = useState(emptyWsBatch);
   const [assignDialog, setAssignDialog] = useState(false);
   const [assignUserId, setAssignUserId] = useState<string>("");
+  const [assignAzureObjectId, setAssignAzureObjectId] = useState<string>("");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [accounts, setAccounts] = useState<{ id: string; display_name: string; provider: string; status: string; is_default: boolean }[]>([]);
 
@@ -90,7 +91,7 @@ export default function AccessTemplateDetail() {
       supabase.from("template_workspace_batches").select("*").eq("template_id", id).order("created_at", { ascending: false }),
       supabase.from("access_sessions").select("*").eq("template_id", id).order("started_at", { ascending: false }).limit(100),
       supabase.from("template_assignments").select("*").eq("template_id", id).is("revoked_at", null),
-      supabase.from("profiles").select("user_id, display_name, email").limit(500),
+      supabase.from("profiles").select("user_id, display_name, email, azure_object_id").limit(500),
     ]);
     const { data: accRows } = await supabase
       .from("cloud_provider_accounts")
@@ -235,7 +236,28 @@ export default function AccessTemplateDetail() {
   };
 
   const addAssignment = async () => {
-    if (!id || !assignUserId) return;
+    if (!id || !assignUserId || !tpl) return;
+    const isAzure = tpl.provider === "azure";
+    const objectId = assignAzureObjectId.trim();
+
+    if (isAzure && !objectId) {
+      return toast({
+        title: "Azure Object ID required",
+        description: "Set the learner's Entra ID object ID before enabling Azure access.",
+        variant: "destructive",
+      });
+    }
+
+    if (isAzure) {
+      const { error: profileError } = await supabase
+        .from("profiles")
+        .update({ azure_object_id: objectId })
+        .eq("user_id", assignUserId);
+      if (profileError) {
+        return toast({ title: "Failed to save Azure identity", description: profileError.message, variant: "destructive" });
+      }
+    }
+
     const { data: { user } } = await supabase.auth.getUser();
     const { error } = await supabase.from("template_assignments").insert({
       template_id: id,
@@ -247,6 +269,7 @@ export default function AccessTemplateDetail() {
     toast({ title: "User assigned" });
     setAssignDialog(false);
     setAssignUserId("");
+    setAssignAzureObjectId("");
     fetchAll();
   };
 
@@ -470,7 +493,15 @@ export default function AccessTemplateDetail() {
             ) : (
               <div className="rounded-xl border border-border bg-card overflow-hidden">
                 <Table>
-                  <TableHeader><TableRow><TableHead>Type</TableHead><TableHead>User / Org</TableHead><TableHead>Granted</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Type</TableHead>
+                      <TableHead>User / Org</TableHead>
+                      {tpl.provider === "azure" && <TableHead>Azure Identity</TableHead>}
+                      <TableHead>Granted</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
                   <TableBody>
                     {assignments.map((a) => {
                       const p = profileFor(a.assignee_id);
@@ -478,6 +509,19 @@ export default function AccessTemplateDetail() {
                         <TableRow key={a.id}>
                           <TableCell><Badge variant="outline">{a.assignee_type}</Badge></TableCell>
                           <TableCell className="text-sm">{p?.display_name || p?.email || a.assignee_id?.slice(0, 8) || "—"}</TableCell>
+                          {tpl.provider === "azure" && (
+                            <TableCell>
+                              {p?.azure_object_id ? (
+                                <Badge variant="outline" className="bg-success/10 text-success border-success/30 gap-1">
+                                  <CheckCircle2 className="h-3 w-3" /> Ready
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline" className="bg-destructive/10 text-destructive border-destructive/30">
+                                  Missing Object ID
+                                </Badge>
+                              )}
+                            </TableCell>
+                          )}
                           <TableCell className="text-xs text-muted-foreground">{new Date(a.granted_at).toLocaleDateString()}</TableCell>
                           <TableCell className="text-right">
                             <Button variant="ghost" size="sm" onClick={() => removeAssignment(a.id)} className="text-destructive">
@@ -603,7 +647,13 @@ export default function AccessTemplateDetail() {
             <DialogHeader><DialogTitle>Assign User</DialogTitle></DialogHeader>
             <div className="space-y-3">
               <Label>Select user</Label>
-              <Select value={assignUserId} onValueChange={setAssignUserId}>
+              <Select
+                value={assignUserId}
+                onValueChange={(v) => {
+                  setAssignUserId(v);
+                  setAssignAzureObjectId(profiles.find((p) => p.user_id === v)?.azure_object_id ?? "");
+                }}
+              >
                 <SelectTrigger><SelectValue placeholder="Choose a user..." /></SelectTrigger>
                 <SelectContent>
                   {profiles
@@ -613,6 +663,32 @@ export default function AccessTemplateDetail() {
                     ))}
                 </SelectContent>
               </Select>
+
+              {tpl.provider === "azure" && assignUserId && (
+                <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs flex items-center gap-1.5"><KeyRound className="h-3.5 w-3.5 text-primary" /> Azure Object ID</Label>
+                    {profileFor(assignUserId)?.azure_object_id ? (
+                      <Badge variant="outline" className="bg-success/10 text-success border-success/30">Saved</Badge>
+                    ) : (
+                      <Badge variant="outline" className="bg-warning/10 text-warning border-warning/30">Required</Badge>
+                    )}
+                  </div>
+                  <Input
+                    value={assignAzureObjectId}
+                    onChange={(e) => setAssignAzureObjectId(e.target.value)}
+                    placeholder="00000000-0000-0000-0000-000000000000"
+                    className="font-mono text-xs"
+                  />
+                  <p className="text-[11px] text-muted-foreground">Required for temporary Azure RBAC assignment.</p>
+                </div>
+              )}
+
+              {tpl.provider === "aws" && (
+                <div className="rounded-lg border border-border bg-muted/10 p-3 text-xs text-muted-foreground">
+                  AWS access uses the template role binding and does not require a per-user cloud object ID.
+                </div>
+              )}
             </div>
             <DialogFooter><Button variant="ghost" onClick={() => setAssignDialog(false)}>Cancel</Button><Button onClick={addAssignment} disabled={!assignUserId}>Assign</Button></DialogFooter>
           </DialogContent>
