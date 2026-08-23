@@ -100,27 +100,50 @@ Deno.serve(async (req) => {
       return jsonResponse(result);
     }
 
-    // evaluate — admins, instructors and entitled students.
+    // evaluate / recheck — admins, instructors and entitled students.
+    // `recheck` is the explicit admin re-run: same verdict, but audited.
     const auth = await requireUser(req);
     if (auth instanceof Response) return auth;
 
     const labTemplateId = String(body.lab_template_id || "");
     if (!labTemplateId) return errorResponse("lab_template_id is required", 400);
 
-    if (!auth.isServiceRole) {
+    const { data: isAdmin } = await admin.rpc("is_platform_admin", { _user_id: auth.userId });
+    if (!auth.isServiceRole && isAdmin !== true) {
+      if (action === "recheck") return errorResponse("Forbidden: admin only", 403);
       const { data: allowed } = await admin.rpc("user_can_access_lab_template", {
         _user_id: auth.userId,
         _lab_template_id: labTemplateId,
       });
-      if (allowed !== true) {
-        const { data: isAdmin } = await admin.rpc("is_platform_admin", { _user_id: auth.userId });
-        if (isAdmin !== true) return errorResponse("Forbidden: not assigned to this lab", 403);
-      }
+      if (allowed !== true) return errorResponse("Forbidden: not assigned to this lab", 403);
     }
 
     const result = await evaluate(admin, labTemplateId);
     if (!result) return errorResponse("Lab template not found", 404);
     await persistVerdict(admin, result);
+
+    if (action === "recheck") {
+      await recordAudit(admin, {
+        actorId: auth.userId,
+        actorEmail: auth.email,
+        actorType: "user",
+        action: "vm_lab.readiness_rechecked",
+        entityType: "lab_template_binding",
+        entityId: result.binding_id ?? labTemplateId,
+        entityLabel: result.lab_template_name,
+        outcome: result.ready ? "success" : "blocked",
+        changes: {
+          provider: result.provider,
+          ready: result.ready,
+          blockers: result.blockers.map((b) => b.field),
+          warnings: result.warnings.map((w) => w.field),
+        },
+        message: result.ready
+          ? "Readiness re-check passed — this VM lab can launch."
+          : `Readiness re-check still blocked: ${result.blockers.map((b) => b.field).join(", ")}`,
+      }).catch((e) => console.error("recheck audit failed:", e));
+    }
+
     return jsonResponse(result);
   } catch (e) {
     console.error("vm-template-readiness error:", e);
