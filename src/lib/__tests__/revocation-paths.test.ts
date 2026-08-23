@@ -59,7 +59,7 @@ function runRevocation(
 }
 
 function seed(ledger: AzureRbacLedger, sessions: RevocableSession[]) {
-  sessions.forEach((s) => s.provider_session_ref && ledger.assign(s.provider_session_ref));
+  sessions.forEach((s) => s.provider === "azure" && s.provider_session_ref && ledger.assign(s.provider_session_ref));
 }
 
 describe("revocation decision rules", () => {
