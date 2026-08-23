@@ -6,7 +6,7 @@
 import { corsHeadersFor, requireAdmin, errorResponse, jsonResponse } from "../_shared/auth.ts";
 import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
 import { evaluateTemplateReadiness, resolveReadinessBlock } from "../_shared/template-readiness.ts";
-import { recordAudit } from "../_shared/admin-audit.ts";
+import { recordAudit, diffRecords } from "../_shared/admin-audit.ts";
 
 Deno.serve(async (req) => {
   const cors = corsHeadersFor(req);
