@@ -82,7 +82,9 @@ export const AUDIT_COLUMNS = [
   { key: "actor_email", label: "Actor email", value: (r: AccessAuditRow) => r.actor_email ?? "" },
   { key: "actor_id", label: "Actor ID", value: (r: AccessAuditRow) => r.actor_id ?? "" },
   { key: "azure_identity", label: "Azure identity", value: (r: AccessAuditRow) => (r.azure_object_id_present ? "present" : "missing") },
+  { key: "gcp_identity", label: "GCP identity", value: (r: AccessAuditRow) => (r.gcp_principal_email_present ? "present" : "missing") },
 ] as const;
+
 
 export const DEFAULT_AUDIT_COLUMNS = AUDIT_COLUMNS
   .filter((c) => c.key !== "template_id" && c.key !== "assignee_id" && c.key !== "actor_id")
