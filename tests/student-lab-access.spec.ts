@@ -52,6 +52,24 @@ test.describe("student lab assignment gating", () => {
     test.skip(!SUPABASE_URL || !SUPABASE_KEY, "Backend env vars unavailable");
     await page.goto(BASE, { waitUntil: "domcontentloaded" });
 
+    // Admins/instructors bypass assignment gating by design.
+    const roles = await page.evaluate(
+      async ([url, key, storageKey]) => {
+        const session = JSON.parse(window.localStorage.getItem(storageKey as string) || "{}");
+        const res = await fetch(`${url}/rest/v1/user_roles?select=role`, {
+          headers: { apikey: key as string, Authorization: `Bearer ${session.access_token}` },
+        });
+        const rows = await res.json().catch(() => []);
+        return Array.isArray(rows) ? rows.map((r: { role: string }) => r.role) : [];
+      },
+      [SUPABASE_URL!, SUPABASE_KEY!, STORAGE_KEY!],
+    );
+    test.skip(
+      roles.some(r => ["admin", "super_admin", "content_admin", "instructor"].includes(r)),
+      "Signed-in user is privileged; assignment gating does not apply",
+    );
+
+
     const result = await page.evaluate(
       async ([url, key, storageKey]) => {
         const session = JSON.parse(window.localStorage.getItem(storageKey as string) || "{}");
