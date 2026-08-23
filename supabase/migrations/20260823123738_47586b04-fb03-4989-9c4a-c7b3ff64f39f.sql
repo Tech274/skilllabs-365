@@ -1,0 +1,1 @@
+REVOKE EXECUTE ON FUNCTION public.log_lab_template_binding_audit() FROM PUBLIC, anon, authenticated;
