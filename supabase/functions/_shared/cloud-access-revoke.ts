@@ -14,16 +14,16 @@ import { revokeSession as gcpRevoke } from "./cloud-providers/gcp.ts";
 import { recordAudit } from "./admin-audit.ts";
 import { bindingFingerprint } from "./access-binding.ts";
 import { sendAccessRevokedEmail } from "./notify-email.ts";
+import {
+  isTerminal,
+  nextSessionStatus,
+  scrubScope,
+  type RevokeReason,
+} from "./revocation-paths.ts";
 
+export { scrubScope, nextSessionStatus, isTerminal };
+export type { RevokeReason };
 
-export type RevokeReason =
-  | "timer_expired"
-  | "user_ended"
-  | "admin_revoked"
-  | "vm_stopped"
-  | "webhook"
-  | "sweeper"
-  | "remint";
 
 export interface AccessSessionRow {
   id: string;
@@ -36,18 +36,6 @@ export interface AccessSessionRow {
   scope: Record<string, unknown> | null;
 }
 
-const SECRET_SCOPE_KEYS = ["secret_access_key", "session_token", "access_token", "password", "access_key_id"];
-
-/** Remove credential material from a stored scope, keeping non-sensitive context. */
-export function scrubScope(scope: Record<string, unknown> | null | undefined): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(scope ?? {})) {
-    if (SECRET_SCOPE_KEYS.includes(k)) continue;
-    out[k] = v;
-  }
-  out.credentials_revoked = true;
-  return out;
-}
 
 // deno-lint-ignore no-explicit-any
 export async function providerRevoke(admin: any, session: AccessSessionRow): Promise<void> {
@@ -87,8 +75,7 @@ export async function revokeAccessSession(
     keepActive?: boolean;
   },
 ): Promise<RevokeResult> {
-  const terminal = ["expired", "revoked", "completed", "failed"];
-  if (!opts.keepActive && terminal.includes(session.status)) {
+  if (!opts.keepActive && isTerminal(session.status)) {
     return { session_id: session.id, ok: true, status: session.status };
   }
 
@@ -100,11 +87,7 @@ export async function revokeAccessSession(
     console.error(`cloud access revoke failed for ${session.id}:`, error);
   }
 
-  const nextStatus = opts.reason === "timer_expired" || opts.reason === "sweeper"
-    ? "expired"
-    : opts.reason === "user_ended"
-    ? "completed"
-    : "revoked";
+  const nextStatus = nextSessionStatus(opts.reason);
 
   if (!opts.keepActive) {
     await admin.from("access_sessions").update({
