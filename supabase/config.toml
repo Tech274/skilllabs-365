@@ -41,3 +41,6 @@ verify_jwt = false
 
 [functions.cloud-access-revoke]
 verify_jwt = false
+
+[functions.reconcile-replay]
+verify_jwt = false

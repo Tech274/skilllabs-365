@@ -1242,6 +1242,69 @@ export type Database = {
           },
         ]
       }
+      reconcile_audit_trail: {
+        Row: {
+          attempt: number
+          backoff_delay_ms: number | null
+          correlation_id: string | null
+          created_at: string
+          detail: Json
+          entity_label: string | null
+          error_cause: string | null
+          error_message: string | null
+          from_state: string | null
+          id: string
+          lab_template_id: string | null
+          max_attempts: number
+          outcome: string
+          provider: string
+          region: string | null
+          step: string
+          to_state: string | null
+          vm_id: string | null
+        }
+        Insert: {
+          attempt?: number
+          backoff_delay_ms?: number | null
+          correlation_id?: string | null
+          created_at?: string
+          detail?: Json
+          entity_label?: string | null
+          error_cause?: string | null
+          error_message?: string | null
+          from_state?: string | null
+          id?: string
+          lab_template_id?: string | null
+          max_attempts?: number
+          outcome?: string
+          provider?: string
+          region?: string | null
+          step: string
+          to_state?: string | null
+          vm_id?: string | null
+        }
+        Update: {
+          attempt?: number
+          backoff_delay_ms?: number | null
+          correlation_id?: string | null
+          created_at?: string
+          detail?: Json
+          entity_label?: string | null
+          error_cause?: string | null
+          error_message?: string | null
+          from_state?: string | null
+          id?: string
+          lab_template_id?: string | null
+          max_attempts?: number
+          outcome?: string
+          provider?: string
+          region?: string | null
+          step?: string
+          to_state?: string | null
+          vm_id?: string | null
+        }
+        Relationships: []
+      }
       resources: {
         Row: {
           created_at: string

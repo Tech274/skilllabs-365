@@ -10,8 +10,11 @@ import { resolveReadinessBlock } from "@/lib/readiness-flow";
 import {
   buildResolveTimeline,
   downloadCsv,
+  filterReadinessRows,
   toReadinessCsv,
+  toTimelineCsv,
   type ReadinessAuditRow,
+  type TimeRange,
   type TimelineKind,
 } from "@/lib/readiness-timeline";
 import { motion } from "framer-motion";
@@ -43,6 +46,10 @@ export default function AdminReadinessAudit() {
   const [lab, setLab] = useState("all");
   const [cloud, setCloud] = useState("all");
   const [field, setField] = useState("all");
+  const [status, setStatus] = useState<TimelineKind | "all">("all");
+  const [range, setRange] = useState<TimeRange>("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
 
   // Rows contain learner emails and binding details, so they are fetched through
   // the admin-only `readiness-admin` function rather than straight from the table.
@@ -107,17 +114,21 @@ export default function AdminReadinessAudit() {
     return set;
   }, [rows]);
 
-  // Filters apply to every readiness event (blocks + resolve outcomes) so the
-  // timeline and the CSV export always mirror what is on screen.
-  const matching = useMemo(() => rows.filter((r) => {
-    const learner = (r.changes?.learner_email ?? r.actor_email ?? "").toLowerCase();
-    const isBlock = r.action === "template.readiness_blocked";
-    if (user.trim() && isBlock && !learner.includes(user.trim().toLowerCase())) return false;
-    if (lab !== "all" && r.entity_id !== lab) return false;
-    if (cloud !== "all" && r.changes?.provider !== cloud) return false;
-    if (field !== "all" && !(r.changes?.missing_fields ?? []).includes(field)) return false;
-    return true;
-  }), [rows, user, lab, cloud, field]);
+  // Advanced filters apply to every readiness event (blocks + resolve outcomes)
+  // so the timeline and the CSV exports always mirror what is on screen.
+  const matching = useMemo(
+    () => filterReadinessRows(rows, {
+      actor: user,
+      labId: lab,
+      cloud,
+      missingField: field,
+      status,
+      range,
+      from: from || null,
+      to: to || null,
+    }),
+    [rows, user, lab, cloud, field, status, range, from, to],
+  );
 
   const filtered = useMemo(
     () => matching.filter((r) => !r.action || r.action === "template.readiness_blocked"),
@@ -130,8 +141,16 @@ export default function AdminReadinessAudit() {
   );
 
   const exportCsv = () => {
-    downloadCsv(toReadinessCsv(matching), `readiness-audit-${Date.now()}.csv`);
-    toast.success("CSV exported", { description: `${matching.length} readiness event(s) with missing binding fields.` });
+    if (view === "blocks") {
+      downloadCsv(toReadinessCsv(matching), `readiness-audit-${Date.now()}.csv`);
+      toast.success("CSV exported", { description: `${matching.length} readiness event(s) with missing binding fields.` });
+      return;
+    }
+    const by = view === "learner" ? "learner" : "lab";
+    downloadCsv(toTimelineCsv(timeline, by), `resolve-timeline-${by}-${Date.now()}.csv`);
+    toast.success("Timeline CSV exported", {
+      description: `${timeline.length} ${by} group(s) with fix actions and re-validation outcomes.`,
+    });
   };
 
   return (
@@ -152,7 +171,8 @@ export default function AdminReadinessAudit() {
               <span className="ml-1.5">Refresh</span>
             </Button>
             <Button variant="outline" size="sm" onClick={exportCsv} disabled={matching.length === 0}>
-              <Download className="h-4 w-4 mr-1.5" /> Export CSV
+              <Download className="h-4 w-4 mr-1.5" />
+              {view === "blocks" ? "Export CSV" : `Export ${view} timeline CSV`}
             </Button>
           </div>
         </div>
@@ -180,6 +200,31 @@ export default function AdminReadinessAudit() {
               {fields.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}
             </SelectContent>
           </Select>
+          <Select value={status} onValueChange={(v) => setStatus(v as TimelineKind | "all")}>
+            <SelectTrigger><SelectValue placeholder="Status" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Any status</SelectItem>
+              <SelectItem value="blocked">Blocked</SelectItem>
+              <SelectItem value="resolved">Resolved</SelectItem>
+              <SelectItem value="resolve_failed">Re-validation failed</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={range} onValueChange={(v) => setRange(v as TimeRange)}>
+            <SelectTrigger><SelectValue placeholder="Time range" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All time</SelectItem>
+              <SelectItem value="24h">Last 24 hours</SelectItem>
+              <SelectItem value="7d">Last 7 days</SelectItem>
+              <SelectItem value="30d">Last 30 days</SelectItem>
+              <SelectItem value="custom">Custom range…</SelectItem>
+            </SelectContent>
+          </Select>
+          {range === "custom" && (
+            <>
+              <Input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
+              <Input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+            </>
+          )}
         </div>
 
         <Tabs value={view} onValueChange={(v) => setView(v as typeof view)}>

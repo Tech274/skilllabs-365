@@ -206,3 +206,94 @@ export function downloadCsv(csv: string, filename: string) {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+// ---------------------------------------------------------------------------
+// Advanced timeline filters
+// ---------------------------------------------------------------------------
+
+export type TimeRange = "all" | "24h" | "7d" | "30d" | "custom";
+
+export interface TimelineFilters {
+  /** Substring match on the learner email (blocks) or resolving admin. */
+  actor?: string;
+  labId?: string;
+  cloud?: string;
+  missingField?: string;
+  /** Event status: "blocked" | "resolved" | "resolve_failed" | "all". */
+  status?: TimelineKind | "all";
+  range?: TimeRange;
+  /** ISO bounds used when `range` is "custom". */
+  from?: string | null;
+  to?: string | null;
+}
+
+const RANGE_MS: Record<Exclude<TimeRange, "all" | "custom">, number> = {
+  "24h": 24 * 60 * 60 * 1000,
+  "7d": 7 * 24 * 60 * 60 * 1000,
+  "30d": 30 * 24 * 60 * 60 * 1000,
+};
+
+/** Applies every advanced filter to raw readiness audit rows. */
+export function filterReadinessRows(
+  rows: ReadinessAuditRow[],
+  filters: TimelineFilters,
+  now = Date.now(),
+): ReadinessAuditRow[] {
+  const {
+    actor = "", labId = "all", cloud = "all", missingField = "all",
+    status = "all", range = "all", from = null, to = null,
+  } = filters;
+  const needle = actor.trim().toLowerCase();
+
+  return rows.filter((r) => {
+    const kind = kindFor(r.action) ?? "blocked";
+    if (status !== "all" && kind !== status) return false;
+    if (labId !== "all" && r.entity_id !== labId) return false;
+    if (cloud !== "all" && r.changes?.provider !== cloud) return false;
+    if (missingField !== "all" && !(r.changes?.missing_fields ?? []).includes(missingField)) return false;
+
+    if (needle) {
+      const who = `${r.changes?.learner_email ?? ""} ${r.actor_email ?? ""}`.toLowerCase();
+      if (!who.includes(needle)) return false;
+    }
+
+    const at = new Date(r.created_at).getTime();
+    if (range === "custom") {
+      if (from && at < new Date(from).getTime()) return false;
+      if (to && at > new Date(to).getTime()) return false;
+    } else if (range !== "all") {
+      if (now - at > RANGE_MS[range]) return false;
+    }
+    return true;
+  });
+}
+
+const TIMELINE_HEADER = [
+  "group", "group_type", "lab", "lab_id", "current_state", "last_activity_at",
+  "event_at", "fix_action", "outcome", "actor", "cloud", "missing_fields",
+  "learners_notified", "message",
+];
+
+const FIX_ACTION: Record<TimelineKind, string> = {
+  blocked: "readiness block raised",
+  resolved: "marked fixed & re-validated",
+  resolve_failed: "marked fixed — re-validation failed",
+};
+
+const OUTCOME: Record<TimelineKind, string> = {
+  blocked: "blocked",
+  resolved: "re-validation passed",
+  resolve_failed: "re-validation failed",
+};
+
+/** CSV of the resolve activity timeline (learner or lab view) as rendered. */
+export function toTimelineCsv(groups: TimelineGroup[], by: "lab" | "learner"): string {
+  return [
+    TIMELINE_HEADER.join(","),
+    ...groups.flatMap((g) => g.events.map((e) => [
+      g.key, by, g.labLabel, g.labId ?? "", g.currentState, g.lastActivityAt,
+      e.at, FIX_ACTION[e.kind], OUTCOME[e.kind], e.actor, e.provider,
+      e.missingFields.join(" | "), e.learnersNotified, e.message ?? "",
+    ].map(esc).join(","))),
+  ].join("\n");
+}
