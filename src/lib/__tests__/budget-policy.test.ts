@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   DEFAULT_BUDGET_POLICY,
   evaluateBudget,
+  clampBudgetPolicy,
   normalizeBudgetPolicy,
   validateBudgetPolicy,
   type BudgetPolicy,
