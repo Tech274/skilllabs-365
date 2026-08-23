@@ -2,7 +2,7 @@ import { DashboardLayout } from "@/components/DashboardLayout";
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { Monitor, Terminal, Users, Clock, Play, Loader2, BarChart3, TrendingUp, AlertCircle } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { readFunctionError } from "@/lib/function-error";
 import { useAuth } from "@/hooks/use-auth";
@@ -153,6 +153,10 @@ export default function InstructorDashboard() {
     }
   };
 
+  const scrollToSection = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   // Chart data
   const activeSessions = sessions.filter(s => s.status === "active").length;
   const completedSessions = sessions.filter(s => s.status === "completed").length;
@@ -206,26 +210,38 @@ export default function InstructorDashboard() {
         {/* KPI Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {[
-            { label: "Assigned Labs", value: labs.length, icon: Monitor },
-            { label: "Active Sessions", value: activeSessions, icon: Users },
-            { label: "Completed", value: completedSessions, icon: TrendingUp },
-            { label: "Students", value: students.length, icon: BarChart3 },
-          ].map((kpi, i) => (
-            <motion.div key={kpi.label} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
-              <Card>
+            { label: "Assigned Labs", value: labs.length, icon: Monitor, action: () => scrollToSection("instructor-labs"), hint: "View your labs" },
+            { label: "Active Sessions", value: activeSessions, icon: Users, to: "/sessions", hint: "Open sessions" },
+            { label: "Completed", value: completedSessions, icon: TrendingUp, to: "/sessions", hint: "Open sessions" },
+            { label: "Students", value: students.length, icon: BarChart3, action: () => scrollToSection("instructor-students"), hint: "View student progress" },
+          ].map((kpi, i) => {
+            const inner = (
+              <Card className="h-full transition-all hover:border-primary/50 hover:bg-muted/20">
                 <CardContent className="p-4 flex items-center gap-3">
                   <div className="rounded-lg bg-primary/10 p-2">
                     <kpi.icon className="h-4 w-4 text-primary" />
                   </div>
-                  <div>
+                  <div className="text-left">
                     <p className="text-2xl font-bold text-foreground">{kpi.value}</p>
                     <p className="text-xs text-muted-foreground">{kpi.label}</p>
+                    <p className="text-[11px] font-medium text-primary mt-0.5">{kpi.hint} →</p>
                   </div>
                 </CardContent>
               </Card>
-            </motion.div>
-          ))}
+            );
+            const classes = "block w-full rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+            return (
+              <motion.div key={kpi.label} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
+                {kpi.to ? (
+                  <Link to={kpi.to} className={classes} aria-label={`${kpi.label}: ${kpi.value}. ${kpi.hint}`}>{inner}</Link>
+                ) : (
+                  <button type="button" onClick={kpi.action} className={classes} aria-label={`${kpi.label}: ${kpi.value}. ${kpi.hint}`}>{inner}</button>
+                )}
+              </motion.div>
+            );
+          })}
         </div>
+
 
         {/* AI Student Insights */}
         {students.length > 0 && (
@@ -335,7 +351,7 @@ export default function InstructorDashboard() {
         </div>
 
         {/* Assigned Labs */}
-        <div>
+        <div id="instructor-labs" className="scroll-mt-20">
           <h2 className="text-lg font-semibold text-foreground mb-3">Your Labs</h2>
           {labs.length === 0 ? (
             <Card>
@@ -398,7 +414,7 @@ export default function InstructorDashboard() {
         </div>
 
         {/* Student Progress Table */}
-        <div>
+        <div id="instructor-students" className="scroll-mt-20">
           <h2 className="text-lg font-semibold text-foreground mb-3">Student Progress</h2>
           {students.length === 0 ? (
             <Card>

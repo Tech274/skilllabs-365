@@ -340,12 +340,13 @@ const Index = () => {
 
         {/* Metrics */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-          <MetricCard title="Active VMs" value={totalRunning + totalIdle} icon={Server} variant="primary" />
-          <MetricCard title="Provisioning" value={totalProvisioning} icon={Clock} variant="default" />
-          <MetricCard title="Idle VMs" value={totalIdle} icon={Activity} variant="warning" subtitle="Auto-stop in ≤15min" />
-          <MetricCard title="Failed" value={totalFailed} icon={AlertTriangle} variant={totalFailed > 0 ? "warning" : "default"} />
-          <MetricCard title="Deallocated" value={totalDeallocated} icon={Server} variant="default" />
-          <MetricCard title="Regions" value="2/2" icon={Globe} variant="success" subtitle="All healthy" />
+          <MetricCard title="Active VMs" value={totalRunning + totalIdle} icon={Server} variant="primary" to="/vms?status=running" actionLabel="View running VMs" />
+          <MetricCard title="Provisioning" value={totalProvisioning} icon={Clock} variant="default" to="/vms?status=provisioning" actionLabel="View provisioning" />
+          <MetricCard title="Idle VMs" value={totalIdle} icon={Activity} variant="warning" subtitle="Auto-stop in ≤15min" to="/vms?status=idle" actionLabel="View idle VMs" />
+          <MetricCard title="Failed" value={totalFailed} icon={AlertTriangle} variant={totalFailed > 0 ? "warning" : "default"} to="/vms?status=failed" actionLabel="View failures" />
+          <MetricCard title="Deallocated" value={totalDeallocated} icon={Server} variant="default" to="/vms?status=deallocated" actionLabel="View deallocated" />
+          <MetricCard title="Regions" value="2/2" icon={Globe} variant="success" subtitle="All healthy" to="/regions" actionLabel="View regions" />
+
         </div>
 
         {/* Azure Quota Widget + VM Status Chart */}
