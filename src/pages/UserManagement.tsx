@@ -26,6 +26,7 @@ interface UserRecord {
   role: Role;
   created_at: string;
   azure_object_id: string | null;
+  gcp_principal_email: string | null;
 }
 
 interface ActivityLog {
@@ -68,6 +69,7 @@ export default function UserManagement() {
   const [pendingInvitations, setPendingInvitations] = useState<PendingInvitation[]>([]);
   const [identityUser, setIdentityUser] = useState<UserRecord | null>(null);
   const [azureObjectId, setAzureObjectId] = useState('');
+  const [gcpPrincipalEmail, setGcpPrincipalEmail] = useState('');
   const [savingIdentity, setSavingIdentity] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState({ email: '', display_name: '', password: '', role: 'student' as Role });
@@ -99,7 +101,7 @@ export default function UserManagement() {
   const fetchUsers = async () => {
     const { data: profiles } = await supabase
       .from("profiles")
-      .select("id, user_id, display_name, email, created_at, azure_object_id");
+      .select("id, user_id, display_name, email, created_at, azure_object_id, gcp_principal_email");
 
     const { data: roles } = await supabase
       .from("user_roles")
@@ -115,6 +117,7 @@ export default function UserManagement() {
         role: roleMap.get(p.user_id) ?? 'student',
         created_at: p.created_at,
         azure_object_id: p.azure_object_id ?? null,
+        gcp_principal_email: p.gcp_principal_email ?? null,
       }));
       setUsers(merged);
     }
@@ -232,23 +235,43 @@ export default function UserManagement() {
   const openIdentityDialog = (u: UserRecord) => {
     setIdentityUser(u);
     setAzureObjectId(u.azure_object_id ?? '');
+    setGcpPrincipalEmail(u.gcp_principal_email ?? '');
   };
 
   const saveCloudIdentity = async () => {
     if (!identityUser) return;
+    const gcpEmail = gcpPrincipalEmail.trim();
+    if (gcpEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(gcpEmail)) {
+      toast({ title: "Invalid GCP principal email", description: "Enter the learner's Google account email, e.g. learner@example.com.", variant: "destructive" });
+      return;
+    }
     setSavingIdentity(true);
+    const before = {
+      azure_object_id: identityUser.azure_object_id,
+      gcp_principal_email: identityUser.gcp_principal_email,
+    };
+    const after = {
+      azure_object_id: azureObjectId.trim() || null,
+      gcp_principal_email: gcpEmail || null,
+    };
     const { error } = await supabase
       .from("profiles")
-      .update({ azure_object_id: azureObjectId.trim() || null })
+      .update(after)
       .eq("user_id", identityUser.user_id);
+    if (!error) {
+      await supabase.functions.invoke("readiness-admin", {
+        body: { action: "record_identity_change", user_id: identityUser.user_id, before, after },
+      }).catch(() => undefined);
+    }
     setSavingIdentity(false);
     if (error) {
       toast({ title: "Error", description: error.message, variant: "destructive" });
       return;
     }
-    toast({ title: "Cloud identity updated", description: "Azure access can now use this user's Entra object ID." });
+    toast({ title: "Cloud identity updated", description: "Azure and GCP access can now use this user's cloud identities." });
     setIdentityUser(null);
     setAzureObjectId('');
+    setGcpPrincipalEmail('');
     fetchUsers();
   };
 
@@ -739,7 +762,7 @@ export default function UserManagement() {
         </Dialog>
 
         {/* Cloud identity dialog */}
-        <Dialog open={!!identityUser} onOpenChange={(o) => { if (!o) { setIdentityUser(null); setAzureObjectId(''); } }}>
+        <Dialog open={!!identityUser} onOpenChange={(o) => { if (!o) { setIdentityUser(null); setAzureObjectId(''); setGcpPrincipalEmail(''); } }}>
           <DialogContent>
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2"><KeyRound className="h-4 w-4 text-primary" /> Cloud Identity</DialogTitle>
@@ -762,12 +785,26 @@ export default function UserManagement() {
                   Required for Azure Cloud Access because the platform creates a temporary RBAC assignment for this Entra ID user.
                 </p>
               </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="gcp-principal-email">GCP Principal Email</Label>
+                <Input
+                  id="gcp-principal-email"
+                  value={gcpPrincipalEmail}
+                  onChange={(e) => setGcpPrincipalEmail(e.target.value)}
+                  placeholder="learner@example.com"
+                  className="font-mono text-xs"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Required only for GCP templates that grant a learner IAM role — the time-boxed grant targets this Google identity.
+                  Templates that only mint a lab service account token work without it.
+                </p>
+              </div>
               <div className="rounded-lg border border-border bg-muted/10 p-3 text-xs text-muted-foreground">
                 AWS access does not require a per-user object ID. Assign the user to an AWS access template from Cloud Access Catalogue.
               </div>
             </div>
             <DialogFooter>
-              <Button variant="outline" onClick={() => { setIdentityUser(null); setAzureObjectId(''); }}>Cancel</Button>
+              <Button variant="outline" onClick={() => { setIdentityUser(null); setAzureObjectId(''); setGcpPrincipalEmail(''); }}>Cancel</Button>
               <Button onClick={saveCloudIdentity} disabled={savingIdentity}>Save Identity</Button>
             </DialogFooter>
           </DialogContent>
