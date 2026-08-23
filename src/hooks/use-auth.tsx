@@ -8,6 +8,8 @@ interface AuthContextType {
   session: Session | null;
   user: User | null;
   loading: boolean;
+  /** True until the role lookup for the current session has completed. */
+  roleLoading: boolean;
   role: AppRole | null;
   isAdmin: boolean;
   isInstructor: boolean;
@@ -18,6 +20,7 @@ const AuthContext = createContext<AuthContextType>({
   session: null,
   user: null,
   loading: true,
+  roleLoading: true,
   role: null,
   isAdmin: false,
   isInstructor: false,
