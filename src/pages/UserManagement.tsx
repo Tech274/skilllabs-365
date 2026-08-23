@@ -675,7 +675,7 @@ export default function UserManagement() {
               <div className="space-y-2">
                 <Label htmlFor="create-password">Password</Label>
                 <div className="flex gap-2">
-                  <Input id="create-password" type="text" placeholder="At least 8 characters"
+                  <Input id="create-password" type="text" placeholder="At least 10 characters, letters + numbers"
                     value={createForm.password} onChange={e => setCreateForm({ ...createForm, password: e.target.value })} />
                   <Button type="button" variant="outline" size="icon" aria-label="Generate password"
                     onClick={() => setCreateForm({ ...createForm, password: generatePassword() })}>
@@ -700,7 +700,7 @@ export default function UserManagement() {
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
-              <Button onClick={handleCreateUser} disabled={creating || !createForm.email.trim() || createForm.password.length < 8}>
+              <Button onClick={handleCreateUser} disabled={creating || !createForm.email.trim() || createForm.password.length < 10}>
                 {creating ? "Creating…" : "Create User"}
               </Button>
             </DialogFooter>
@@ -720,7 +720,7 @@ export default function UserManagement() {
               <div className="space-y-2">
                 <Label htmlFor="new-password">New Password</Label>
                 <div className="flex gap-2">
-                  <Input id="new-password" type="text" placeholder="At least 8 characters"
+                  <Input id="new-password" type="text" placeholder="At least 10 characters, letters + numbers"
                     value={newPassword} onChange={e => setNewPassword(e.target.value)} />
                   <Button type="button" variant="outline" size="icon" aria-label="Generate password"
                     onClick={() => setNewPassword(generatePassword())}>
@@ -731,7 +731,7 @@ export default function UserManagement() {
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => { setPasswordUser(null); setNewPassword(''); }}>Cancel</Button>
-              <Button onClick={savePassword} disabled={savingPassword || newPassword.length < 8}>
+              <Button onClick={savePassword} disabled={savingPassword || newPassword.length < 10}>
                 {savingPassword ? "Saving…" : "Update Password"}
               </Button>
             </DialogFooter>
