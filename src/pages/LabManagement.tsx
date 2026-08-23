@@ -1,7 +1,7 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { errorMessage } from "@/lib/edge-error";
 import { motion } from "framer-motion";
-import { Plus, Pencil, Trash2, Monitor, Terminal, Copy, MoreVertical, Play, Loader2, UserPlus, X, Sparkles, Image as ImageIcon, RefreshCw, Search, Lock, AlertTriangle } from "lucide-react";
+import { Plus, Pencil, Trash2, Monitor, Terminal, Copy, MoreVertical, Play, Loader2, UserPlus, X, Sparkles, Image as ImageIcon, RefreshCw, Search, Lock, AlertTriangle, Link2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +20,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { readFunctionError } from "@/lib/function-error";
 import type { Tables, TablesInsert } from "@/integrations/supabase/types";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
+import { VmBindingDialog, type VmBindingLab } from "@/components/VmBindingDialog";
 
 type LabTemplate = Tables<"lab_templates">;
 
@@ -168,6 +169,10 @@ export default function LabManagement() {
   const [assignLoading, setAssignLoading] = useState(false);
 
   // Delete confirmation state
+  // Provider binding (VM template binding readiness)
+  const [bindingLab, setBindingLab] = useState<VmBindingLab | null>(null);
+  const [bindingOpen, setBindingOpen] = useState(false);
+
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletingLab, setDeletingLab] = useState<LabTemplate | null>(null);
   const [genLoading, setGenLoading] = useState(false);
@@ -641,6 +646,10 @@ export default function LabManagement() {
                         <DropdownMenuItem onClick={() => openEdit(lab)}><Pencil className="h-3.5 w-3.5 mr-2" /> Edit</DropdownMenuItem>
                         <DropdownMenuItem onClick={() => handleDuplicate(lab)}><Copy className="h-3.5 w-3.5 mr-2" /> Duplicate</DropdownMenuItem>
                         <DropdownMenuItem onClick={() => openAssignDialog(lab)}><UserPlus className="h-3.5 w-3.5 mr-2" /> Assign Users</DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => {
+                          setBindingLab({ id: lab.id, name: lab.name, provider: lab.provider, provider_account_id: lab.provider_account_id });
+                          setBindingOpen(true);
+                        }}><Link2 className="h-3.5 w-3.5 mr-2" /> Provider Binding</DropdownMenuItem>
                         <DropdownMenuItem onClick={() => confirmDelete(lab)} className="text-destructive focus:text-destructive"><Trash2 className="h-3.5 w-3.5 mr-2" /> Delete</DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -672,6 +681,13 @@ export default function LabManagement() {
             ))}
           </div>
         )}
+
+        <VmBindingDialog
+          open={bindingOpen}
+          onOpenChange={(o) => { setBindingOpen(o); if (!o) setBindingLab(null); }}
+          lab={bindingLab}
+          accounts={providerAccounts}
+        />
 
         {/* Create/Edit Dialog */}
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
