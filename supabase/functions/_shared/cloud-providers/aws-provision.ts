@@ -8,7 +8,7 @@ import { selectAwsRegion, type RegionSelection } from "./aws-region-select.ts";
 import {
   awsCredentials, awsHourlyRate, AwsConfigError, buildLabTags, ensureAwsNetwork,
   instanceStatusEvents, resolveAwsImage, resolveAwsRuntime,
-  resolveInstanceType, runLabInstance, listSubnets, type AwsRuntime,
+  resolveInstanceType, runLabInstance, listSubnets, type AwsRuntime, type AwsInstance,
 } from "./aws-runtime.ts";
 import {
   gatewaySourceCidrs, healLabNetwork, labPortRules, validateLabNetwork,
