@@ -783,6 +783,69 @@ export type Database = {
           },
         ]
       }
+      lab_template_bindings: {
+        Row: {
+          blockers: Json
+          config: Json
+          created_at: string
+          created_by: string | null
+          id: string
+          lab_template_id: string
+          last_checked_at: string | null
+          provider: string
+          provider_account_id: string | null
+          status: string
+          updated_at: string
+          updated_by: string | null
+          warnings: Json
+        }
+        Insert: {
+          blockers?: Json
+          config?: Json
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          lab_template_id: string
+          last_checked_at?: string | null
+          provider: string
+          provider_account_id?: string | null
+          status?: string
+          updated_at?: string
+          updated_by?: string | null
+          warnings?: Json
+        }
+        Update: {
+          blockers?: Json
+          config?: Json
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          lab_template_id?: string
+          last_checked_at?: string | null
+          provider?: string
+          provider_account_id?: string | null
+          status?: string
+          updated_at?: string
+          updated_by?: string | null
+          warnings?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lab_template_bindings_lab_template_id_fkey"
+            columns: ["lab_template_id"]
+            isOneToOne: false
+            referencedRelation: "lab_templates"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "lab_template_bindings_provider_account_id_fkey"
+            columns: ["provider_account_id"]
+            isOneToOne: false
+            referencedRelation: "cloud_provider_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       lab_templates: {
         Row: {
           clipboard_enabled: boolean
