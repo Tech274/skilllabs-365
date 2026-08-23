@@ -396,7 +396,7 @@ Deno.serve(async (req) => {
         provider: tpl.provider,
         estimatedCost: Number(tpl.credit_limit ?? 0),
         actorId: userId,
-        actorEmail: auth.user?.email ?? null,
+        actorEmail: auth.email ?? null,
         entityType: "access_template",
         entityId: template_id,
         entityLabel: tpl.name ?? null,
