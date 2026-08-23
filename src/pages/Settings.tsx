@@ -12,6 +12,11 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  BUDGET_POLICY_KEY, DEFAULT_BUDGET_POLICY, normalizeBudgetPolicy, validateBudgetPolicy,
+  type BudgetPolicy, type CloudProviderKey,
+} from "@/lib/budget-policy";
+
 
 export default function Settings() {
   const [idleTimeout, setIdleTimeout] = useState(20);
