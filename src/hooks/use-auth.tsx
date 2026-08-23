@@ -33,14 +33,20 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [session, setSession] = useState<Session | null>(null);
   const [role, setRole] = useState<AppRole | null>(null);
   const [loading, setLoading] = useState(true);
+  // Role resolution is tracked separately so route guards never render
+  // protected content while the role is still unknown.
+  const [roleLoading, setRoleLoading] = useState(true);
 
   const fetchRole = async (userId: string) => {
+    setRoleLoading(true);
     const { data } = await supabase
       .from("user_roles")
       .select("role")
       .eq("user_id", userId)
       .maybeSingle();
+    // No role row => least privilege, but only once the lookup has completed.
     setRole((data?.role as AppRole) ?? "student");
+    setRoleLoading(false);
   };
 
   useEffect(() => {
@@ -48,9 +54,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       (_event, session) => {
         setSession(session);
         if (session?.user) {
+          setRoleLoading(true);
           setTimeout(() => fetchRole(session.user.id), 0);
         } else {
           setRole(null);
+          setRoleLoading(false);
           setLoading(false);
         }
       }
@@ -61,6 +69,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (session?.user) {
         fetchRole(session.user.id).then(() => setLoading(false));
       } else {
+        setRoleLoading(false);
         setLoading(false);
       }
     });
@@ -77,6 +86,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       session,
       user: session?.user ?? null,
       loading,
+      roleLoading: Boolean(session) && roleLoading,
       role,
       isAdmin: role === "admin",
       isInstructor: role === "instructor",
