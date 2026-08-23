@@ -57,3 +57,20 @@ describe("binding wizard policy generation", () => {
     expect(wizardFor("oci")).toBeNull();
   });
 });
+
+describe("platform identity substitution", () => {
+  it("substitutes the real platform service account into the GCP policy", () => {
+    const doc = JSON.parse(
+      wizardFor("gcp")!.policy(
+        { project_id: "p1", lab_service_account: "lab@p1.iam.gserviceaccount.com" },
+        { platformServiceAccount: "gov@p1.iam.gserviceaccount.com" },
+      ),
+    );
+    expect(doc.bindings[0].members).toEqual(["serviceAccount:gov@p1.iam.gserviceaccount.com"]);
+  });
+
+  it("falls back to a placeholder when the identity is unknown", () => {
+    const doc = JSON.parse(wizardFor("gcp")!.policy({ project_id: "p1" }));
+    expect(doc.bindings[0].members[0]).toContain("<PLATFORM_SERVICE_ACCOUNT>");
+  });
+});
