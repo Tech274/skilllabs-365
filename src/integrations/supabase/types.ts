@@ -14,6 +14,48 @@ export type Database = {
   }
   public: {
     Tables: {
+      access_requests: {
+        Row: {
+          created_at: string
+          id: string
+          reason: string | null
+          requester_id: string
+          resource_id: string
+          resource_type: string
+          review_note: string | null
+          reviewed_at: string | null
+          reviewer_id: string | null
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          reason?: string | null
+          requester_id: string
+          resource_id: string
+          resource_type: string
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewer_id?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          reason?: string | null
+          requester_id?: string
+          resource_id?: string
+          resource_type?: string
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewer_id?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       access_rules: {
         Row: {
           active: boolean
@@ -1620,6 +1662,7 @@ export type Database = {
           azure_object_id_present: boolean
           created_at: string
           detail: Json
+          gcp_principal_email_present: boolean
           id: string
           provider: string | null
           template_id: string
@@ -1636,6 +1679,7 @@ export type Database = {
           azure_object_id_present?: boolean
           created_at?: string
           detail?: Json
+          gcp_principal_email_present?: boolean
           id?: string
           provider?: string | null
           template_id: string
@@ -1652,6 +1696,7 @@ export type Database = {
           azure_object_id_present?: boolean
           created_at?: string
           detail?: Json
+          gcp_principal_email_present?: boolean
           id?: string
           provider?: string | null
           template_id?: string
@@ -1979,6 +2024,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      can_review_access_request: {
+        Args: { _resource_id: string; _resource_type: string; _user_id: string }
+        Returns: boolean
+      }
       has_asset_access: {
         Args: { _asset_id: string; _asset_type: string; _user_id: string }
         Returns: boolean
