@@ -436,10 +436,20 @@ export default function AccessTemplateDetail() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="flex items-center justify-between">
-                <Label className="text-[11px] text-muted-foreground">Self-enroll</Label>
-                <Switch checked={tpl.self_enroll} onCheckedChange={(v) => toggleField("self_enroll", v)} />
+              <div className="rounded-lg border border-border/60 bg-muted/20 p-2 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <Label className="text-[11px] text-muted-foreground">
+                    Self-enroll <span className="text-warning">(open access)</span>
+                  </Label>
+                  <Switch checked={tpl.self_enroll} onCheckedChange={(v) => toggleField("self_enroll", v)} />
+                </div>
+                <p className={`text-[10px] leading-snug ${tpl.self_enroll ? "text-destructive" : "text-muted-foreground"}`}>
+                  {tpl.self_enroll
+                    ? "On: once published, every signed-in user can see and launch this template without an assignment."
+                    : "Off (recommended): only explicitly assigned users can see and launch this template."}
+                </p>
               </div>
+
               <div className="flex items-center justify-between">
                 <Label className="text-[11px] text-muted-foreground">Refresh allowed</Label>
                 <Switch checked={tpl.refresh_allowed} onCheckedChange={(v) => toggleField("refresh_allowed", v)} />
