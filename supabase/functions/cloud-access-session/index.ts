@@ -147,6 +147,93 @@ Deno.serve(async (req) => {
       return jsonResponse({ preview });
     }
 
+    // ------------------------------------------------- GCP impersonation ops
+    // Admin-facing helpers for the binding wizard: reveal the governing service
+    // account, verify roles/iam.serviceAccountTokenCreator before impersonation
+    // is enabled, and run a live (token-minting) impersonation test.
+    if (action === "gcp_identity" || action === "gcp_verify_impersonation" || action === "gcp_impersonation_test" || action === "gcp_record_binding_change") {
+      const { data: isAdmin } = await supabase.rpc("is_platform_admin", { _user_id: userId });
+      if (!isAdmin) return errorResponse("Forbidden", 403);
+
+      const templateId = body.template_id ? String(body.template_id) : null;
+      let accountId: string | null = body.account_id ? String(body.account_id) : null;
+      let templateName: string | null = null;
+      let templateConfig: Record<string, unknown> = {};
+      if (templateId) {
+        const { data: tpl } = await supabase
+          .from("access_templates").select("name, provider_account_id, provider_config").eq("id", templateId).maybeSingle();
+        if (tpl) {
+          accountId = accountId ?? tpl.provider_account_id ?? null;
+          templateName = tpl.name ?? null;
+          templateConfig = (tpl.provider_config ?? {}) as Record<string, unknown>;
+        }
+      }
+
+      if (action === "gcp_record_binding_change") {
+        await recordAudit(admin, {
+          actorId: userId,
+          action: "gcp.impersonation.updated",
+          entityType: "access_template",
+          entityId: templateId,
+          entityLabel: templateName,
+          outcome: "success",
+          changes: diffRecords(
+            (body.before ?? {}) as Record<string, unknown>,
+            (body.after ?? {}) as Record<string, unknown>,
+          ),
+          message: "GCP impersonation binding updated from the binding wizard.",
+        });
+        return jsonResponse({ recorded: true });
+      }
+
+      const account = await resolveAccount(admin, "gcp", accountId);
+      if (!account?.credentials) {
+        return errorResponse(
+          "No GCP resource provider credentials are configured. Add a GCP account with a Service Account JSON under Admin → Resource Providers.",
+          400,
+        );
+      }
+      const projectHint =
+        (body.project_id ? String(body.project_id) : null) ??
+        (templateConfig.project_id as string | undefined) ??
+        ((account.config ?? {}).project_id as string | undefined) ?? null;
+
+      if (action === "gcp_identity") {
+        const identity = platformIdentity(account.credentials);
+        return jsonResponse({ identity, account_id: account.id ?? null, project_id: projectHint });
+      }
+
+      const labSa = String(
+        body.lab_service_account ?? templateConfig.lab_service_account ?? "",
+      ).trim();
+      if (!labSa) return errorResponse("lab_service_account required", 400);
+
+      const result = action === "gcp_impersonation_test"
+        ? await testImpersonation(account.credentials, labSa, undefined, projectHint)
+        : await verifyImpersonationBinding(account.credentials, labSa, projectHint);
+
+      await recordAudit(admin, {
+        actorId: userId,
+        action: action === "gcp_impersonation_test" ? "gcp.impersonation.test" : "gcp.impersonation.verify",
+        entityType: "access_template",
+        entityId: templateId,
+        entityLabel: templateName,
+        outcome: result.ok ? "success" : "failed",
+        changes: {
+          platform_service_account: result.platform_service_account,
+          lab_service_account: result.lab_service_account,
+          granted_permissions: result.granted_permissions,
+          missing_permissions: result.missing_permissions,
+          project_id: projectHint,
+          ...(("token_minted" in result) ? { token_minted: (result as { token_minted: boolean }).token_minted } : {}),
+        },
+        message: result.message,
+      });
+
+      return jsonResponse({ result });
+    }
+
+
     // -------------------------------------------------------------- readiness
     // Learner-facing: can this template actually mint credentials right now?
     // Returns only field names + plain-language reasons, never any secret.
