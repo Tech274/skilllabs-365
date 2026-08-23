@@ -546,7 +546,43 @@ export default function UserManagement() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        {/* Cloud identity dialog */}
+        <Dialog open={!!identityUser} onOpenChange={(o) => { if (!o) { setIdentityUser(null); setAzureObjectId(''); } }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2"><KeyRound className="h-4 w-4 text-primary" /> Cloud Identity</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4">
+              <div className="rounded-lg border border-border bg-muted/20 p-3">
+                <p className="text-sm font-medium text-foreground">{identityUser?.display_name || identityUser?.email}</p>
+                <p className="text-xs text-muted-foreground">{identityUser?.email}</p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="azure-object-id">Azure Object ID</Label>
+                <Input
+                  id="azure-object-id"
+                  value={azureObjectId}
+                  onChange={(e) => setAzureObjectId(e.target.value)}
+                  placeholder="00000000-0000-0000-0000-000000000000"
+                  className="font-mono text-xs"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Required for Azure Cloud Access because the platform creates a temporary RBAC assignment for this Entra ID user.
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-muted/10 p-3 text-xs text-muted-foreground">
+                AWS access does not require a per-user object ID. Assign the user to an AWS access template from Cloud Access Catalogue.
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => { setIdentityUser(null); setAzureObjectId(''); }}>Cancel</Button>
+              <Button onClick={saveCloudIdentity} disabled={savingIdentity}>Save Identity</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </div>
+
     </DashboardLayout>
   );
 }
