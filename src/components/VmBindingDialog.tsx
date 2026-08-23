@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
@@ -88,17 +89,24 @@ export function VmBindingDialog({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [autoRecheck, setAutoRecheck] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
 
-  const load = useCallback(async () => {
+  /**
+   * `evaluate` is the silent read used on open and while polling; `recheck` is
+   * the explicit admin action, which also writes an audit entry.
+   */
+  const load = useCallback(async (mode: "evaluate" | "recheck" = "evaluate", quiet = false) => {
     if (!lab) return;
-    setLoading(true);
+    if (quiet) setRechecking(true); else setLoading(true);
     setError(null);
     const { data, error: fnError } = await supabase.functions.invoke("vm-template-readiness", {
-      body: { action: "evaluate", lab_template_id: lab.id },
+      body: { action: mode, lab_template_id: lab.id },
     });
     if (fnError) {
       setError(await readFunctionError(fnError, data));
       setLoading(false);
+      setRechecking(false);
       return;
     }
     const result = data as ReadinessResult;
@@ -111,11 +119,20 @@ export function VmBindingDialog({
     }
     setConfig(next);
     setLoading(false);
+    setRechecking(false);
   }, [lab, provider]);
 
   useEffect(() => {
-    if (open) void load();
+    if (open) void load("evaluate");
   }, [open, load]);
+
+  // Automatic re-check: poll every 20s while the dialog is open and the binding
+  // is still blocked, so an admin fixing cloud-side config sees it clear here.
+  useEffect(() => {
+    if (!open || !autoRecheck) return;
+    const timer = setInterval(() => { void load("evaluate", true); }, 20_000);
+    return () => clearInterval(timer);
+  }, [open, autoRecheck, load]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, typeof fields>();
@@ -255,9 +272,21 @@ export function VmBindingDialog({
                       ? <AlertTriangle className="h-4 w-4 text-warning" />
                       : <ShieldAlert className="h-4 w-4 text-destructive" />}
                   <span className="text-sm font-medium text-foreground">{summary.label}</span>
-                  <Button variant="ghost" size="sm" className="ml-auto gap-2" onClick={() => void load()}>
-                    <RefreshCw className="h-3.5 w-3.5" /> Re-check
-                  </Button>
+                  <div className="ml-auto flex items-center gap-3">
+                    <Label htmlFor="auto-recheck" className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                      <Switch id="auto-recheck" checked={autoRecheck} onCheckedChange={setAutoRecheck} />
+                      Auto re-check
+                    </Label>
+                    <Button
+                      variant="ghost" size="sm" className="gap-2"
+                      disabled={rechecking}
+                      onClick={() => void load("recheck", true)}
+                    >
+                      {rechecking
+                        ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        : <RefreshCw className="h-3.5 w-3.5" />} Re-check
+                    </Button>
+                  </div>
                 </div>
                 <p className="text-xs text-muted-foreground">{summary.description}</p>
                 {readiness?.last_checked_at && (

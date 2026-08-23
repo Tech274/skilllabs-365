@@ -594,7 +594,14 @@ Deno.serve(async (req) => {
     if (budgetBlock) {
       await trace.failed(SOURCE, "budget-policy", budgetBlock.message, { limit: budgetBlock.limit });
       return new Response(
-        JSON.stringify({ error: budgetBlock.message, code: "BUDGET_BLOCKED", limit: budgetBlock.limit }),
+        JSON.stringify({
+          error: budgetBlock.message,
+          code: "BUDGET_BLOCKED",
+          limit: budgetBlock.limit,
+          used_percent: budgetBlock.usedPercent,
+          remaining: budgetBlock.remaining,
+          blockers: budgetBlock.blockers,
+        }),
         { status: 402, headers: traceHeaders },
       );
     }

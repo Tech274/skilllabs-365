@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_PLATFORM_AUDIT_COLUMNS, actorOf, filterPlatformAuditRows,
-  providerOf, toPlatformAuditCsv, type PlatformAuditRow,
+  mergeAuditTimelines, providerOf, provisioningEventToAuditRow, reconcileTrailToAuditRow,
+  sourceOf, toPlatformAuditCsv, type PlatformAuditRow,
 } from "@/lib/platform-audit";
 
 const row = (over: Partial<PlatformAuditRow> = {}): PlatformAuditRow => ({
@@ -59,5 +60,41 @@ describe("platform audit", () => {
   it("uses a sensible default column set", () => {
     expect(DEFAULT_PLATFORM_AUDIT_COLUMNS).toContain("provider");
     expect(DEFAULT_PLATFORM_AUDIT_COLUMNS).not.toContain("changes");
+  });
+});
+
+describe("unified audit timeline", () => {
+  it("normalizes provisioning events", () => {
+    const r = provisioningEventToAuditRow({
+      id: "p1", created_at: "2026-01-10T11:00:00.000Z", user_id: "u9",
+      source: "provision-lab", step: "vm-create", status: "failed",
+      message: "Quota exceeded", correlation_id: "prv_1", vm_id: "vm1",
+      detail: { lab: "AZ-104", owner: "s@x.io", provider: "azure" },
+    });
+    expect(r.source).toBe("provisioning");
+    expect(r.action).toBe("provisioning.provision-lab.vm-create");
+    expect(r.outcome).toBe("failed");
+    expect(providerOf(r)).toBe("azure");
+  });
+
+  it("normalizes reconcile trail rows", () => {
+    const r = reconcileTrailToAuditRow({
+      id: "r1", created_at: "2026-01-10T09:00:00.000Z", provider: "aws", step: "stop",
+      outcome: "success", attempt: 2, max_attempts: 3, from_state: "running", to_state: "stopped",
+      vm_id: "vm2", entity_label: "Linux lab",
+    });
+    expect(r.source).toBe("reconcile");
+    expect(r.actor_type).toBe("watchdog");
+    expect(r.message).toContain("running → stopped");
+  });
+
+  it("merges sources newest first and filters by source", () => {
+    const merged = mergeAuditTimelines(
+      [row({ id: "g1", created_at: "2026-01-10T08:00:00.000Z" })],
+      [row({ id: "p1", source: "provisioning", created_at: "2026-01-10T12:00:00.000Z" })],
+    );
+    expect(merged.map((m) => m.id)).toEqual(["p1", "g1"]);
+    expect(filterPlatformAuditRows(merged, { source: "provisioning" })).toHaveLength(1);
+    expect(sourceOf(merged[1])).toBe("governance");
   });
 });

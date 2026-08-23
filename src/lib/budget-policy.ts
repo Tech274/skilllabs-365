@@ -75,6 +75,18 @@ export interface BudgetSpend {
 
 export type BudgetDecisionLevel = "allow" | "warn" | "block";
 
+/** One breached (or nearly breached) limit, rendered as a user-facing blocker. */
+export interface BudgetBlocker {
+  limit: string;
+  label: string;
+  level: Exclude<BudgetDecisionLevel, "allow">;
+  cap: number;
+  used: number;
+  usedPercent: number;
+  remaining: number;
+  message: string;
+}
+
 export interface BudgetDecision {
   level: BudgetDecisionLevel;
   /** Which limit triggered the decision, e.g. "global_monthly_cap" or "provider_cap:aws". */
@@ -82,20 +94,57 @@ export interface BudgetDecision {
   /** Percent of the triggering limit already consumed (0 when allowed by default). */
   usedPercent: number;
   message: string;
+  /** Every breached limit, strictest first — surfaced to the user verbatim. */
+  blockers: BudgetBlocker[];
+  /** Headroom left on the triggering limit, in USD (null when nothing triggered). */
+  remaining: number | null;
+  /** Misconfiguration found during preflight; the policy was clamped before use. */
+  policyErrors: string[];
 }
 
-const allowed: BudgetDecision = { level: "allow", limit: null, usedPercent: 0, message: "Within budget." };
+const allowed: BudgetDecision = {
+  level: "allow", limit: null, usedPercent: 0, message: "Within budget.",
+  blockers: [], remaining: null, policyErrors: [],
+};
+
+/**
+ * Preflight: clamp an unusable policy into a safe one so a misconfiguration can
+ * never silently disable (or wildly over-apply) enforcement.
+ */
+export function clampBudgetPolicy(policy: BudgetPolicy): { policy: BudgetPolicy; errors: string[] } {
+  const errors = validateBudgetPolicy(policy);
+  if (errors.length === 0) return { policy, errors };
+  const clamp = (n: number, fallback: number) => (Number.isFinite(n) && n > 0 ? n : fallback);
+  const warn = Math.min(Math.max(policy.warn_at_percent, 0), 200);
+  const daily = clamp(policy.global_daily_cap, DEFAULT_BUDGET_POLICY.global_daily_cap);
+  return {
+    errors,
+    policy: {
+      ...policy,
+      warn_at_percent: warn,
+      block_at_percent: Math.min(Math.max(policy.block_at_percent, warn), 200),
+      global_daily_cap: daily,
+      global_monthly_cap: Math.max(clamp(policy.global_monthly_cap, DEFAULT_BUDGET_POLICY.global_monthly_cap), daily),
+      provider_caps: {
+        aws: Math.max(policy.provider_caps.aws, 0),
+        azure: Math.max(policy.provider_caps.azure, 0),
+        gcp: Math.max(policy.provider_caps.gcp, 0),
+      },
+    },
+  };
+}
 
 /**
  * Deterministic allow / warn / block verdict for a new paid launch.
  * The strictest breached limit wins.
  */
 export function evaluateBudget(
-  policy: BudgetPolicy,
+  rawPolicy: BudgetPolicy,
   spend: BudgetSpend,
   opts: { provider?: CloudProviderKey | string | null; estimatedCost?: number } = {},
 ): BudgetDecision {
-  if (!policy.enabled) return allowed;
+  if (!rawPolicy.enabled) return allowed;
+  const { policy, errors: policyErrors } = clampBudgetPolicy(rawPolicy);
 
   const add = Math.max(0, opts.estimatedCost ?? 0);
   const provider = (opts.provider ?? "") as CloudProviderKey;
@@ -112,7 +161,7 @@ export function evaluateBudget(
     });
   }
 
-  let worst: BudgetDecision = allowed;
+  const blockers: BudgetBlocker[] = [];
   for (const c of checks) {
     if (c.cap <= 0) continue;
     const pct = (c.used / c.cap) * 100;
@@ -122,15 +171,31 @@ export function evaluateBudget(
         ? "warn"
         : "allow";
     if (level === "allow") continue;
-    const decision: BudgetDecision = {
-      level,
+    blockers.push({
       limit: c.limit,
+      label: c.label,
+      level,
+      cap: c.cap,
+      used: Math.round(c.used * 100) / 100,
       usedPercent: Math.round(pct * 10) / 10,
+      remaining: Math.round(Math.max(0, c.cap - c.used) * 100) / 100,
       message: level === "block"
         ? `Launch blocked: the ${c.label} of $${c.cap} is exhausted (estimated $${c.used.toFixed(2)} used, ${Math.round(pct)}%). Ask an administrator to raise the cap or wait for the next period.`
         : `Heads up: ${Math.round(pct)}% of the ${c.label} ($${c.cap}) is already used.`,
-    };
-    if (worst.level !== "block" && (level === "block" || worst.level === "allow")) worst = decision;
+    });
   }
-  return worst;
+
+  blockers.sort((a, b) =>
+    (a.level === b.level ? b.usedPercent - a.usedPercent : a.level === "block" ? -1 : 1));
+  const worst = blockers[0];
+  if (!worst) return { ...allowed, policyErrors };
+  return {
+    level: worst.level,
+    limit: worst.limit,
+    usedPercent: worst.usedPercent,
+    message: worst.message,
+    blockers,
+    remaining: worst.remaining,
+    policyErrors,
+  };
 }
