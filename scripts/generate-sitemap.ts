@@ -31,6 +31,7 @@ const entries: SitemapEntry[] = [
   { path: "/student", changefreq: "weekly", priority: "0.9" },
   { path: "/instructor", changefreq: "weekly", priority: "0.9" },
   { path: "/cloud-access", changefreq: "weekly", priority: "0.9" },
+  { path: "/applications", changefreq: "weekly", priority: "0.9" },
   { path: "/sessions", changefreq: "weekly", priority: "0.8" },
 
   // Internal / admin-only routes (excluded from crawling via robots.txt)
@@ -56,6 +57,7 @@ const entries: SitemapEntry[] = [
   { path: "/admin/audit-log", changefreq: "daily", priority: "0.3", group: "internal" },
   { path: "/admin/session-lifecycle", changefreq: "daily", priority: "0.3", group: "internal" },
   { path: "/admin/provisioning-retries", changefreq: "daily", priority: "0.3", group: "internal" },
+  { path: "/admin/applications", changefreq: "weekly", priority: "0.3", group: "internal" },
 ];
 
 function renderUrlset(chunk: SitemapEntry[]) {
