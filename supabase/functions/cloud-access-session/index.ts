@@ -181,7 +181,7 @@ Deno.serve(async (req) => {
         action: "gcp.impersonation.bulk_verify",
         entityType: "cloud_provider_account",
         entityId: account.id ?? null,
-        entityLabel: account.name ?? "GCP provider",
+        entityLabel: account.display_name ?? "GCP provider",
         outcome: report.failed === 0 ? "success" : "failed",
         changes: {
           checked: report.rows.length,
