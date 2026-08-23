@@ -287,3 +287,184 @@ export async function revokeSession(ref: string | null, credentials?: Record<str
     console.warn("gcp revoke failed:", e);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Admin-facing impersonation diagnostics
+// ---------------------------------------------------------------------------
+
+export interface PlatformIdentity {
+  client_email: string;
+  project_id: string | null;
+}
+
+/** The governing ("platform") service account identity taken from the stored key. */
+export function platformIdentity(credentials?: Record<string, string> | null): PlatformIdentity {
+  const sa = parseServiceAccount(credentials);
+  return { client_email: sa.client_email, project_id: sa.project_id ?? null };
+}
+
+export interface ImpersonationCheck {
+  ok: boolean;
+  platform_service_account: string;
+  lab_service_account: string;
+  /** roles/iam.serviceAccountTokenCreator permissions actually held. */
+  granted_permissions: string[];
+  missing_permissions: string[];
+  service_account?: {
+    display_name?: string | null;
+    unique_id?: string | null;
+    disabled?: boolean | null;
+    project_id?: string | null;
+  };
+  message: string;
+  remediation?: string;
+}
+
+const TOKEN_CREATOR_PERMISSIONS = [
+  "iam.serviceAccounts.getAccessToken",
+  "iam.serviceAccounts.implicitDelegation",
+  "iam.serviceAccounts.signBlob",
+];
+
+function grantHint(platform: string, labSa: string, projectId?: string | null): string {
+  return (
+    `gcloud iam service-accounts add-iam-policy-binding ${labSa}` +
+    (projectId ? ` \\\n  --project=${projectId}` : "") +
+    ` \\\n  --member="serviceAccount:${platform}"` +
+    ` \\\n  --role="roles/iam.serviceAccountTokenCreator"`
+  );
+}
+
+/**
+ * Verify that the platform service account actually holds
+ * roles/iam.serviceAccountTokenCreator on the lab service account, *before*
+ * impersonation is enabled in the admin UI. Read-only: uses testIamPermissions.
+ */
+export async function verifyImpersonationBinding(
+  credentials: Record<string, string> | null | undefined,
+  labServiceAccount: string,
+  projectHint?: string | null,
+): Promise<ImpersonationCheck> {
+  const sa = parseServiceAccount(credentials);
+  const labSa = labServiceAccount.trim();
+  const base: ImpersonationCheck = {
+    ok: false,
+    platform_service_account: sa.client_email,
+    lab_service_account: labSa,
+    granted_permissions: [],
+    missing_permissions: TOKEN_CREATOR_PERMISSIONS,
+    message: "",
+  };
+  if (!labSa) {
+    return { ...base, message: "No lab service account configured — nothing to impersonate." };
+  }
+  const token = await getServiceAccountToken(sa, DEFAULT_SCOPES);
+  const resource = `projects/-/serviceAccounts/${encodeURIComponent(labSa)}`;
+
+  // 1. Does the platform SA have the token-creator permissions on the lab SA?
+  const permRes = await fetch(`https://iam.googleapis.com/v1/${resource}:testIamPermissions`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ permissions: TOKEN_CREATOR_PERMISSIONS }),
+  });
+  const permTxt = await permRes.text();
+  if (!permRes.ok) {
+    const notFound = permRes.status === 404;
+    return {
+      ...base,
+      message: notFound
+        ? `Lab service account ${labSa} was not found (or the platform service account cannot see it).`
+        : `Permission check failed (${permRes.status}): ${permTxt.slice(0, 240)}`,
+      remediation: grantHint(sa.client_email, labSa, projectHint ?? sa.project_id),
+    };
+  }
+  const granted: string[] = JSON.parse(permTxt || "{}").permissions ?? [];
+  const missing = TOKEN_CREATOR_PERMISSIONS.filter((p) => !granted.includes(p));
+
+  // 2. Fetch descriptive details for the report (best effort).
+  let details: ImpersonationCheck["service_account"];
+  try {
+    const saRes = await fetch(`https://iam.googleapis.com/v1/${resource}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    if (saRes.ok) {
+      const j = await saRes.json();
+      details = {
+        display_name: j.displayName ?? null,
+        unique_id: j.uniqueId ?? null,
+        disabled: j.disabled ?? false,
+        project_id: j.projectId ?? null,
+      };
+    }
+  } catch { /* non-fatal */ }
+
+  const hasTokenCreation = granted.includes("iam.serviceAccounts.getAccessToken");
+  return {
+    ok: hasTokenCreation && !details?.disabled,
+    platform_service_account: sa.client_email,
+    lab_service_account: labSa,
+    granted_permissions: granted,
+    missing_permissions: missing,
+    service_account: details,
+    message: details?.disabled
+      ? `${labSa} exists but is disabled — enable it before using impersonation.`
+      : hasTokenCreation
+      ? `${sa.client_email} can impersonate ${labSa}.`
+      : `${sa.client_email} is missing roles/iam.serviceAccountTokenCreator on ${labSa}.`,
+    remediation: hasTokenCreation && !details?.disabled
+      ? undefined
+      : grantHint(sa.client_email, labSa, projectHint ?? details?.project_id ?? sa.project_id),
+  };
+}
+
+export interface ImpersonationTestResult extends ImpersonationCheck {
+  token_minted: boolean;
+  token_expires_at?: string | null;
+  scopes: string[];
+  duration_ms: number;
+}
+
+/**
+ * Live impersonation test: actually mints (and immediately discards) a
+ * short-lived access token for the lab service account. The token itself is
+ * never returned to the browser.
+ */
+export async function testImpersonation(
+  credentials: Record<string, string> | null | undefined,
+  labServiceAccount: string,
+  scopes: string[] = DEFAULT_SCOPES,
+  projectHint?: string | null,
+): Promise<ImpersonationTestResult> {
+  const started = Date.now();
+  const check = await verifyImpersonationBinding(credentials, labServiceAccount, projectHint);
+  const sa = parseServiceAccount(credentials);
+  const labSa = labServiceAccount.trim();
+  if (!labSa) {
+    return { ...check, token_minted: false, scopes, duration_ms: Date.now() - started };
+  }
+  try {
+    const govToken = await getServiceAccountToken(sa, DEFAULT_SCOPES);
+    const minted = await generateImpersonatedToken(govToken, labSa, scopes, 900);
+    return {
+      ...check,
+      ok: true,
+      token_minted: true,
+      token_expires_at: minted.expireTime ?? null,
+      scopes,
+      duration_ms: Date.now() - started,
+      message: `Impersonation succeeded: minted a short-lived token for ${labSa}.`,
+      remediation: undefined,
+    };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return {
+      ...check,
+      ok: false,
+      token_minted: false,
+      scopes,
+      duration_ms: Date.now() - started,
+      message: msg.slice(0, 400),
+      remediation: check.remediation ?? grantHint(sa.client_email, labSa, projectHint ?? sa.project_id),
+    };
+  }
+}
