@@ -7,6 +7,7 @@ import { corsHeadersFor, requireAdmin, errorResponse, jsonResponse } from "../_s
 import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
 import { evaluateTemplateReadiness, resolveReadinessBlock } from "../_shared/template-readiness.ts";
 import { recordAudit, diffRecords } from "../_shared/admin-audit.ts";
+import { broadcastReadinessChange, invalidateTemplate } from "../_shared/readiness-cache.ts";
 
 Deno.serve(async (req) => {
   const cors = corsHeadersFor(req);
@@ -50,6 +51,12 @@ Deno.serve(async (req) => {
         note: body.note ? String(body.note).slice(0, 500) : null,
       });
       if (!readiness) return errorResponse("Template not found", 404);
+      invalidateTemplate(templateId);
+      await broadcastReadinessChange(templateId, {
+        reason: "resolve",
+        ready: readiness.ready,
+        blockers: readiness.blockers,
+      });
       return jsonResponse({ readiness, notified, resolved: readiness.ready });
     }
 
@@ -98,7 +105,37 @@ Deno.serve(async (req) => {
         },
         message: `Updated ${tpl?.provider ?? "cloud"} access binding fields: ${Object.keys(changes).join(", ")}`,
       });
+      // Push the new state to every learner page watching this template so the
+      // checklist resolves instantly instead of after the next poll.
+      invalidateTemplate(templateId);
+      await broadcastReadinessChange(templateId, {
+        reason: "binding_updated",
+        ready: readiness?.ready ?? false,
+        blockers: readiness?.blockers ?? [],
+        fields: Object.keys(changes),
+      });
       return jsonResponse({ recorded: true, fields: Object.keys(changes), readiness });
+    }
+
+    if (action === "binding_timeline") {
+      // How the binding fields (and the resulting blockers) changed over time,
+      // per template — powers the admin readiness timeline view.
+      const limit = Math.min(Number(body.limit) || 500, 1000);
+      let query = admin
+        .from("admin_audit_logs")
+        .select("id, created_at, action, actor_id, actor_email, entity_id, entity_label, outcome, message, changes")
+        .in("action", [
+          "template.binding_updated",
+          "template.readiness_blocked",
+          "template.readiness_resolved",
+          "template.readiness_resolve_failed",
+        ])
+        .order("created_at", { ascending: false })
+        .limit(limit);
+      if (body.template_id) query = query.eq("entity_id", String(body.template_id));
+      const { data, error } = await query;
+      if (error) return errorResponse(error.message, 500);
+      return jsonResponse({ rows: data ?? [] });
     }
 
     return errorResponse(`Unknown action: ${action}`, 400);

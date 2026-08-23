@@ -8,6 +8,7 @@ import { corsHeadersFor, requireUser, errorResponse, jsonResponse } from "../_sh
 import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
 import { evaluateTemplateReadiness } from "../_shared/template-readiness.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
+import { cacheKey, consumeToken, getCached, setCached, READINESS_CACHE_TTL_MS } from "../_shared/readiness-cache.ts";
 
 Deno.serve(async (req) => {
   const cors = corsHeadersFor(req);
@@ -20,6 +21,31 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const templateId = String(body.template_id || "");
     if (!templateId) return errorResponse("template_id is required", 400);
+
+    // Ad-hoc polling guard (per learner + template, in-memory per isolate).
+    const key = cacheKey(auth.userId, templateId);
+    const verdict = consumeToken(key);
+    if (!verdict.allowed) {
+      const stale = getCached<Record<string, unknown>>(key);
+      if (stale) {
+        return new Response(JSON.stringify(stale), {
+          status: 200,
+          headers: { ...cors, "Content-Type": "application/json", "X-Readiness-Cache": "stale", "Retry-After": String(verdict.retryAfter) },
+        });
+      }
+      return new Response(JSON.stringify({ error: "Too many readiness checks. Please wait a moment." }), {
+        status: 429,
+        headers: { ...cors, "Content-Type": "application/json", "Retry-After": String(verdict.retryAfter) },
+      });
+    }
+
+    const cached = getCached<Record<string, unknown>>(key);
+    if (cached) {
+      return new Response(JSON.stringify(cached), {
+        status: 200,
+        headers: { ...cors, "Content-Type": "application/json", "X-Readiness-Cache": "hit" },
+      });
+    }
 
     const admin = serviceClient();
 
@@ -52,7 +78,7 @@ Deno.serve(async (req) => {
       }
     }
 
-    return jsonResponse({
+    const payload = {
       ready: blockers.length === 0,
       provider: readiness.provider,
       template_id: readiness.template_id,
@@ -60,7 +86,10 @@ Deno.serve(async (req) => {
       provider_account_linked: readiness.provider_account_linked,
       blockers,
       warnings: readiness.warnings,
-    });
+      cache_ttl_ms: READINESS_CACHE_TTL_MS,
+    };
+    setCached(key, payload);
+    return jsonResponse(payload);
   } catch (e) {
     console.error("template-readiness error:", e);
     return errorResponse(e instanceof Error ? e.message : "Readiness check failed", 500);
