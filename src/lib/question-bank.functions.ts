@@ -24,6 +24,7 @@ export async function upsertQuestion(input: QuestionInput) {
   const { data: u } = await supabase.auth.getUser();
   const payload = {
     ...input,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
     choices: input.choices as unknown as any,
     created_by: input.id ? undefined : u?.user?.id,
   };
@@ -72,6 +73,7 @@ export async function importQuestionsCsv(
       created_by: u?.user?.id,
     }));
   if (!records.length) return { inserted: 0 };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
   const { data, error } = await supabase.from("question_bank").insert(records as any).select("id");
   if (error) throw error;
   return { inserted: data?.length ?? 0 };

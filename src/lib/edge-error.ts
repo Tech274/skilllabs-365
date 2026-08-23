@@ -24,3 +24,10 @@ export async function edgeErrorMessage(error: unknown, fallback = "Unknown error
   }
   return error instanceof Error && error.message ? error.message : fallback;
 }
+
+/** Narrows an unknown `catch` value to a displayable message. */
+export function errorMessage(err: unknown, fallback = "Unknown error"): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === "string" && err.trim()) return err;
+  return fallback;
+}

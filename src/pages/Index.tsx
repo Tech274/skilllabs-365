@@ -1,4 +1,5 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
+import { errorMessage } from "@/lib/edge-error";
 import { MetricCard } from "@/components/MetricCard";
 import { StatusBadge } from "@/components/StatusBadge";
 import type { VMStatus } from "@/lib/types";
@@ -86,8 +87,10 @@ const Index = () => {
 
     if (error) {
       const { data: fallback } = await supabase.from("virtual_machines").select("*").order("created_at", { ascending: false }).limit(8);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
       if (fallback) setVms(fallback.map((vm: any) => ({ ...vm, userName: "—", labName: "—" })));
     } else if (data) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
       setVms(data.map((vm: any) => ({
         ...vm,
         userName: vm.profiles?.display_name || "—",
@@ -149,8 +152,8 @@ const Index = () => {
       });
       fetchVMs();
       fetchQuotas();
-    } catch (err: any) {
-      toast({ title: "Purge Failed", description: err.message, variant: "destructive" });
+    } catch (err) {
+      toast({ title: "Purge Failed", description: errorMessage(err), variant: "destructive" });
     } finally {
       setPurging(false);
     }

@@ -109,7 +109,7 @@ export function AwsNetworkPreflight({
   const [error, setError] = useState<string | null>(null);
 
   const run = useCallback(async (heal: boolean) => {
-    heal ? setHealing(true) : setLoading(true);
+    if (heal) setHealing(true); else setLoading(true);
     setError(null);
     const { data: res, error: err } = await supabase.functions.invoke("aws-lab-preflight", {
       body: { lab_template_id: labTemplateId, heal },
@@ -126,7 +126,7 @@ export function AwsNetworkPreflight({
         });
       }
     }
-    heal ? setHealing(false) : setLoading(false);
+    if (heal) setHealing(false); else setLoading(false);
   }, [labTemplateId]);
 
   const report = data?.report;

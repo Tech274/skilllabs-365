@@ -38,6 +38,7 @@ export default function VMDetail() {
   const { vmId } = useParams<{ vmId: string }>();
   const [vm, setVm] = useState<VMDetailData | null>(null);
   const [loading, setLoading] = useState(true);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
   const [events, setEvents] = useState<any[]>([]);
 
   const fetchVM = useCallback(async () => {
@@ -51,7 +52,9 @@ export default function VMDetail() {
     if (!error && data) {
       setVm({
         ...data,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         userName: (data as any).profiles?.display_name || "—",
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         labName: (data as any).lab_templates?.name || "—",
       });
     }

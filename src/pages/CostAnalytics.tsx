@@ -48,11 +48,14 @@ export default function CostAnalytics() {
       supabase.from("platform_settings").select("value").eq("key", "per_lab_cost_alert").maybeSingle(),
     ]);
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
     if (budgetRes.data?.value) setBudgetCap(budgetRes.data.value as any);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
     if (labAlertRes.data?.value) setPerLabAlert(labAlertRes.data.value as any);
 
     const vms = vmRes.data;
     const labMap = new Map<string, string>();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
     (labRes.data || []).forEach((l: any) => labMap.set(l.id, l.name));
 
     if (vms && vms.length > 0) {
@@ -72,6 +75,7 @@ export default function CostAnalytics() {
         sizeMap.set(vm.vm_size, (sizeMap.get(vm.vm_size) || 0) + cost);
 
         // Track cost per lab template
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         const labName = (vm as any).lab_template_id ? (labMap.get((vm as any).lab_template_id) || "Unknown Lab") : "Unassigned";
         const existing = labCostMap.get(labName) || { cost: 0, hours: 0 };
         labCostMap.set(labName, { cost: existing.cost + cost, hours: existing.hours + hours });

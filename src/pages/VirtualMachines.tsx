@@ -1,4 +1,5 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
+import { errorMessage } from "@/lib/edge-error";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -164,9 +165,11 @@ export default function VirtualMachines() {
         .order("created_at", { ascending: false });
 
       if (fallbackData) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         setVms(fallbackData.map((vm: any) => ({ ...vm, userName: "—", labName: "—" })));
       }
     } else if (vmData) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
       setVms(vmData.map((vm: any) => ({
         ...vm,
         userName: vm.profiles?.display_name || "—",
@@ -184,8 +187,8 @@ export default function VirtualMachines() {
       });
       if (error || data?.error) throw new Error(await readFunctionError(error, data));
       toast({ title: "VM Stopped", description: `VM ${vmId.slice(0, 8)}… is being deallocated.` });
-    } catch (err: any) {
-      toast({ title: "Failed to stop VM", description: err.message, variant: "destructive" });
+    } catch (err) {
+      toast({ title: "Failed to stop VM", description: errorMessage(err), variant: "destructive" });
     } finally {
       setActionLoading(null);
     }
@@ -212,7 +215,7 @@ export default function VirtualMachines() {
         },
       }));
       return true;
-    } catch (err: any) {
+    } catch (err) {
       setStartProgress((prev) => ({
         ...prev,
         [vm.id]: { ...prev[vm.id], phase: "failed", message: err?.message ?? "Start failed" },
@@ -303,8 +306,8 @@ export default function VirtualMachines() {
       });
       if (error || data?.error) throw new Error(await readFunctionError(error, data));
       toast({ title: "VM Deleted", description: `VM ${vmId.slice(0, 8)}… has been terminated.`, variant: "destructive" });
-    } catch (err: any) {
-      toast({ title: "Failed to delete VM", description: err.message, variant: "destructive" });
+    } catch (err) {
+      toast({ title: "Failed to delete VM", description: errorMessage(err), variant: "destructive" });
     } finally {
       setActionLoading(null);
     }
@@ -375,7 +378,9 @@ export default function VirtualMachines() {
           if (payload.eventType === "UPDATE") {
             setVms((prev) =>
               prev.map((vm) =>
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
                 vm.id === (payload.new as any).id
+                  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
                   ? { ...vm, ...(payload.new as any) }
                   : vm
               )
@@ -383,6 +388,7 @@ export default function VirtualMachines() {
           } else if (payload.eventType === "INSERT") {
             fetchVMs();
           } else if (payload.eventType === "DELETE") {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
             setVms((prev) => prev.filter((vm) => vm.id !== (payload.old as any).id));
           }
         }

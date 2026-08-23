@@ -48,6 +48,8 @@ import AdminWatchdogQueue from "./pages/AdminWatchdogQueue";
 import AdminSessionLifecycle from "./pages/AdminSessionLifecycle";
 import AdminProvisioningRetries from "./pages/AdminProvisioningRetries";
 import AdminProvisioningStatus from "./pages/AdminProvisioningStatus";
+import AdminPlatformAudit from "./pages/AdminPlatformAudit";
+import AccessRequests from "./pages/AccessRequests";
 
 
 const queryClient = new QueryClient();
@@ -96,6 +98,8 @@ const App = () => (
                 <Route path="/admin/audit-log" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminAuditLog /></RoleProtectedRoute>} />
                 <Route path="/admin/lab-assignment-audit" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminLabAssignmentAudit /></RoleProtectedRoute>} />
                 <Route path="/admin/session-lifecycle" element={<RoleProtectedRoute allowedRoles={["admin", "instructor"]}><AdminSessionLifecycle /></RoleProtectedRoute>} />
+                <Route path="/admin/access-requests" element={<RoleProtectedRoute allowedRoles={["admin", "instructor"]}><AccessRequests /></RoleProtectedRoute>} />
+                <Route path="/admin/platform-audit" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminPlatformAudit /></RoleProtectedRoute>} />
                 <Route path="/admin/provisioning-retries" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminProvisioningRetries /></RoleProtectedRoute>} />
                 <Route path="/cloud-access" element={<ProtectedRoute><UserCloudAccess /></ProtectedRoute>} />
                 <Route path="/cloud-access/:id" element={<ProtectedRoute><UserCloudAccess /></ProtectedRoute>} />

@@ -84,7 +84,7 @@ export function AiChatPanel({ context }: AiChatPanelProps) {
         try {
           const parsed = JSON.parse(errBody);
           if (parsed.error) errorMsg = parsed.error;
-        } catch {}
+        } catch { /* non-fatal: ignore malformed stream chunk */ }
         upsertAssistant(errorMsg);
         setIsStreaming(false);
         return;
@@ -139,7 +139,7 @@ export function AiChatPanel({ context }: AiChatPanelProps) {
             const parsed = JSON.parse(jsonStr);
             const content = parsed.choices?.[0]?.delta?.content as string | undefined;
             if (content) upsertAssistant(content);
-          } catch {}
+          } catch { /* non-fatal: ignore malformed stream chunk */ }
         }
       }
     } catch (err) {

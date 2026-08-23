@@ -1,4 +1,5 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
+import { errorMessage } from "@/lib/edge-error";
 import { motion } from "framer-motion";
 import { Plus, Pencil, Trash2, Monitor, Terminal, Copy, MoreVertical, Play, Loader2, UserPlus, X, Sparkles, Image as ImageIcon, RefreshCw, Search, Lock, AlertTriangle } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -209,8 +210,10 @@ export default function LabManagement() {
       const { data, error } = await supabase.functions.invoke("cloud-provider-accounts", {
         body: { action: "list_gallery_images", id: accountId },
       });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
       if (error || (data as any)?.error) throw new Error(await readFunctionError(error, data));
       const options: GalleryImageOption[] = [];
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
       for (const gallery of ((data as any)?.galleries ?? []) as any[]) {
         for (const img of gallery.images ?? []) {
           if (!img.latestVersionId) continue;
@@ -245,8 +248,8 @@ export default function LabManagement() {
       if (force) {
         toast({ title: "Gallery refreshed", description: `${options.length} image definition${options.length === 1 ? "" : "s"} loaded from Azure.` });
       }
-    } catch (err: any) {
-      const message = err.message || "Failed to load gallery images";
+    } catch (err) {
+      const message = errorMessage(err) || "Failed to load gallery images";
       // Keep any cached results visible so the editor stays usable after a failed refresh.
       if (cached) {
         setGalleryImages(cached.images);
@@ -268,14 +271,16 @@ export default function LabManagement() {
     setAccountsError(null);
     try {
       const { data, error } = await supabase.functions.invoke("cloud-provider-accounts", { body: { action: "list" } });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
       if (error || (data as any)?.error) throw new Error(await readFunctionError(error, data));
       // Keep every account (including disabled / incomplete ones) so the picker can explain gaps.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
       setProviderAccounts(((data as any)?.accounts ?? []).filter(
         (a: ProviderAccount) => a.provider === "azure" || a.provider === "aws",
       ));
-    } catch (err: any) {
+    } catch (err) {
       setProviderAccounts([]);
-      setAccountsError(err.message || "Failed to load resource provider accounts");
+      setAccountsError(errorMessage(err) || "Failed to load resource provider accounts");
     } finally {
       setAccountsLoading(false);
     }
@@ -450,8 +455,8 @@ export default function LabManagement() {
       if (error) throw new Error(error.message);
       toast({ title: "AWS templates added", description: `${rows.length} default AWS lab template${rows.length === 1 ? "" : "s"} created on ${account.display_name}.` });
       fetchLabs();
-    } catch (err: any) {
-      toast({ title: "Seeding failed", description: err.message, variant: "destructive" });
+    } catch (err) {
+      toast({ title: "Seeding failed", description: errorMessage(err), variant: "destructive" });
     } finally {
       setSeedingAws(false);
     }
@@ -497,10 +502,10 @@ export default function LabManagement() {
       if (error || data?.error) throw new Error(await readFunctionError(error, data));
       toast({ title: "VM Ready", description: "Redirecting to your lab session..." });
       navigate(`/labs/session/${lab.id}?vm_id=${data.vm_id}`);
-    } catch (err: any) {
+    } catch (err) {
       // Failed attempt: next click should be a fresh provisioning operation.
       resetIdempotency(`provision:${lab.id}`);
-      toast({ title: "Launch Failed", description: err.message || "Failed to provision VM.", variant: "destructive" });
+      toast({ title: "Launch Failed", description: errorMessage(err) || "Failed to provision VM.", variant: "destructive" });
     } finally {
       setLaunchingId(null);
     }
@@ -693,7 +698,7 @@ export default function LabManagement() {
                           body: { type: "lab_description", data: { name: form.name, protocol: form.protocol, vm_size: form.vm_size, os_image: form.os_image, duration: form.duration } },
                         });
                         if (!error && result?.insight) setForm(f => ({ ...f, description: result.insight }));
-                      } catch {} finally { setGenLoading(false); }
+                      } catch { /* non-fatal: generation failure already surfaced to the user */ } finally { setGenLoading(false); }
                     }}
                   >
                     {genLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}

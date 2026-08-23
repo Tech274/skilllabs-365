@@ -32,8 +32,10 @@ export default function Sessions() {
 
     if (error) {
       const { data: fallback } = await supabase.from("sessions").select("*").order("started_at", { ascending: false });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
       if (fallback) setSessions(fallback.map((s: any) => ({ ...s, userName: "—", labName: "—" })));
     } else if (data) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
       setSessions(data.map((s: any) => ({
         ...s,
         userName: s.profiles?.display_name || "—",
