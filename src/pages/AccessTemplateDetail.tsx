@@ -27,7 +27,7 @@ import {
   PROVIDER_META, TEMPLATE_STATUS_STYLE, SESSION_STATUS_STYLE, formatDuration, formatCredit, bindingFieldsFor,
   type AccessTemplate, type TemplateBatch, type TemplateWorkspaceBatch, type CloudProvider,
   type AccessSession, type TemplateAssignment,
-  bindingSaveBlockers,
+  bindingSaveBlockers, publishReadinessBlockers,
 } from "@/lib/cloud-access";
 import { CloudBindingWizard } from "@/components/CloudBindingWizard";
 import { BindingValidationReport } from "@/components/BindingValidationReport";
