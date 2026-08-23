@@ -155,11 +155,16 @@ const Index = () => {
     fetchQuotas();
     supabase.from("lab_templates").select("*").eq("status", "published").order("name").then(({ data }) => {
       if (data) setLabs(data);
+      setLabsLoading(false);
     });
 
     const channel = supabase
-      .channel("dashboard-vm-changes")
-      .on("postgres_changes", { event: "*", schema: "public", table: "virtual_machines" }, () => fetchVMs())
+      .channel("dashboard-lab-changes")
+      .on("postgres_changes", { event: "*", schema: "public", table: "lab_templates" }, () => {
+        supabase.from("lab_templates").select("*").eq("status", "published").order("name").then(({ data }) => {
+          if (data) setLabs(data);
+        });
+      })
       .subscribe();
 
     return () => { supabase.removeChannel(channel); };
