@@ -16,3 +16,21 @@ export function gcpGrantsUserRole(
   const pick = (k: string) => String((templateConfig ?? {})[k] ?? (accountConfig ?? {})[k] ?? "").trim();
   return pick("user_role").length > 0;
 }
+
+export interface GcpIdentityBlocker { field: "gcp_principal_email"; message: string }
+
+/**
+ * Returns the learner-facing blocker when a GCP template grants a learner IAM
+ * role but the learner has no Google principal on their profile. Returns null
+ * when the template only impersonates a lab service account, or the identity is
+ * already saved.
+ */
+export function gcpIdentityBlocker(
+  templateConfig: Record<string, unknown> | null | undefined,
+  accountConfig: Record<string, unknown> | null | undefined,
+  principalEmail: string | null | undefined,
+): GcpIdentityBlocker | null {
+  if (!gcpGrantsUserRole(templateConfig, accountConfig)) return null;
+  if (principalEmail && String(principalEmail).trim()) return null;
+  return { field: "gcp_principal_email", message: GCP_PRINCIPAL_EMAIL_MESSAGE };
+}
