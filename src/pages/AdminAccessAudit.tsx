@@ -347,6 +347,22 @@ export default function AdminAccessAudit() {
                         <span className="text-xs text-muted-foreground">Not required</span>
                       )}
                     </TableCell>
+                    <TableCell>
+                      {r.provider === "gcp" ? (
+                        r.gcp_principal_email_present ? (
+                          <Badge variant="outline" className="bg-success/10 text-success border-success/30 gap-1">
+                            <KeyRound className="h-3 w-3" /> Principal saved
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="bg-warning/10 text-warning border-warning/30">
+                            May be required
+                          </Badge>
+                        )
+                      ) : (
+                        <span className="text-xs text-muted-foreground">Not required</span>
+                      )}
+                    </TableCell>
+
                     <TableCell className="text-xs text-muted-foreground">
                       {r.actor_email ?? r.actor_id?.slice(0, 8) ?? "system"}
                     </TableCell>
