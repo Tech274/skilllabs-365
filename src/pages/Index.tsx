@@ -197,38 +197,52 @@ const Index = () => {
     { name: 'Deallocated', value: totalDeallocated, fill: 'hsl(215 12% 52%)' },
   ].filter(s => s.value > 0);
 
+  const publishedCount = labs.length;
+  const providerCount = new Set(labs.map((l) => l.provider)).size;
+  const reviewCount = labs.filter((l) => isPlaceholderName(l.name)).length;
+  const topProviders = [...new Set(labs.map((l) => l.provider))].slice(0, 3);
+
   return (
     <DashboardLayout>
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h1 className="text-2xl font-semibold text-foreground">Dashboard</h1>
-            <p className="text-sm text-muted-foreground mt-1">Real-time platform overview</p>
+            <p className="text-xs font-medium text-primary uppercase tracking-wider">Platform Admin</p>
+            <h1 className="text-2xl font-semibold text-foreground mt-1">Operations Dashboard</h1>
+            <p className="text-sm text-muted-foreground mt-1">Live lab capacity, quota pressure, and launch readiness.</p>
           </div>
-          {purgeableCount > 0 && (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button variant="outline" size="sm" className="gap-2 text-destructive border-destructive/30 hover:bg-destructive/10" disabled={purging}>
-                  {purging ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                  Purge Failed VMs ({purgeableCount})
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Purge Failed & Terminated VMs</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This will permanently delete {purgeableCount} failed/terminated VM records from the database and clean up any remaining Azure resources. This frees up quota for new lab launches.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={handlePurgeFailedVMs} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-                    Purge {purgeableCount} VMs
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            <Link to="/admin/provisioning-status">
+              <Button variant="outline" size="sm">Provisioning Status</Button>
+            </Link>
+            <Link to="/labs">
+              <Button variant="outline" size="sm">Manage Labs</Button>
+            </Link>
+            {purgeableCount > 0 && (
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button variant="outline" size="sm" className="gap-2 text-destructive border-destructive/30 hover:bg-destructive/10" disabled={purging}>
+                    {purging ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                    Purge Failed VMs ({purgeableCount})
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Purge Failed & Terminated VMs</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This will permanently delete {purgeableCount} failed/terminated VM records from the database and clean up any remaining Azure resources. This frees up quota for new lab launches.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction onClick={handlePurgeFailedVMs} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                      Purge {purgeableCount} VMs
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            )}
+          </div>
         </div>
 
         {/* Quota Alert Banner */}
@@ -268,48 +282,61 @@ const Index = () => {
           buttonLabel="Analyze"
         />
 
-        {/* Quick Launch */}
-        {labs.length > 0 && (
-          <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="rounded-xl border border-border bg-card p-5">
-            <div className="flex items-center gap-2 mb-4">
-              <Play className="h-4 w-4 text-primary" />
-              <h3 className="text-sm font-medium text-foreground">Quick Launch</h3>
-              <span className="text-[10px] text-muted-foreground ml-1">Test lab provisioning directly</span>
+        {/* Quick Launch KPI */}
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="rounded-xl border border-border bg-card p-5 hover:border-primary/40 hover:bg-muted/20 transition-all focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2"
+        >
+          <Link to="/labs" className="block outline-none">
+            <div className="flex flex-col lg:flex-row lg:items-center gap-5">
+              <div className="flex items-start gap-4">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+                  <BookOpen className="h-5 w-5 text-primary" />
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-primary uppercase tracking-wider">Quick Launch</p>
+                  <h3 className="text-base font-semibold text-foreground mt-0.5">Published Labs</h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">Open Lab Management to launch, edit, publish, or retire lab templates.</p>
+                </div>
+              </div>
+              <div className="flex-1 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-lg border border-border bg-muted/30 p-3 text-center">
+                  <p className="text-xs text-muted-foreground uppercase tracking-wider">Published</p>
+                  <p className="text-xl font-semibold text-foreground font-mono mt-1">{labsLoading ? "..." : publishedCount}</p>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/30 p-3 text-center">
+                  <p className="text-xs text-muted-foreground uppercase tracking-wider">Providers</p>
+                  <p className="text-xl font-semibold text-foreground font-mono mt-1">{labsLoading ? "..." : providerCount}</p>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/30 p-3 text-center">
+                  <p className="text-xs text-muted-foreground uppercase tracking-wider">Review</p>
+                  <p className={cn("text-xl font-semibold font-mono mt-1", reviewCount > 0 ? "text-warning" : "text-foreground")}>
+                    {labsLoading ? "..." : reviewCount}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-primary/20 bg-primary/10 p-3 text-center">
+                  <p className="text-xs text-primary uppercase tracking-wider flex items-center justify-center gap-1">
+                    Open <ArrowRight className="h-3 w-3" />
+                  </p>
+                  <p className="text-sm font-semibold text-primary mt-1">Lab Management</p>
+                </div>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-3">
-              {labs.map((lab) => (
-                <Button
-                  key={lab.id}
-                  variant="outline"
-                  size="sm"
-                  className="gap-2"
-                  disabled={launchingId === lab.id}
-                  onClick={() => handleLaunchLab(lab)}
-                >
-                  {launchingId === lab.id ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : lab.protocol.toUpperCase() === "RDP" ? (
-                    <Monitor className="h-3.5 w-3.5" />
-                  ) : (
-                    <Terminal className="h-3.5 w-3.5" />
-                  )}
-                  {lab.name}
-                  <Badge variant="outline" className="text-[9px] font-mono ml-1">{lab.vm_size}</Badge>
-                  <span className="text-[10px] text-muted-foreground font-mono">{estimateLabCost(lab.vm_size, lab.duration)}</span>
-                </Button>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              {topProviders.map((provider) => (
+                <Badge key={provider} variant="outline" className="text-[10px] font-mono capitalize">
+                  {provider}
+                </Badge>
               ))}
+              {reviewCount > 0 && (
+                <Badge variant="outline" className="text-[10px] text-warning border-warning/30 bg-warning/10">
+                  {reviewCount} {reviewCount === 1 ? "name needs cleanup" : "names need cleanup"}
+                </Badge>
+              )}
             </div>
-            {provisioning.isProvisioning && (
-              <ProvisioningProgress
-                startedAt={provisioning.startedAt!}
-                vmId={provisioning.vmId}
-                onCancel={provisioning.cancelProvisioning}
-                cancelling={provisioning.cancelling}
-                className="mt-4"
-              />
-            )}
-          </motion.div>
-        )}
+          </Link>
+        </motion.div>
 
         {/* Metrics */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
