@@ -562,7 +562,7 @@ Deno.serve(async (req) => {
       entityLabel: template.name,
     });
     if (budgetBlock) {
-      await trace.failure(SOURCE, "budget-policy", budgetBlock.message, { limit: budgetBlock.limit });
+      await trace.failed(SOURCE, "budget-policy", budgetBlock.message, { limit: budgetBlock.limit });
       return new Response(
         JSON.stringify({ error: budgetBlock.message, code: "BUDGET_BLOCKED", limit: budgetBlock.limit }),
         { status: 402, headers: traceHeaders },
