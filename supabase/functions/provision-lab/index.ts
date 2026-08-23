@@ -14,6 +14,7 @@ import {
 import { loadAzureNetworkDefaults } from "../_shared/azure-network-settings.ts";
 import { AwsConfigError, provisionAwsLab } from "../_shared/cloud-providers/aws-provision.ts";
 import { checkConnectivity } from "../_shared/connectivity-check.ts";
+import { enforceBudget } from "../_shared/budget-policy.ts";
 
 
 const SOURCE = "provision-lab";
