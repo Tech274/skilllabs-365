@@ -21,6 +21,8 @@ import { azureStatusToVmStatus } from "../_shared/vm-state.ts";
 import { tryWithRetry, withRetry } from "../_shared/retry.ts";
 import { findExpiredSessions } from "../_shared/expiry-schema.ts";
 import { recordWatchdogFailure } from "../_shared/watchdog-health.ts";
+import { recordReconcileTransition } from "../_shared/reconcile-trail.ts";
+import { checkReconcileSla } from "../_shared/reconcile-sla.ts";
 
 const SOURCE = "labs-watchdog";
 const WATCHDOG_USER = "00000000-0000-0000-0000-000000000000";
@@ -230,6 +232,11 @@ Deno.serve(async (req) => {
               await recordWatchdogFailure(supabase, {
                 step: "reconcile-aws", message, vmId: vm.id, provider: "aws", correlationId,
               });
+              await recordReconcileTransition(supabase, {
+                vmId: vm.id, labTemplateId: vm.lab_template_id, provider: "aws", region: vm.region,
+                step: "reconcile-aws", attempt: attempt.attempts, outcome: "deferred",
+                fromState: vm.status, errorMessage: message, correlationId,
+              });
               continue;
             }
 
@@ -241,6 +248,11 @@ Deno.serve(async (req) => {
               if (instance?.privateIp) awsPatch.private_ip = instance.privateIp;
               await supabase.from("virtual_machines").update(awsPatch).eq("id", vm.id).eq("status", "provisioning");
               if (awsMapped === "running" && !(vm.expires_at && vm.expires_at < nowIso)) targets.delete(vm.id);
+              await recordReconcileTransition(supabase, {
+                vmId: vm.id, labTemplateId: vm.lab_template_id, provider: "aws", region: vm.region,
+                step: "reconcile-aws", attempt: attempt.attempts, outcome: "succeeded",
+                fromState: "provisioning", toState: awsMapped, correlationId,
+              });
               actions.push(`vm ${vm.id.slice(0, 8)}: reconciled -> ${awsMapped}`);
             }
           } else {
@@ -292,12 +304,22 @@ Deno.serve(async (req) => {
           previous_status: "provisioning",
           new_status: mapped,
         });
+        await recordReconcileTransition(supabase, {
+          vmId: vm.id, labTemplateId: vm.lab_template_id, provider: "azure", region: vm.region,
+          step: "reconcile", attempt: 1, outcome: "succeeded",
+          fromState: "provisioning", toState: mapped, correlationId,
+        });
         actions.push(`vm ${vm.id.slice(0, 8)}: reconciled -> ${mapped}`);
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         console.error(`watchdog: reconcile ${vm.id} failed:`, message);
         await recordWatchdogFailure(supabase, {
           step: "reconcile", message, vmId: vm.id, provider: vm.provider ?? "azure", correlationId,
+        });
+        await recordReconcileTransition(supabase, {
+          vmId: vm.id, labTemplateId: vm.lab_template_id, provider: vm.provider ?? "azure", region: vm.region,
+          step: "reconcile", attempt: 1, outcome: "failed", fromState: vm.status,
+          errorMessage: message, correlationId,
         });
       }
     }
@@ -362,6 +384,11 @@ Deno.serve(async (req) => {
             await recordWatchdogFailure(supabase, {
               step: "cloud-delete", message, vmId: vm.id, provider, correlationId,
             });
+            await recordReconcileTransition(supabase, {
+              vmId: vm.id, labTemplateId: vm.lab_template_id, provider, region: vm.region,
+              step: "cloud-delete", attempt: 3, outcome: "failed", fromState: vm.status,
+              errorMessage: message, correlationId,
+            });
           }
 
         }
@@ -372,6 +399,12 @@ Deno.serve(async (req) => {
         await timeline.success(SOURCE, "watchdog-cleanup", "Expired lab terminated by watchdog", {
           azure_deleted: azureDeleted,
         });
+        await recordReconcileTransition(supabase, {
+          vmId: vm.id, labTemplateId: vm.lab_template_id, provider: vm.provider ?? "azure", region: vm.region,
+          step: "watchdog-cleanup", attempt: 1, outcome: "succeeded",
+          fromState: vm.status, toState: "terminated",
+          detail: { cloud_deleted: azureDeleted }, correlationId,
+        });
         actions.push(`vm ${vm.id.slice(0, 8)}: terminated${azureDeleted ? " (azure deleted)" : ""}`);
       } catch (e) {
         const message = e instanceof Error ? e.message : "Watchdog cleanup failed";
@@ -379,6 +412,11 @@ Deno.serve(async (req) => {
         await timeline.failed(SOURCE, "watchdog-cleanup", message);
         await recordWatchdogFailure(supabase, {
           step: "cleanup", message, vmId: vm.id, provider: vm.provider ?? "azure", correlationId,
+        });
+        await recordReconcileTransition(supabase, {
+          vmId: vm.id, labTemplateId: vm.lab_template_id, provider: vm.provider ?? "azure", region: vm.region,
+          step: "watchdog-cleanup", attempt: 1, outcome: "failed", fromState: vm.status,
+          errorMessage: message, correlationId,
         });
         actions.push(`vm ${vm.id.slice(0, 8)}: FAILED`);
       }
@@ -401,9 +439,17 @@ Deno.serve(async (req) => {
       actions.push(`access session ${s.id.slice(0, 8)}: expired`);
     }
 
+    // SLA guard: anything still queued past the threshold pages the admins.
+    const sla = await checkReconcileSla(supabase, { correlationId });
+    for (const b of sla.breaches) {
+      skipped.push(`vm ${b.vmId.slice(0, 8)}: SLA breach — overdue ${b.overdueMinutes}m`);
+    }
+
     return jsonResponse({
       success: true,
       correlation_id: correlationId,
+      sla_breaches: sla.breaches.length,
+      sla_alerts: sla.alerted,
       cleaned: actions.length,
       actions,
       skipped,
