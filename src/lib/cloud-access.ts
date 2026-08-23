@@ -171,6 +171,7 @@ export const CREDENTIAL_CHECKLIST: Record<string, CredentialChecklistItem[]> = {
     { field: "gcp_access_method", label: "Access method", detail: "At least one is required: a lab service account for a short-lived token, or a learner IAM role for console access.", required: true },
     { field: "lab_service_account", label: "Lab service account", detail: "Impersonated to give you a short-lived OAuth access token.", required: false },
     { field: "user_role", label: "Learner IAM role", detail: "Granted to your identity with an expiry matching the session.", required: false },
+    { field: "gcp_principal_email", label: "Your Google identity", detail: "Required only when the lab grants you an IAM role — an admin must record your Google account email on your profile.", required: false },
   ],
 };
 
@@ -258,3 +259,53 @@ export function bindingSaveBlockers(
 
 /** Binding keys whose changes are worth an explicit audit entry. */
 export const GCP_ACCESS_METHOD_FIELDS = ["project_id", "lab_service_account", "user_role"] as const;
+
+/** Learner-facing blocker copy when a GCP template needs a learner Google identity. */
+export const GCP_PRINCIPAL_EMAIL_MESSAGE =
+  "This user is missing gcp_principal_email on their profile. An admin must set it before granting GCP IAM role access.";
+
+const AWS_ROLE_ARN_RE = /^arn:aws[a-z-]*:iam::\d{12}:role\/.+$/;
+const AZURE_GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const GCP_PROJECT_RE = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
+
+/**
+ * Minimum provider binding required before a Cloud Access template may leave
+ * `draft`. Mirrors the database trigger `validate_access_template_publish` so
+ * the admin UI can explain the gap before the server rejects the change.
+ * Draft saving stays unrestricted — this only gates `published`.
+ */
+export function publishReadinessBlockers(
+  provider: string,
+  binding: Record<string, string | undefined> | null | undefined,
+): { field: string; message: string }[] {
+  const val = (k: string) => String((binding ?? {})[k] ?? "").trim();
+  const blockers: { field: string; message: string }[] = [];
+
+  if (provider === "aws") {
+    const arn = val("role_arn");
+    if (!arn) {
+      blockers.push({ field: "role_arn", message: "Role ARN is required before publishing — the platform assumes it via STS." });
+    } else if (!AWS_ROLE_ARN_RE.test(arn)) {
+      blockers.push({ field: "role_arn", message: "Role ARN is not valid. Expected arn:aws:iam::<12-digit-account>:role/<RoleName>." });
+    }
+  } else if (provider === "azure") {
+    const sub = val("subscription_id");
+    if (!sub) {
+      blockers.push({ field: "subscription_id", message: "Subscription ID is required before publishing — it scopes the RBAC assignment." });
+    } else if (!AZURE_GUID_RE.test(sub)) {
+      blockers.push({ field: "subscription_id", message: "Subscription ID must be a GUID." });
+    }
+  } else if (provider === "gcp") {
+    const project = val("project_id");
+    if (!project) {
+      blockers.push({ field: "project_id", message: "Project ID is required before publishing." });
+    } else if (!GCP_PROJECT_RE.test(project)) {
+      blockers.push({ field: "project_id", message: "Project ID must be 6–30 lowercase letters, digits or hyphens, starting with a letter." });
+    }
+    if (!val("lab_service_account") && !val("user_role")) {
+      blockers.push({ field: "gcp_access_method", message: GCP_ACCESS_METHOD_MESSAGE });
+    }
+  }
+
+  return blockers;
+}

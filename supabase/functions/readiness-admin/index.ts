@@ -117,6 +117,83 @@ Deno.serve(async (req) => {
       return jsonResponse({ recorded: true, fields: Object.keys(changes), readiness });
     }
 
+    if (action === "record_template_event") {
+      // Phase 1 governance trail: self-enroll toggles, lifecycle changes and
+      // blocked publish attempts on a cloud access template.
+      const templateId = String(body.template_id || "");
+      if (!templateId) return errorResponse("template_id is required", 400);
+      const event = String(body.event || "");
+      const ACTIONS: Record<string, string> = {
+        self_enroll_changed: "template.self_enroll_changed",
+        status_changed: "template.status_changed",
+        publish_blocked: "template.publish_blocked",
+      };
+      const auditAction = ACTIONS[event];
+      if (!auditAction) return errorResponse(`Unknown event: ${event}`, 400);
+
+      const { data: tpl } = await admin
+        .from("access_templates").select("name, provider, status, self_enroll").eq("id", templateId).maybeSingle();
+      if (!tpl) return errorResponse("Template not found", 404);
+
+      const blockers = Array.isArray(body.blockers) ? body.blockers : [];
+      const message = event === "self_enroll_changed"
+        ? `Self-enroll ${body.to ? "enabled — template is visible to all signed-in users once published" : "disabled — assignment required"}`
+        : event === "status_changed"
+          ? `Template status changed from ${body.from ?? "?"} to ${body.to ?? "?"}`
+          : `Publish blocked by readiness validation: ${
+            blockers.map((b: { field?: string }) => b.field).filter(Boolean).join(", ")
+              || String(body.server_message ?? "incomplete provider binding")
+          }`;
+
+      await recordAudit(admin, {
+        actorId: auth.userId,
+        actorEmail: auth.email,
+        actorType: "user",
+        action: auditAction,
+        entityType: "access_template",
+        entityId: templateId,
+        entityLabel: tpl.name ?? null,
+        outcome: event === "publish_blocked" ? "blocked" : "success",
+        changes: {
+          provider: tpl.provider,
+          from: body.from ?? null,
+          to: body.to ?? null,
+          blockers,
+          missing_fields: body.missing_fields ?? blockers.map((b: { field?: string }) => b.field ?? null),
+          server_message: body.server_message ?? null,
+        },
+        message,
+      });
+      return jsonResponse({ recorded: true });
+    }
+
+    if (action === "record_identity_change") {
+      // Who set/cleared a learner's cloud identity (Azure object id, GCP principal email).
+      const targetUserId = String(body.user_id || "");
+      if (!targetUserId) return errorResponse("user_id is required", 400);
+      const changes = diffRecords(
+        (body.before ?? {}) as Record<string, unknown>,
+        (body.after ?? {}) as Record<string, unknown>,
+      );
+      if (Object.keys(changes).length === 0) return jsonResponse({ recorded: false });
+
+      const { data: prof } = await admin
+        .from("profiles").select("email, display_name").eq("user_id", targetUserId).maybeSingle();
+
+      await recordAudit(admin, {
+        actorId: auth.userId,
+        actorEmail: auth.email,
+        actorType: "user",
+        action: "user.cloud_identity_updated",
+        entityType: "profile",
+        entityId: targetUserId,
+        entityLabel: prof?.email ?? prof?.display_name ?? null,
+        changes: { fields: Object.keys(changes), diff: changes },
+        message: `Updated cloud identity fields: ${Object.keys(changes).join(", ")}`,
+      });
+      return jsonResponse({ recorded: true, fields: Object.keys(changes) });
+    }
+
     if (action === "binding_timeline") {
       // How the binding fields (and the resulting blockers) changed over time,
       // per template — powers the admin readiness timeline view.

@@ -27,7 +27,7 @@ import {
   PROVIDER_META, TEMPLATE_STATUS_STYLE, SESSION_STATUS_STYLE, formatDuration, formatCredit, bindingFieldsFor,
   type AccessTemplate, type TemplateBatch, type TemplateWorkspaceBatch, type CloudProvider,
   type AccessSession, type TemplateAssignment,
-  bindingSaveBlockers,
+  bindingSaveBlockers, publishReadinessBlockers,
 } from "@/lib/cloud-access";
 import { CloudBindingWizard } from "@/components/CloudBindingWizard";
 import { BindingValidationReport } from "@/components/BindingValidationReport";
@@ -119,10 +119,48 @@ export default function AccessTemplateDetail() {
 
   const meta = tpl ? PROVIDER_META[tpl.provider as CloudProvider] : null;
 
+  /** Best-effort admin audit entry (service-role write happens in the edge function). */
+  const recordAdminEvent = async (payload: Record<string, unknown>) => {
+    await supabase.functions.invoke("readiness-admin", {
+      body: { action: "record_template_event", template_id: id, ...payload },
+    }).catch(() => undefined);
+  };
+
   const updateStatus = async (status: "draft" | "published" | "archived") => {
-    if (!id) return;
+    if (!id || !tpl) return;
+
+    // Publish readiness gate: never let a template with an incomplete provider
+    // binding become visible/launchable. Draft + archive stay unrestricted.
+    if (status === "published") {
+      const blockers = publishReadinessBlockers(tpl.provider, binding);
+      if (blockers.length > 0) {
+        setBindingErrors(Object.fromEntries(blockers.map((b) => [b.field, b.message])));
+        await recordAdminEvent({
+          event: "publish_blocked",
+          blockers,
+          missing_fields: blockers.map((b) => b.field),
+        });
+        return toast({
+          title: "Cannot publish — binding incomplete",
+          description: `Missing or invalid: ${blockers.map((b) => b.field).join(", ")}. ${blockers.map((b) => b.message).join(" ")}`,
+          variant: "destructive",
+        });
+      }
+    }
+
+    const previous = tpl.status;
     const { error } = await supabase.from("access_templates").update({ status }).eq("id", id);
-    if (error) return toast({ title: "Failed", description: error.message, variant: "destructive" });
+    if (error) {
+      // Server-side guard (DB trigger) rejected the publish.
+      const missing = /TEMPLATE_PUBLISH_BLOCKED[^:]*:\s*(.*)/.exec(error.message)?.[1];
+      await recordAdminEvent({ event: "publish_blocked", server_message: error.message });
+      return toast({
+        title: missing ? "Cannot publish — binding incomplete" : "Failed",
+        description: missing ?? error.message,
+        variant: "destructive",
+      });
+    }
+    await recordAdminEvent({ event: "status_changed", from: previous, to: status });
     toast({ title: `Template ${status}` });
     fetchAll();
   };
@@ -138,7 +176,18 @@ export default function AccessTemplateDetail() {
 
   const toggleField = async (field: "self_enroll" | "refresh_allowed", value: boolean) => {
     if (!id) return;
-    await supabase.from("access_templates").update({ [field]: value }).eq("id", id);
+    const { error } = await supabase.from("access_templates").update({ [field]: value }).eq("id", id);
+    if (error) return toast({ title: "Failed", description: error.message, variant: "destructive" });
+    if (field === "self_enroll") {
+      await recordAdminEvent({ event: "self_enroll_changed", from: tpl?.self_enroll ?? null, to: value });
+      toast({
+        title: value ? "Self-enroll enabled" : "Self-enroll disabled",
+        description: value
+          ? "Every signed-in user can now see and launch this template once it is published."
+          : "Only explicitly assigned users can see this template.",
+        variant: value ? "destructive" : undefined,
+      });
+    }
     fetchAll();
   };
 
@@ -387,10 +436,20 @@ export default function AccessTemplateDetail() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="flex items-center justify-between">
-                <Label className="text-[11px] text-muted-foreground">Self-enroll</Label>
-                <Switch checked={tpl.self_enroll} onCheckedChange={(v) => toggleField("self_enroll", v)} />
+              <div className="rounded-lg border border-border/60 bg-muted/20 p-2 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <Label className="text-[11px] text-muted-foreground">
+                    Self-enroll <span className="text-warning">(open access)</span>
+                  </Label>
+                  <Switch checked={tpl.self_enroll} onCheckedChange={(v) => toggleField("self_enroll", v)} />
+                </div>
+                <p className={`text-[10px] leading-snug ${tpl.self_enroll ? "text-destructive" : "text-muted-foreground"}`}>
+                  {tpl.self_enroll
+                    ? "On: once published, every signed-in user can see and launch this template without an assignment."
+                    : "Off (recommended): only explicitly assigned users can see and launch this template."}
+                </p>
               </div>
+
               <div className="flex items-center justify-between">
                 <Label className="text-[11px] text-muted-foreground">Refresh allowed</Label>
                 <Switch checked={tpl.refresh_allowed} onCheckedChange={(v) => toggleField("refresh_allowed", v)} />
