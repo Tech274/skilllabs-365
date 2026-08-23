@@ -7,6 +7,7 @@
 import { corsHeadersFor, requireUser, errorResponse, jsonResponse } from "../_shared/auth.ts";
 import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
 import { evaluateTemplateReadiness } from "../_shared/template-readiness.ts";
+import { GCP_PRINCIPAL_EMAIL_MESSAGE, gcpGrantsUserRole } from "../_shared/gcp-identity.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { cacheKey, consumeToken, getCached, setCached, READINESS_CACHE_TTL_MS } from "../_shared/readiness-cache.ts";
 import { recordReadinessMetric } from "../_shared/readiness-metrics.ts";
