@@ -1,7 +1,7 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { motion } from "framer-motion";
-import { UserPlus, Shield, GraduationCap, BookOpen, MoreVertical, Search, Mail, Users, History, Clock, ArrowRight, KeyRound } from "lucide-react";
+import { UserPlus, Shield, GraduationCap, BookOpen, MoreVertical, Search, Mail, Users, History, Clock, ArrowRight, KeyRound, Send, LockKeyhole, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
