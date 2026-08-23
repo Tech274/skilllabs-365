@@ -363,8 +363,10 @@ export default function StudentDashboard() {
                           : null;
                         return (
                           <tr key={s.id} className="border-b border-border/50 hover:bg-muted/20 transition-colors">
-                            <td className="p-3 text-foreground">{new Date(s.started_at).toLocaleDateString()}</td>
+                            <td className="p-3 text-foreground font-mono text-xs">{new Date(s.started_at).toLocaleString()}</td>
+                            <td className="p-3 text-muted-foreground font-mono text-xs">{s.ended_at ? new Date(s.ended_at).toLocaleString() : "—"}</td>
                             <td className="p-3 text-muted-foreground">{s.region}</td>
+                            <td className="text-center p-3 font-mono text-foreground">{s.idle_minutes ?? 0}m</td>
                             <td className="text-center p-3">
                               <Badge variant="outline" className={cn(
                                 "text-[10px]",
