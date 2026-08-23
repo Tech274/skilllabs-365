@@ -480,7 +480,7 @@ export default function UserManagement() {
                                         onClick={() => { setPasswordUser(u); setNewPassword(''); }}
                                         className="gap-2"
                                       >
-                                        <Lock className="h-3.5 w-3.5" /> Set password
+                                        <LockKeyhole className="h-3.5 w-3.5" /> Set password
                                       </DropdownMenuItem>
                                       {u.user_id !== user?.id && (
                                         <>
