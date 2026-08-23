@@ -549,6 +549,26 @@ Deno.serve(async (req) => {
     providerCtx.labName = template.name;
     providerCtx.owner = user.email ?? userId;
 
+    // --- Provider-aware budget policy --------------------------------------
+    // Separate from the legacy global budget_cap above: caps can differ per
+    // cloud, and a block here is audited so admins can see why a launch failed.
+    const budgetBlock = await enforceBudget(supabase, {
+      provider: template.provider,
+      actorId: userId,
+      actorEmail: user.email ?? null,
+      entityType: "lab_template",
+      entityId: template.id,
+      entityLabel: template.name,
+    });
+    if (budgetBlock) {
+      await trace.failure(SOURCE, "budget-policy", budgetBlock.message, { limit: budgetBlock.limit });
+      return new Response(
+        JSON.stringify({ error: budgetBlock.message, code: "BUDGET_BLOCKED", limit: budgetBlock.limit }),
+        { status: 402, headers: traceHeaders },
+      );
+    }
+
+
     // --- Resource Provider ------------------------------------------------
     // Every lab template must resolve to an active account in the Resource
     // Providers registry (explicit selection or the provider default).
