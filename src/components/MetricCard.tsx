@@ -1,5 +1,6 @@
 import { motion } from "framer-motion";
 import { LucideIcon } from "lucide-react";
+import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
 
 interface MetricCardProps {
@@ -9,7 +10,14 @@ interface MetricCardProps {
   icon: LucideIcon;
   trend?: { value: number; label: string };
   variant?: 'default' | 'primary' | 'success' | 'warning' | 'destructive';
+  /** Navigate to this route when the card is clicked */
+  to?: string;
+  /** Custom click handler (used when `to` is not provided) */
+  onClick?: () => void;
+  /** Accessible description of the click action */
+  actionLabel?: string;
 }
+
 
 const glowMap = {
   default: '',
