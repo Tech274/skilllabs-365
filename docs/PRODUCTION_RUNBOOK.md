@@ -166,3 +166,75 @@ Manual pre-go-live checks:
 2. Circuit breaker trips after 5 failures in 120s and blocks for 60s — the UI shows a retry hint.
 3. Check quotas (per user/org/global) before assuming a provider outage.
 4. Rotate `LOVABLE_API_KEY` if the gateway returns 401/403.
+
+---
+
+## 9. Phase 1 access hardening
+
+### 9.1 Role route guarding
+
+`RoleProtectedRoute` renders the centered spinner until **both** the session and the role lookup have
+completed (`useAuth().roleLoading`). A user with no `user_roles` row is treated as `student`, but only
+after the lookup finishes — protected pages never mount for an unresolved role.
+
+### 9.2 Cloud Access publish readiness gate
+
+A template can only reach `published` when its provider binding can actually mint credentials:
+
+| Provider | Required before publish |
+| --- | --- |
+| AWS | `role_arn` matching `arn:aws:iam::<12-digit-account>:role/<RoleName>` |
+| Azure | `subscription_id` as a GUID |
+| GCP | `project_id` **and** at least one of `lab_service_account` / `user_role` |
+
+Enforced in two places:
+
+* **UI** — `publishReadinessBlockers()` in `src/lib/cloud-access.ts`, called from
+  `/admin/access-templates/:id`. A destructive toast lists the exact missing fields; draft saving stays allowed.
+* **Database** — trigger `trg_validate_access_template_publish` (function
+  `public.validate_access_template_publish`) rejects the update with
+  `TEMPLATE_PUBLISH_BLOCKED: … role_arn, …` (SQLSTATE `22023`). The UI parses that message and shows it verbatim,
+  so bypassing the UI (direct API call) fails the same way.
+
+### 9.3 GCP `gcp_principal_email` setup
+
+`profiles.gcp_principal_email` holds the learner's real Google identity, separate from the platform login email.
+
+* Set it in **Admin → Users → Cloud identity**. Only platform admins can write cloud identity fields
+  (`trg_guard_profile_cloud_identity`); learners can no longer set their own.
+* Required **only** for GCP templates that grant `user_role`. `cloud-access-session` returns a
+  `gcp_principal_email` readiness blocker and a 422 on create with:
+  “This user is missing gcp_principal_email on their profile. An admin must set it before granting GCP IAM role access.”
+* `lab_service_account`-only templates (token issuance) work without it.
+
+### 9.4 Self-enroll risk
+
+`self_enroll = true` makes a **published** template visible and launchable by *every signed-in user* —
+`user_can_access_template` short-circuits before the assignment check. Expected use: open sandbox/demo
+templates only. Everything learner-specific (Azure RBAC, GCP IAM, cost-bearing labs) must stay off.
+Unpublished templates are never visible or launchable regardless of the flag: `user_can_access_template`
+requires `status = 'published'`, and `cloud-access-session#create` re-checks it server side.
+
+Every toggle, lifecycle change, blocked publish attempt and cloud identity edit is written to
+`admin_audit_logs` via `readiness-admin` (`record_template_event`, `record_identity_change`) under
+`template.self_enroll_changed`, `template.status_changed`, `template.publish_blocked`,
+`user.cloud_identity_updated`.
+
+### 9.5 Deployment checklist
+
+```bash
+npx supabase db push
+npx supabase functions deploy cloud-access-session
+npx supabase functions deploy readiness-admin
+npm run typecheck && npx vite build && npx vitest run
+npm run functions:check && npm run functions:test
+```
+
+Post-deploy smoke checks:
+
+- [ ] Publishing an AWS template with a blank `role_arn` fails with the missing-field toast.
+- [ ] The same publish attempt via a direct API call fails with `TEMPLATE_PUBLISH_BLOCKED`.
+- [ ] A GCP `user_role` template blocks a learner whose profile has no `gcp_principal_email`.
+- [ ] A GCP `lab_service_account`-only template still issues a token for the same learner.
+- [ ] A student cannot see or launch an unassigned or unpublished template (403 / 400).
+- [ ] `admin_audit_logs` contains rows for the self-enroll toggle and the blocked publish.
