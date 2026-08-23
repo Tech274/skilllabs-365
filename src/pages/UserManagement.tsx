@@ -254,28 +254,85 @@ export default function UserManagement() {
 
   const handleInvite = async () => {
     if (!inviteForm.email.trim() || !user) return;
-
-    const { error } = await supabase.from("pending_invitations").insert({
-      email: inviteForm.email.trim().toLowerCase(),
-      role: inviteForm.role,
-      invited_by: user.id,
-    });
-
-    if (error) {
-      if (error.code === '23505') {
-        toast({ title: "Already invited", description: "This email already has a pending invitation.", variant: "destructive" });
-      } else {
-        toast({ title: "Error", description: error.message, variant: "destructive" });
-      }
-    } else {
-      toast({
-        title: "Invitation saved",
-        description: `When ${inviteForm.email} signs up, they'll be auto-assigned the ${inviteForm.role} role.`,
+    setInviting(true);
+    try {
+      await callAdminUsers({
+        action: 'invite',
+        email: inviteForm.email.trim().toLowerCase(),
+        role: inviteForm.role,
       });
+      toast({
+        title: "Invitation sent",
+        description: `${inviteForm.email} will receive an email invite and join as ${inviteForm.role}.`,
+      });
+      setDialogOpen(false);
+      setInviteForm({ email: '', role: 'student' });
       fetchPendingInvitations();
+    } catch (e) {
+      toast({ title: "Invite failed", description: (e as Error).message, variant: "destructive" });
+    } finally {
+      setInviting(false);
     }
-    setDialogOpen(false);
-    setInviteForm({ email: '', role: 'student' });
+  };
+
+  const handleCreateUser = async () => {
+    if (!createForm.email.trim() || !createForm.password) return;
+    setCreating(true);
+    try {
+      await callAdminUsers({
+        action: 'create',
+        email: createForm.email.trim().toLowerCase(),
+        password: createForm.password,
+        display_name: createForm.display_name.trim() || undefined,
+        role: createForm.role,
+      });
+      toast({
+        title: "User created",
+        description: `${createForm.email} can sign in now with the password you set.`,
+      });
+      setCreateOpen(false);
+      setCreateForm({ email: '', display_name: '', password: '', role: 'student' });
+      fetchUsers();
+    } catch (e) {
+      toast({ title: "Could not create user", description: (e as Error).message, variant: "destructive" });
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const sendPasswordReset = async (u: UserRecord) => {
+    if (!u.email) {
+      return toast({ title: "No email on file", description: "This user has no email address to reset.", variant: "destructive" });
+    }
+    setResettingId(u.user_id);
+    try {
+      await callAdminUsers({ action: 'reset', email: u.email, user_id: u.user_id });
+      toast({ title: "Reset email sent", description: `A password reset link is on its way to ${u.email}.` });
+    } catch (e) {
+      toast({ title: "Reset failed", description: (e as Error).message, variant: "destructive" });
+    } finally {
+      setResettingId(null);
+    }
+  };
+
+  const savePassword = async () => {
+    if (!passwordUser) return;
+    setSavingPassword(true);
+    try {
+      await callAdminUsers({
+        action: 'password',
+        user_id: passwordUser.user_id,
+        email: passwordUser.email,
+        password: newPassword,
+      });
+      toast({ title: "Password updated", description: `${passwordUser.email} can sign in with the new password.` });
+      setPasswordUser(null);
+      setNewPassword('');
+    } catch (e) {
+      toast({ title: "Could not set password", description: (e as Error).message, variant: "destructive" });
+    } finally {
+      setSavingPassword(false);
+    }
   };
 
   const cancelInvitation = async (id: string) => {
