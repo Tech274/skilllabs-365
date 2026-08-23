@@ -192,3 +192,30 @@ export const CREDENTIAL_OUTPUT: Record<string, string[]> = {
     "Any IAM grant carries an expiry condition matching the session end.",
   ],
 };
+
+/** Learner-facing blocker copy when a GCP template has no access method configured. */
+export const GCP_ACCESS_METHOD_MESSAGE =
+  "Set lab_service_account for a short-lived OAuth token and/or user_role for time-boxed console access.";
+
+/**
+ * Older backends still fail at create-time with a prose error instead of a
+ * readiness blocker. Convert that into the same structured readiness shape so
+ * the checklist and the disabled Generate Link behave identically.
+ */
+export function gcpReadinessFromCreateError(
+  provider: string | null | undefined,
+  message: string | null | undefined,
+): { ready: false; provider: string; blockers: { field: string; message: string }[]; warnings: never[] } | null {
+  if (provider !== "gcp" || !message) return null;
+  const m = message.toLowerCase();
+  const looksLikeMissingMethod =
+    m.includes("gcp template is incomplete")
+    || (m.includes("lab_service_account") && m.includes("user_role"));
+  if (!looksLikeMissingMethod) return null;
+  return {
+    ready: false,
+    provider: "gcp",
+    blockers: [{ field: "gcp_access_method", message: GCP_ACCESS_METHOD_MESSAGE }],
+    warnings: [],
+  };
+}
