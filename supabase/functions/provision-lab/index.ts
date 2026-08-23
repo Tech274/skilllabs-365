@@ -295,6 +295,25 @@ Deno.serve(async (req) => {
     if (!lab_template_id) throw new Error("lab_template_id is required");
     trace.attach({ labTemplateId: lab_template_id });
 
+    // --- Assignment guard ----------------------------------------------------
+    // Students may only provision labs explicitly assigned to them. This runs
+    // before dry-run, idempotency, budget checks and any provisioning work.
+    const { data: canAccessLab, error: accessError } = await service.rpc("user_can_access_lab_template", {
+      _user_id: userId,
+      _lab_template_id: lab_template_id,
+    });
+    if (accessError) throw new Error(`Access check failed: ${accessError.message}`);
+    if (canAccessLab !== true) {
+      return new Response(
+        JSON.stringify({
+          error: "This lab is not assigned to you.",
+          setting: "Lab assignment",
+          suggestion: "Ask your instructor or platform administrator to assign this lab to your account.",
+        }),
+        { status: 403, headers: traceHeaders },
+      );
+    }
+
     // --- Dry run ------------------------------------------------------------
     // Validate subscription state, subnet discovery/creation and Azure network
     // permissions without creating any resource or DB row.

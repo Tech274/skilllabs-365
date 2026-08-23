@@ -1,29 +1,31 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
-import { Monitor, Terminal, Play, Loader2, Clock, History, CheckCircle2, AlertCircle } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import {
+  Monitor, Terminal, Play, Loader2, Clock, History, CheckCircle2, AlertCircle,
+  Cloud, ArrowRight,
+} from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { ProvisioningErrorPanel } from "@/components/ProvisioningErrorPanel";
 import { readFunctionError } from "@/lib/function-error";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import type { Tables } from "@/integrations/supabase/types";
-import { AiInsightCard } from "@/components/AiInsightCard";
 import { AiChatPanel } from "@/components/AiChatPanel";
 import { ProvisioningProgress } from "@/components/ProvisioningProgress";
 import { AwsNetworkPreflight } from "@/components/AwsNetworkPreflight";
 import { useProvisioning } from "@/hooks/use-provisioning";
 import { estimateLabCost } from "@/lib/azure-pricing";
-import { DollarSign } from "lucide-react";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 
 type LabTemplate = Tables<"lab_templates">;
 type Session = Tables<"sessions">;
+type AccessTemplate = Tables<"access_templates">;
 
 export default function StudentDashboard() {
   const { user } = useAuth();
@@ -31,6 +33,7 @@ export default function StudentDashboard() {
   const provisioning = useProvisioning();
   const [labs, setLabs] = useState<LabTemplate[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [cloudTemplates, setCloudTemplates] = useState<AccessTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [launchErrors, setLaunchErrors] = useState<Record<string, string>>({});
@@ -39,12 +42,26 @@ export default function StudentDashboard() {
   useEffect(() => {
     if (!user) return;
     const load = async () => {
-      const [labRes, sessionRes] = await Promise.all([
-        supabase.from("lab_templates").select("*").eq("status", "published").order("name"),
+      // 1. Assigned VM labs only — never query all published templates.
+      const { data: assignments } = await supabase
+        .from("student_lab_assignments")
+        .select("lab_template_id")
+        .eq("student_id", user.id)
+        .is("revoked_at", null);
+
+      const assignedIds = (assignments ?? []).map(a => a.lab_template_id);
+
+      const [labRes, sessionRes, cloudRes] = await Promise.all([
+        assignedIds.length > 0
+          ? supabase.from("lab_templates").select("*").in("id", assignedIds).eq("status", "published").order("name")
+          : Promise.resolve({ data: [] as LabTemplate[] }),
         supabase.from("sessions").select("*").eq("user_id", user.id).order("started_at", { ascending: false }),
+        supabase.from("access_templates").select("*").eq("status", "published").order("name"),
       ]);
+
       setLabs(labRes.data ?? []);
       setSessions(sessionRes.data ?? []);
+      setCloudTemplates(cloudRes.data ?? []);
       setLoading(false);
     };
     load();
@@ -68,7 +85,7 @@ export default function StudentDashboard() {
         navigate(`/labs/session/${lab.id}?vm_id=${data.vm_id}`);
       } else {
         provisioning.startProvisioning(lab.id, lab.name, data.vm_id);
-        toast({ title: "VM Provisioning", description: "Azure VM is starting up..." });
+        toast({ title: "VM Provisioning", description: "Your lab environment is starting up..." });
       }
     } catch (err: any) {
       resetIdempotency(`provision:${lab.id}`);
@@ -89,6 +106,40 @@ export default function StudentDashboard() {
     return acc;
   }, 0);
 
+  const cloudProviders = Array.from(new Set(cloudTemplates.map(t => t.provider)));
+  const latestSession = sessions[0];
+
+  const kpis = [
+    {
+      label: "Available Labs",
+      value: labs.length,
+      detail: "VM-based hands-on labs",
+      icon: Monitor,
+      to: "#available-labs",
+    },
+    {
+      label: "Cloud Access",
+      value: cloudTemplates.length,
+      detail: `${cloudProviders.length} provider${cloudProviders.length !== 1 ? "s" : ""} ready`,
+      icon: Cloud,
+      to: "/cloud-access",
+    },
+    {
+      label: "Active Sessions",
+      value: activeSessions,
+      detail: latestSession ? `Latest: ${latestSession.status}` : "No active lab yet",
+      icon: Play,
+      to: "#session-history",
+    },
+    {
+      label: "Completed",
+      value: completedSessions,
+      detail: `${Math.round(totalTime)} min practised`,
+      icon: CheckCircle2,
+      to: "#session-history",
+    },
+  ];
+
   if (loading) {
     return (
       <DashboardLayout>
@@ -101,56 +152,74 @@ export default function StudentDashboard() {
 
   return (
     <DashboardLayout>
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-semibold text-foreground">My Dashboard</h1>
-          <p className="text-sm text-muted-foreground mt-1">Your labs and session history</p>
-        </div>
+      <div className="space-y-6 max-w-[1600px] mx-auto w-full">
+        {/* Header */}
+        <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-muted-foreground">Student</p>
+            <h1 className="text-2xl font-semibold text-foreground">Learning Dashboard</h1>
+            <p className="text-sm text-muted-foreground mt-1">
+              Launch labs, open cloud access, and track your recent activity.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button asChild variant="outline" size="sm">
+              <a href="#available-labs">Browse Labs</a>
+            </Button>
+            <Button asChild size="sm">
+              <Link to="/cloud-access">Cloud Access</Link>
+            </Button>
+          </div>
+        </header>
 
-        {/* KPI Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {[
-            { label: "Available Labs", value: labs.length, icon: Monitor },
-            { label: "Active Sessions", value: activeSessions, icon: Play },
-            { label: "Completed", value: completedSessions, icon: CheckCircle2 },
-            { label: "Total Time", value: `${Math.round(totalTime)}m`, icon: Clock },
-          ].map((kpi, i) => (
-            <motion.div key={kpi.label} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
-              <Card>
-                <CardContent className="p-4 flex items-center gap-3">
-                  <div className="rounded-lg bg-primary/10 p-2">
-                    <kpi.icon className="h-4 w-4 text-primary" />
+        {/* KPI tiles */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          {kpis.map((kpi, i) => {
+            const isHash = kpi.to.startsWith("#");
+            const inner = (
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary/10">
+                      <kpi.icon className="h-3.5 w-3.5 text-primary" />
+                    </span>
+                    <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground truncate">{kpi.label}</p>
                   </div>
-                  <div>
-                    <p className="text-2xl font-bold text-foreground">{kpi.value}</p>
-                    <p className="text-xs text-muted-foreground">{kpi.label}</p>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          ))}
+                  <p className="mt-2 text-2xl font-semibold font-mono text-foreground">{kpi.value}</p>
+                  <p className="text-xs text-muted-foreground truncate">{kpi.detail}</p>
+                </div>
+                <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0" />
+              </div>
+            );
+            const className = "block rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/40 hover:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+            return (
+              <motion.div key={kpi.label} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}>
+                {isHash ? (
+                  <a href={kpi.to} className={className}>{inner}</a>
+                ) : (
+                  <Link to={kpi.to} className={className}>{inner}</Link>
+                )}
+              </motion.div>
+            );
+          })}
         </div>
-
-        {/* AI Student Guidance */}
-        <AiInsightCard
-          type="student_guidance"
-          data={{
-            available_labs: labs.map(l => ({ name: l.name, protocol: l.protocol, duration: l.duration })),
-            session_history: sessions.slice(0, 10).map(s => ({ status: s.status, region: s.region, started_at: s.started_at, connection_quality: s.connection_quality })),
-            completed_count: completedSessions,
-            total_time_minutes: Math.round(totalTime),
-          }}
-          title="AI Lab Assistant"
-          buttonLabel="What should I do next?"
-        />
 
         {/* Available Labs */}
-        <div>
-          <h2 className="text-lg font-semibold text-foreground mb-3">Available Labs</h2>
+        <section id="available-labs" className="scroll-mt-20">
+          <div className="mb-3">
+            <h2 className="text-lg font-semibold text-foreground">Available Labs</h2>
+            <p className="text-xs text-muted-foreground">
+              Only labs assigned to you by your instructor or platform admin appear here.
+            </p>
+          </div>
           {labs.length === 0 ? (
             <Card>
-              <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                No labs available at this time. Check back later.
+              <CardContent className="py-10 text-center space-y-1">
+                <Monitor className="h-5 w-5 mx-auto text-muted-foreground" />
+                <p className="text-sm text-foreground">No labs assigned yet</p>
+                <p className="text-xs text-muted-foreground">
+                  You have nothing to launch until an instructor or platform admin assigns a lab to your account.
+                </p>
               </CardContent>
             </Card>
           ) : (
@@ -163,11 +232,14 @@ export default function StudentDashboard() {
                   transition={{ delay: i * 0.04 }}
                   className="rounded-xl border border-border bg-card p-5 space-y-4 hover:border-primary/30 transition-colors"
                 >
-                  <div className="flex items-center gap-2">
-                    {lab.protocol.toUpperCase() === "RDP" ? <Monitor className="h-4 w-4 text-primary" /> : <Terminal className="h-4 w-4 text-success" />}
-                    <h3 className="text-sm font-semibold text-foreground">{lab.name}</h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {lab.protocol.toUpperCase() === "RDP" ? <Monitor className="h-4 w-4 text-primary shrink-0" /> : <Terminal className="h-4 w-4 text-success shrink-0" />}
+                      <h3 className="text-sm font-semibold text-foreground truncate">{lab.name}</h3>
+                    </div>
+                    <Badge variant="outline" className="text-[10px] uppercase shrink-0">{lab.provider}</Badge>
                   </div>
-                  <p className="text-xs text-muted-foreground line-clamp-2">{lab.description}</p>
+                  <p className="text-xs text-muted-foreground line-clamp-2">{lab.description || "No description provided."}</p>
                   <div className="grid grid-cols-3 gap-2 text-center">
                     <div className="rounded-lg bg-muted/50 p-2">
                       <p className="text-sm font-mono font-semibold text-foreground">{lab.duration}m</p>
@@ -184,7 +256,7 @@ export default function StudentDashboard() {
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     <Badge variant="outline" className="text-[10px] font-mono">{lab.vm_size}</Badge>
-                    <Badge variant="outline" className="text-[10px]">{lab.region}</Badge>
+                    <Badge variant="outline" className="text-[10px]">{lab.region || "Default region"}</Badge>
                   </div>
                   {lab.provider === "aws" && <AwsNetworkPreflight labTemplateId={lab.id} />}
                   {launchErrors[lab.id] && (
@@ -214,17 +286,19 @@ export default function StudentDashboard() {
               ))}
             </div>
           )}
-        </div>
+        </section>
 
         {/* Session History */}
-        <div>
+        <section id="session-history" className="scroll-mt-20">
           <h2 className="text-lg font-semibold text-foreground mb-3 flex items-center gap-2">
             <History className="h-4 w-4" /> Session History
           </h2>
           {sessions.length === 0 ? (
             <Card>
-              <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                No sessions yet. Launch a lab to get started!
+              <CardContent className="py-10 text-center space-y-1">
+                <Clock className="h-5 w-5 mx-auto text-muted-foreground" />
+                <p className="text-sm text-foreground">No sessions yet</p>
+                <p className="text-xs text-muted-foreground">Your lab activity will appear here once you launch a lab.</p>
               </CardContent>
             </Card>
           ) : (
@@ -287,7 +361,7 @@ export default function StudentDashboard() {
               </CardContent>
             </Card>
           )}
-        </div>
+        </section>
       </div>
 
       {/* Floating AI Chat */}
