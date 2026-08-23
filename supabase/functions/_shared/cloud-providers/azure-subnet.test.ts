@@ -92,6 +92,11 @@ Deno.test("creates the lab network when the subscription has no usable subnet", 
     if (url.includes("/providers/Microsoft.Network/virtualNetworks?")) {
       return new Response(JSON.stringify({ value: [] }), { status: 200 });
     }
+    // The deterministic managed subnet does not exist yet, so the GET probe
+    // must 404 before the create path is exercised.
+    if ((init?.method ?? "GET") === "GET" && url.includes("/subnets/")) {
+      return new Response(JSON.stringify({ error: { code: "NotFound" } }), { status: 404 });
+    }
     return new Response(JSON.stringify({ id: "created" }), { status: 200 });
   });
   try {
