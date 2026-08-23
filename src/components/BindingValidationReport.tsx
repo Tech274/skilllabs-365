@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { wizardFor, missingRequiredFields, bindingArtifacts, downloadArtifact } from "@/lib/binding-wizard";
+import { wizardFor, missingRequiredFields, bindingArtifacts, downloadArtifact, type WizardContext } from "@/lib/binding-wizard";
 
 
 export interface BindingPreviewShape {
@@ -30,6 +30,8 @@ interface Props {
   preview: BindingPreviewShape;
   binding: Record<string, string>;
   templateId?: string;
+  /** Live platform identity substituted into generated artifacts. */
+  wizardContext?: WizardContext;
 }
 
 /**
@@ -37,11 +39,11 @@ interface Props {
  * permissions, the policy conditions that will apply, and every required field
  * still missing — all before anything is saved.
  */
-export function BindingValidationReport({ preview, binding, templateId }: Props) {
+export function BindingValidationReport({ preview, binding, templateId, wizardContext }: Props) {
   const def = wizardFor(preview.provider);
   const missing = missingRequiredFields(preview.provider, binding);
   const conditions = def ? def.conditions(binding) : [];
-  const artifacts = bindingArtifacts(preview.provider, binding);
+  const artifacts = bindingArtifacts(preview.provider, binding, wizardContext);
   const [busy, setBusy] = useState<string | null>(null);
 
   /**

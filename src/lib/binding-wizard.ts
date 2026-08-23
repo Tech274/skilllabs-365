@@ -28,9 +28,17 @@ export interface WizardDefinition {
   /** Common failure this policy fixes — shown as a warning callout. */
   policyWarning: string;
   /** Builds the exact JSON document that will be applied in the cloud. */
-  policy: (b: Record<string, string>) => string;
+  policy: (b: Record<string, string>, ctx?: WizardContext) => string;
   /** Plain-language conditions embedded in the policy (shown in the report). */
   conditions: (b: Record<string, string>) => string[];
+}
+
+/** Live platform identity substituted into the generated policy documents. */
+export interface WizardContext {
+  /** GCP: client_email of the governing service account (the impersonator). */
+  platformServiceAccount?: string | null;
+  /** AWS: account id of the platform credentials. */
+  platformAccountId?: string | null;
 }
 
 const AZURE_READER = "acdd72a7-3385-48ef-bd42-f606fba81ae7";
@@ -62,14 +70,14 @@ export const BINDING_WIZARDS: Record<WizardProvider, WizardDefinition> = {
       "Attach this trust policy to the lab role in AWS IAM so the platform is allowed to assume it. Replace the placeholder with the AWS account ID of the resource provider credentials configured under Admin → Resource Providers.",
     policyWarning:
       "A missing or mismatched trust policy is what causes “STS AssumeRole failed (403): … is not authorized to perform: sts:AssumeRole”. Fix it here before learners try again.",
-    policy: (b) =>
+    policy: (b, ctx) =>
       JSON.stringify(
         {
           Version: "2012-10-17",
           Statement: [
             {
               Effect: "Allow",
-              Principal: { AWS: "arn:aws:iam::<PLATFORM_ACCOUNT_ID>:root" },
+              Principal: { AWS: `arn:aws:iam::${ctx?.platformAccountId || "<PLATFORM_ACCOUNT_ID>"}:root` },
               Action: "sts:AssumeRole",
               ...(b.external_id ? { Condition: { StringEquals: { "sts:ExternalId": b.external_id } } } : {}),
             },
@@ -179,14 +187,14 @@ export const BINDING_WIZARDS: Record<WizardProvider, WizardDefinition> = {
       "Apply this binding in your Google Cloud project so the platform's service account may impersonate the lab service account, and so the learner grant carries a session expiry condition.",
     policyWarning:
       "Missing roles/iam.serviceAccountTokenCreator causes “PERMISSION_DENIED: The caller does not have permission to impersonate”. Grant it on the lab service account below.",
-    policy: (b) =>
+    policy: (b, ctx) =>
       JSON.stringify(
         {
           project: b.project_id || "<PROJECT_ID>",
           bindings: [
             {
               role: "roles/iam.serviceAccountTokenCreator",
-              members: ["serviceAccount:<PLATFORM_SERVICE_ACCOUNT>"],
+              members: [`serviceAccount:${ctx?.platformServiceAccount || "<PLATFORM_SERVICE_ACCOUNT>"}`],
               resource: `projects/${b.project_id || "<PROJECT_ID>"}/serviceAccounts/${b.lab_service_account || "<LAB_SERVICE_ACCOUNT>"}`,
             },
             ...(b.user_role
@@ -243,7 +251,7 @@ export interface BindingArtifact {
  * for the current binding. Downloadable one-click from the validation report
  * before the template is saved.
  */
-export function bindingArtifacts(provider: string, binding: Record<string, string>): BindingArtifact[] {
+export function bindingArtifacts(provider: string, binding: Record<string, string>, ctx?: WizardContext): BindingArtifact[] {
   const def = wizardFor(provider);
   if (!def) return [];
   const stamp = new Date().toISOString().slice(0, 10);
@@ -252,7 +260,7 @@ export function bindingArtifacts(provider: string, binding: Record<string, strin
       id: `${provider}-policy`,
       label: def.policyLabel,
       filename: `${provider}-${def.policyLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${stamp}.json`,
-      content: def.policy(binding),
+      content: def.policy(binding, ctx),
       mime: "application/json",
       description: def.policyHelp,
     },
