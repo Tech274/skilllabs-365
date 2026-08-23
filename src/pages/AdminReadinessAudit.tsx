@@ -199,6 +199,31 @@ export default function AdminReadinessAudit() {
               {fields.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}
             </SelectContent>
           </Select>
+          <Select value={status} onValueChange={(v) => setStatus(v as TimelineKind | "all")}>
+            <SelectTrigger><SelectValue placeholder="Status" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Any status</SelectItem>
+              <SelectItem value="blocked">Blocked</SelectItem>
+              <SelectItem value="resolved">Resolved</SelectItem>
+              <SelectItem value="resolve_failed">Re-validation failed</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={range} onValueChange={(v) => setRange(v as TimeRange)}>
+            <SelectTrigger><SelectValue placeholder="Time range" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All time</SelectItem>
+              <SelectItem value="24h">Last 24 hours</SelectItem>
+              <SelectItem value="7d">Last 7 days</SelectItem>
+              <SelectItem value="30d">Last 30 days</SelectItem>
+              <SelectItem value="custom">Custom range…</SelectItem>
+            </SelectContent>
+          </Select>
+          {range === "custom" && (
+            <>
+              <Input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
+              <Input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+            </>
+          )}
         </div>
 
         <Tabs value={view} onValueChange={(v) => setView(v as typeof view)}>
