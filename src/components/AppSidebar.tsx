@@ -66,6 +66,7 @@ const adminItems: NavNode[] = [
       { title: "Admin Audit Log", url: "/admin/audit-log", icon: ClipboardList },
       { title: "Session Audit Log", url: "/audit-log", icon: ClipboardList },
       { title: "Readiness Blocks", url: "/admin/readiness-audit", icon: ClipboardList },
+      { title: "Readiness Timeline", url: "/admin/readiness-timeline", icon: History },
       { title: "Cloud Access Audit", url: "/admin/access-audit", icon: ShieldCheck },
       { title: "Lab Assignments", url: "/admin/lab-assignment-audit", icon: ClipboardList },
       { title: "Watchdog Queue", url: "/admin/watchdog-queue", icon: Activity },
