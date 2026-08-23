@@ -60,6 +60,12 @@ interface VMRow {
 
 type LabTemplate = Tables<"lab_templates">;
 
+function isPlaceholderName(name: string): boolean {
+  const compact = name.replace(/[^a-zA-Z0-9]/g, "");
+  if (compact.length <= 4) return true;
+  return /^[A-Z0-9]+$/.test(compact);
+}
+
 const Index = () => {
   const [vms, setVms] = useState<VMRow[]>([]);
   const [vmLoading, setVmLoading] = useState(true);
