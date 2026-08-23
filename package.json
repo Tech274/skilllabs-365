@@ -6,7 +6,7 @@
   "scripts": {
     "predev": "bunx tsx scripts/generate-sitemap.ts",
     "dev": "vite",
-    "prebuild": "bunx tsx scripts/generate-sitemap.ts",
+    "prebuild": "bunx tsx scripts/generate-sitemap.ts && bunx tsx scripts/validate-sitemap.ts",
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
@@ -16,7 +16,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "verify": "bash scripts/verify.sh",
     "functions:check": "bash scripts/deno-check.sh",
-    "functions:test": "deno test --allow-all --no-check supabase/functions/"
+    "functions:test": "deno test --allow-all --no-check supabase/functions/",
+    "sitemap:generate": "bunx tsx scripts/generate-sitemap.ts",
+    "sitemap:validate": "bunx tsx scripts/validate-sitemap.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
