@@ -1468,6 +1468,39 @@ export type Database = {
           },
         ]
       }
+      student_lab_assignment_audit: {
+        Row: {
+          action: string
+          actor_id: string | null
+          assignment_id: string | null
+          created_at: string
+          detail: Json
+          id: string
+          lab_template_id: string
+          student_id: string
+        }
+        Insert: {
+          action: string
+          actor_id?: string | null
+          assignment_id?: string | null
+          created_at?: string
+          detail?: Json
+          id?: string
+          lab_template_id: string
+          student_id: string
+        }
+        Update: {
+          action?: string
+          actor_id?: string | null
+          assignment_id?: string | null
+          created_at?: string
+          detail?: Json
+          id?: string
+          lab_template_id?: string
+          student_id?: string
+        }
+        Relationships: []
+      }
       student_lab_assignments: {
         Row: {
           assigned_at: string
