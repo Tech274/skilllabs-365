@@ -510,17 +510,26 @@ export default function LabManagement() {
     setAssigningLab(lab);
     setAssignLoading(true);
     setAssignDialogOpen(true);
-    const [roleRes, assignRes] = await Promise.all([
+    const [instructorRoleRes, studentRoleRes, assignRes, studentAssignRes] = await Promise.all([
       supabase.from("user_roles").select("user_id").eq("role", "instructor"),
+      supabase.from("user_roles").select("user_id").eq("role", "student"),
       supabase.from("lab_assignments").select("instructor_id").eq("lab_template_id", lab.id),
+      supabase.from("student_lab_assignments").select("student_id").eq("lab_template_id", lab.id).is("revoked_at", null),
     ]);
-    const instructorUserIds = roleRes.data?.map(r => r.user_id) ?? [];
+    const instructorUserIds = instructorRoleRes.data?.map(r => r.user_id) ?? [];
+    const studentUserIds = studentRoleRes.data?.map(r => r.user_id) ?? [];
     setAssignedInstructorIds(assignRes.data?.map(a => a.instructor_id) ?? []);
-    if (instructorUserIds.length > 0) {
-      const { data: profiles } = await supabase.from("profiles").select("user_id, display_name, email").in("user_id", instructorUserIds);
-      setInstructors(profiles ?? []);
+    setAssignedStudentIds(studentAssignRes.data?.map(a => a.student_id) ?? []);
+
+    const allIds = Array.from(new Set([...instructorUserIds, ...studentUserIds]));
+    if (allIds.length > 0) {
+      const { data: profiles } = await supabase.from("profiles").select("user_id, display_name, email").in("user_id", allIds);
+      const list = profiles ?? [];
+      setInstructors(list.filter(p => instructorUserIds.includes(p.user_id)));
+      setStudents(list.filter(p => studentUserIds.includes(p.user_id)));
     } else {
       setInstructors([]);
+      setStudents([]);
     }
     setAssignLoading(false);
   };
@@ -539,6 +548,32 @@ export default function LabManagement() {
     if (error) { toast({ title: "Error", description: error.message, variant: "destructive" }); return; }
     setAssignedInstructorIds(prev => prev.filter(id => id !== instructorId));
     toast({ title: "Removed", description: "Instructor removed from lab." });
+  };
+
+  const handleAssignStudent = async (studentId: string) => {
+    if (!assigningLab) return;
+    const { data: authData } = await supabase.auth.getUser();
+    const { error } = await supabase
+      .from("student_lab_assignments")
+      .upsert(
+        { lab_template_id: assigningLab.id, student_id: studentId, assigned_by: authData.user?.id ?? null, revoked_at: null },
+        { onConflict: "lab_template_id,student_id" },
+      );
+    if (error) { toast({ title: "Error", description: error.message, variant: "destructive" }); return; }
+    setAssignedStudentIds(prev => [...prev, studentId]);
+    toast({ title: "Assigned", description: "Student can now see and launch this lab." });
+  };
+
+  const handleUnassignStudent = async (studentId: string) => {
+    if (!assigningLab) return;
+    const { error } = await supabase
+      .from("student_lab_assignments")
+      .delete()
+      .eq("lab_template_id", assigningLab.id)
+      .eq("student_id", studentId);
+    if (error) { toast({ title: "Error", description: error.message, variant: "destructive" }); return; }
+    setAssignedStudentIds(prev => prev.filter(id => id !== studentId));
+    toast({ title: "Removed", description: "Student removed from this lab." });
   };
 
   const uniqueValues = (key: "publisher" | "offer" | "sku" | "version") =>
