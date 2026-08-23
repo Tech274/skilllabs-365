@@ -97,7 +97,7 @@ export function VmBindingDialog({
       body: { action: "evaluate", lab_template_id: lab.id },
     });
     if (fnError) {
-      setError(await readFunctionError(fnError, "Could not evaluate binding readiness."));
+      setError(await readFunctionError(fnError, data));
       setLoading(false);
       return;
     }
@@ -148,7 +148,7 @@ export function VmBindingDialog({
     });
     setSaving(false);
     if (fnError) {
-      const message = await readFunctionError(fnError, "Could not save the provider binding.");
+      const message = await readFunctionError(fnError, data);
       setError(message);
       toast({ title: "Binding not saved", description: message, variant: "destructive" });
       return;
