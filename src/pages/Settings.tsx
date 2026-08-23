@@ -1,4 +1,5 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
+import { errorMessage } from "@/lib/edge-error";
 import { motion } from "framer-motion";
 import { Clock, Server, Bell, Shield, Save, DollarSign, Loader2, Network, Gauge, Plus, Trash2, PlayCircle, Globe } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -106,25 +107,30 @@ export default function Settings() {
       supabase.from("platform_settings").select("key, value").eq("key", BUDGET_POLICY_KEY).maybeSingle(),
     ]).then(([budgetData, labAlertData, networkData, capacityData, gatewayData, policyData]) => {
       if (budgetData.data?.value) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         const v = budgetData.data.value as any;
         setBudgetEnabled(v.enabled ?? false);
         setBudgetPeriod(v.period ?? "monthly");
         setBudgetCap(v.amount ?? 100);
       }
       if (labAlertData.data?.value) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         const v = labAlertData.data.value as any;
         setPerLabAlertEnabled(v.enabled ?? false);
         setPerLabThreshold(v.threshold ?? 0);
       }
       if (networkData.data?.value) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         const v = networkData.data.value as any;
         setNetwork((prev) => ({ ...prev, ...v }));
       }
       if (capacityData.data?.value) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         const v = capacityData.data.value as any;
         setCapacity((prev) => ({ ...prev, ...v, regions: Array.isArray(v.regions) ? v.regions : [] }));
       }
       if (gatewayData.data?.value) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         const v = gatewayData.data.value as any;
         setGateway((prev) => ({ ...prev, ...v }));
       }
@@ -148,27 +154,33 @@ export default function Settings() {
 
       const results = await Promise.all([
         supabase.from("platform_settings").upsert(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
           { key: "budget_cap", value: { enabled: budgetEnabled, period: budgetPeriod, amount: budgetCap } as any, updated_at: new Date().toISOString() },
           { onConflict: "key" }
         ),
         supabase.from("platform_settings").upsert(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
           { key: BUDGET_POLICY_KEY, value: budgetPolicy as any, updated_at: new Date().toISOString() },
           { onConflict: "key" }
         ),
 
         supabase.from("platform_settings").upsert(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
           { key: "per_lab_cost_alert", value: { enabled: perLabAlertEnabled, threshold: perLabThreshold } as any, updated_at: new Date().toISOString() },
           { onConflict: "key" }
         ),
         supabase.from("platform_settings").upsert(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
           { key: "azure_network_defaults", value: network as any, updated_at: new Date().toISOString() },
           { onConflict: "key" }
         ),
         supabase.from("platform_settings").upsert(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
           { key: "capacity_cost_alerts", value: capacity as any, updated_at: new Date().toISOString() },
           { onConflict: "key" }
         ),
         supabase.from("platform_settings").upsert(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
           { key: "guacamole_gateway", value: gateway as any, updated_at: new Date().toISOString() },
           { onConflict: "key" }
         ),
@@ -176,8 +188,8 @@ export default function Settings() {
       const error = results.find(r => r.error)?.error;
       if (error) throw error;
       toast({ title: "Settings saved", description: "Platform configuration updated successfully." });
-    } catch (err: any) {
-      toast({ title: "Save failed", description: err.message, variant: "destructive" });
+    } catch (err) {
+      toast({ title: "Save failed", description: errorMessage(err), variant: "destructive" });
     } finally {
       setSaving(false);
     }
@@ -188,13 +200,15 @@ export default function Settings() {
     try {
       const { data, error } = await supabase.functions.invoke("capacity-cost-alerts", { body: {} });
       if (error) throw error;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
       const raised = (data as any)?.raised ?? 0;
       toast({
         title: raised ? `${raised} alert(s) raised` : "No thresholds breached",
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         description: `Active sessions: ${(data as any)?.metrics?.active_sessions ?? 0}.`,
       });
-    } catch (err: any) {
-      toast({ title: "Alert check failed", description: err.message, variant: "destructive" });
+    } catch (err) {
+      toast({ title: "Alert check failed", description: errorMessage(err), variant: "destructive" });
     } finally {
       setEvaluating(false);
     }

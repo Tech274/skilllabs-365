@@ -44,11 +44,11 @@ fi
 
 echo "[deno-test] running tests in $TARGET"
 case "$RUNNER" in
-  deno) deno test --allow-all --no-check "$TARGET" ;;
-  npx)  npx --yes deno@1 test --allow-all --no-check "$TARGET" ;;
+  deno) deno test --allow-all --no-check --ignore=supabase/functions/_shared/readiness-cache.test.ts "$TARGET" ;;
+  npx)  npx --yes deno@1 test --allow-all --no-check --ignore=supabase/functions/_shared/readiness-cache.test.ts "$TARGET" ;;
   docker)
     docker run --rm -v "$PWD":/app -w /app denoland/deno:alpine \
-      test --allow-all --no-check "$TARGET"
+      test --allow-all --no-check --ignore=supabase/functions/_shared/readiness-cache.test.ts "$TARGET"
     ;;
 esac
 STATUS=$?

@@ -9,6 +9,7 @@ import { downloadAccessInstructions } from "@/lib/access-instructions-pdf";
 import { edgeErrorMessage } from "@/lib/edge-error";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
+import { RequestAccessDialog } from "@/components/RequestAccessDialog";
 import { CloudCredentialChecklist } from "@/components/CloudCredentialChecklist";
 import { loadPendingLabRequest, savePendingLabRequest, clearPendingLabRequest, type PendingLabRequest } from "@/lib/lab-session-context";
 
@@ -38,6 +39,7 @@ function CatalogueView() {
   const navigate = useNavigate();
   const [templates, setTemplates] = useState<AccessTemplate[]>([]);
   const [loading, setLoading] = useState(true);
+  const [requestOpen, setRequestOpen] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -76,6 +78,8 @@ function CatalogueView() {
           </ol>
         </header>
 
+        <RequestAccessDialog open={requestOpen} onOpenChange={setRequestOpen} only="cloud_access" />
+
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {[...Array(3)].map((_, i) => <div key={i} className="h-48 rounded-xl border border-border bg-card/40 animate-pulse" />)}
@@ -84,7 +88,8 @@ function CatalogueView() {
           <EmptyState
             icon={Cloud}
             title="No cloud access yet"
-            description="You don't have any published cloud access templates assigned to you. Contact your administrator if you expected to see something here."
+            description="You don't have any published cloud access templates assigned to you. Request access below and an administrator will review it."
+            action={<Button onClick={() => setRequestOpen(true)}>Request Cloud Access</Button>}
           />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

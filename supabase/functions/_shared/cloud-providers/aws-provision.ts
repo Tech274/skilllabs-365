@@ -266,8 +266,8 @@ set -e
 id -u ${labUsername} >/dev/null 2>&1 || useradd -m -s /bin/bash ${labUsername}
 echo '${labUsername}:${labPassword}' | chpasswd
 usermod -aG wheel ${labUsername} 2>/dev/null || usermod -aG sudo ${labUsername} 2>/dev/null || true
-sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
-sed -i 's/^#\?KbdInteractiveAuthentication.*/KbdInteractiveAuthentication no/' /etc/ssh/sshd_config
+sed -i 's/^#\\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+sed -i 's/^#\\?KbdInteractiveAuthentication.*/KbdInteractiveAuthentication no/' /etc/ssh/sshd_config
 mkdir -p /etc/ssh/sshd_config.d
 printf 'PasswordAuthentication yes\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/60-lab.conf
 systemctl restart sshd || systemctl restart ssh || true

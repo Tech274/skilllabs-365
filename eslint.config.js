@@ -5,7 +5,10 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist"] },
+  // `supabase/functions/mcp/index.ts` is a build artifact of the MCP server
+  // bundler, not hand-written source, so linting it is noise.
+  { ignores: ["dist", "supabase/functions/mcp/index.ts"] },
+
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],
@@ -23,4 +26,16 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": "off",
     },
   },
+  {
+    // Edge functions run on Deno, not in the browser, and talk to Supabase
+    // through service clients that have no generated types available in this
+    // (Node/Vite) tsconfig — `any` there is unavoidable, so surface it as a
+    // warning rather than a build-blocking error.
+    files: ["supabase/functions/**/*.ts"],
+    languageOptions: { globals: { ...globals.node, Deno: "readonly" } },
+    rules: {
+      "@typescript-eslint/no-explicit-any": "warn",
+    },
+  },
 );
+

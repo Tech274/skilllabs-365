@@ -1,7 +1,8 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
+import { errorMessage } from "@/lib/edge-error";
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
-import { Monitor, Terminal, Users, Clock, Play, Loader2, BarChart3, TrendingUp, AlertCircle } from "lucide-react";
+import { Monitor, Terminal, Users, Clock, Play, Loader2, BarChart3, TrendingUp, AlertCircle, ClipboardList } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { readFunctionError } from "@/lib/function-error";
@@ -57,6 +58,19 @@ export default function InstructorDashboard() {
 
   // Store labIds at component level for realtime filtering
   const [labIds, setLabIds] = useState<string[]>([]);
+  const [pendingRequests, setPendingRequests] = useState(0);
+
+  // Pending access requests this instructor can act on (VM labs only).
+  useEffect(() => {
+    (async () => {
+      const { count } = await supabase
+        .from("access_requests")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "pending")
+        .eq("resource_type", "vm_lab");
+      setPendingRequests(count ?? 0);
+    })();
+  }, [labIds]);
 
   const buildStudentProgress = async (sessionData: SessionRow[]) => {
     const studentMap = new Map<string, StudentProgress>();
@@ -144,10 +158,10 @@ export default function InstructorDashboard() {
       if (error || data?.error) throw new Error(await readFunctionError(error, data));
       toast({ title: "VM Ready", description: "Redirecting to your lab session..." });
       navigate(`/labs/session/${lab.id}?vm_id=${data.vm_id}`);
-    } catch (err: any) {
+    } catch (err) {
       // Failed attempt: next click should be a fresh provisioning operation.
       resetIdempotency(`provision:${lab.id}`);
-      toast({ title: "Launch Failed", description: err.message || "Failed to provision VM.", variant: "destructive" });
+      toast({ title: "Launch Failed", description: errorMessage(err) || "Failed to provision VM.", variant: "destructive" });
     } finally {
       setLaunchingId(null);
     }
@@ -208,12 +222,13 @@ export default function InstructorDashboard() {
         </div>
 
         {/* KPI Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
           {[
             { label: "Assigned Labs", value: labs.length, icon: Monitor, action: () => scrollToSection("instructor-labs"), hint: "View your labs" },
             { label: "Active Sessions", value: activeSessions, icon: Users, to: "/sessions", hint: "Open sessions" },
             { label: "Completed", value: completedSessions, icon: TrendingUp, to: "/sessions", hint: "Open sessions" },
             { label: "Students", value: students.length, icon: BarChart3, action: () => scrollToSection("instructor-students"), hint: "View student progress" },
+            { label: "Pending Requests", value: pendingRequests, icon: ClipboardList, to: "/admin/access-requests", hint: "Review access requests" },
           ].map((kpi, i) => {
             const inner = (
               <Card className="h-full transition-all hover:border-primary/50 hover:bg-muted/20">

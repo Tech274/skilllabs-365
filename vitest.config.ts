@@ -8,7 +8,9 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
-    include: ["src/**/*.{test,spec}.{ts,tsx}"],
+    // The readiness cache is plain TS shared with the edge runtime but its test
+    // is written for Vitest, so it is included explicitly (Deno skips it).
+    include: ["src/**/*.{test,spec}.{ts,tsx}", "supabase/functions/_shared/readiness-cache.test.ts"],
   },
   resolve: {
     alias: { "@": path.resolve(__dirname, "./src") },

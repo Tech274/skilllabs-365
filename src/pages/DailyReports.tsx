@@ -11,10 +11,24 @@ import {
 } from "recharts";
 import { AiInsightCard } from "@/components/AiInsightCard";
 
+/** Shape of one entry in the per-region quota snapshot the daily report writes. */
+interface QuotaItem { name: string; current?: number; limit?: number; pct?: number }
+
+/** The report payload is stored as JSON; these are the fields the UI reads. */
+interface ReportData {
+  date?: string;
+  error?: string;
+  sessions_today?: { started?: number; completed?: number };
+  vm_summary?: { total?: number; by_status?: Record<string, number> };
+  cleanup?: { vms_cleaned_today?: number };
+  quota?: Record<string, QuotaItem[]>;
+  [key: string]: unknown;
+}
+
 interface Report {
   id: string;
   report_date: string;
-  data: any;
+  data: ReportData;
   created_at: string;
 }
 
@@ -31,8 +45,8 @@ const DailyReports = () => {
         .order("report_date", { ascending: false })
         .limit(30);
       if (data) {
-        setReports(data as Report[]);
-        if (data.length > 0) setSelected(data[0] as Report);
+        setReports(data as unknown as Report[]);
+        if (data.length > 0) setSelected(data[0] as unknown as Report);
       }
       setLoading(false);
     };
@@ -195,8 +209,8 @@ const DailyReports = () => {
                         <Cpu className="h-4 w-4 text-primary" /> Quota Snapshot
                       </h4>
                       <div className="space-y-3">
-                        {Object.entries(d.quota).map(([region, items]: [string, any]) =>
-                          Array.isArray(items) && items.map((q: any) => (
+                        {Object.entries(d.quota ?? {}).map(([region, items]) =>
+                          Array.isArray(items) && items.map((q) => (
                             <div key={`${region}-${q.name}`} className="rounded-lg border border-border/50 bg-muted/30 p-3 space-y-2">
                               <div className="flex items-center justify-between">
                                 <span className="text-xs font-medium text-foreground">{q.name}</span>

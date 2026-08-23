@@ -37,7 +37,7 @@ function sendBrowserNotification(title: string, body: string) {
 
 function playReadyChime() {
   try {
-    const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+    const ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
     const notes = [523.25, 659.25, 783.99]; // C5, E5, G5 chord arpeggio
     notes.forEach((freq, i) => {
       const osc = ctx.createOscillator();
@@ -57,7 +57,7 @@ function playReadyChime() {
 
 function playFailChime() {
   try {
-    const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+    const ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "square";

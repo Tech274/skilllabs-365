@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { Bell, Shield, Server, Activity, AlertTriangle, CheckCircle2, X, Cpu } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
@@ -14,7 +15,7 @@ interface Notification {
   read: boolean;
 }
 
-const typeConfig: Record<string, { icon: any; color: string; bg: string }> = {
+const typeConfig: Record<string, { icon: LucideIcon; color: string; bg: string }> = {
   quota_critical: { icon: AlertTriangle, color: 'text-destructive', bg: 'bg-destructive/10' },
   quota_warning: { icon: Cpu, color: 'text-warning', bg: 'bg-warning/10' },
   waf: { icon: Shield, color: 'text-destructive', bg: 'bg-destructive/10' },

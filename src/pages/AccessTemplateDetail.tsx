@@ -52,7 +52,7 @@ interface BindingPreview {
 
 
 
-interface Profile { user_id: string; display_name: string | null; email: string | null; azure_object_id: string | null; }
+interface Profile { user_id: string; display_name: string | null; email: string | null; azure_object_id: string | null; gcp_principal_email: string | null; }
 
 export default function AccessTemplateDetail() {
   const { id } = useParams<{ id: string }>();
@@ -93,7 +93,7 @@ export default function AccessTemplateDetail() {
       supabase.from("template_workspace_batches").select("*").eq("template_id", id).order("created_at", { ascending: false }),
       supabase.from("access_sessions").select("*").eq("template_id", id).order("started_at", { ascending: false }).limit(100),
       supabase.from("template_assignments").select("*").eq("template_id", id).is("revoked_at", null),
-      supabase.from("profiles").select("user_id, display_name, email, azure_object_id").limit(500),
+      supabase.from("profiles").select("user_id, display_name, email, azure_object_id, gcp_principal_email").limit(500),
     ]);
     const { data: accRows } = await supabase
       .from("cloud_provider_accounts")
@@ -593,6 +593,7 @@ export default function AccessTemplateDetail() {
                       <TableHead>Type</TableHead>
                       <TableHead>User / Org</TableHead>
                       {tpl.provider === "azure" && <TableHead>Azure Identity</TableHead>}
+                      {tpl.provider === "gcp" && <TableHead>GCP Identity</TableHead>}
                       <TableHead>Granted</TableHead>
                       <TableHead className="text-right">Actions</TableHead>
                     </TableRow>
@@ -776,6 +777,26 @@ export default function AccessTemplateDetail() {
                     className="font-mono text-xs"
                   />
                   <p className="text-[11px] text-muted-foreground">Required for temporary Azure RBAC assignment.</p>
+                </div>
+              )}
+
+              {tpl.provider === "gcp" && assignUserId && (
+                <div className="rounded-lg border border-border bg-muted/10 p-3 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-foreground">GCP identity</span>
+                    {profileFor(assignUserId)?.gcp_principal_email ? (
+                      <Badge variant="outline" className="bg-success/10 text-success border-success/30 gap-1">
+                        <CheckCircle2 className="h-3 w-3" /> Saved
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="bg-warning/10 text-warning border-warning/30">Check identity</Badge>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    {profileFor(assignUserId)?.gcp_principal_email
+                      ? profileFor(assignUserId)?.gcp_principal_email
+                      : "GCP templates that grant a learner IAM role require the learner's GCP principal email. Set it in User Management → Cloud identity."}
+                  </p>
                 </div>
               )}
 

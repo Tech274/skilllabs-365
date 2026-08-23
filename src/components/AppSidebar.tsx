@@ -51,6 +51,7 @@ const adminItems: NavNode[] = [
     title: "Access", url: "/admin/access-catalogue", icon: KeyRound,
     children: [
       { title: "Cloud Access", url: "/admin/access-catalogue", icon: KeyRound },
+      { title: "Access Requests", url: "/admin/access-requests", icon: ClipboardList },
       { title: "User Management", url: "/users", icon: Users },
     ],
   },
@@ -65,6 +66,7 @@ const adminItems: NavNode[] = [
   {
     title: "Audit Logs", url: "/admin/audit-log", icon: ClipboardList,
     children: [
+      { title: "Platform Audit", url: "/admin/platform-audit", icon: ClipboardList },
       { title: "Admin Audit Log", url: "/admin/audit-log", icon: ClipboardList },
       { title: "Session Audit Log", url: "/audit-log", icon: ClipboardList },
       { title: "Readiness Blocks", url: "/admin/readiness-audit", icon: ClipboardList },
@@ -79,6 +81,7 @@ const adminItems: NavNode[] = [
 
 const instructorItems: NavNode[] = [
   { title: "Dashboard", url: "/instructor", icon: GraduationCap },
+  { title: "Access Requests", url: "/admin/access-requests", icon: ClipboardList },
   { title: "Sessions", url: "/sessions", icon: Users },
 ];
 

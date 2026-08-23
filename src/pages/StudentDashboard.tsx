@@ -1,4 +1,5 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
+import { errorMessage } from "@/lib/edge-error";
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import {
@@ -22,6 +23,7 @@ import { AwsNetworkPreflight } from "@/components/AwsNetworkPreflight";
 import { useProvisioning } from "@/hooks/use-provisioning";
 import { estimateLabCost } from "@/lib/azure-pricing";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
+import { RequestAccessDialog } from "@/components/RequestAccessDialog";
 
 type LabTemplate = Tables<"lab_templates">;
 type Session = Tables<"sessions">;
@@ -36,6 +38,8 @@ export default function StudentDashboard() {
   const [cloudTemplates, setCloudTemplates] = useState<AccessTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
+  const [requestOpen, setRequestOpen] = useState(false);
+
   const [launchErrors, setLaunchErrors] = useState<Record<string, string>>({});
   const [launchErrorPayloads, setLaunchErrorPayloads] = useState<Record<string, { missing_fields?: string[]; setting?: string; suggestion?: string } | null>>({});
 
@@ -87,9 +91,9 @@ export default function StudentDashboard() {
         provisioning.startProvisioning(lab.id, lab.name, data.vm_id);
         toast({ title: "VM Provisioning", description: "Your lab environment is starting up..." });
       }
-    } catch (err: any) {
+    } catch (err) {
       resetIdempotency(`provision:${lab.id}`);
-      const message = err.message || "Failed to provision VM. Please try again.";
+      const message = errorMessage(err) || "Failed to provision VM. Please try again.";
       setLaunchErrors((prev) => ({ ...prev, [lab.id]: message }));
       toast({ title: "Launch Failed", description: message, variant: "destructive" });
     } finally {
@@ -166,11 +170,16 @@ export default function StudentDashboard() {
             <Button asChild variant="outline" size="sm">
               <a href="#available-labs">Browse Labs</a>
             </Button>
+            <Button variant="outline" size="sm" onClick={() => setRequestOpen(true)}>
+              Request Access
+            </Button>
             <Button asChild size="sm">
               <Link to="/cloud-access">Cloud Access</Link>
             </Button>
           </div>
         </header>
+
+        <RequestAccessDialog open={requestOpen} onOpenChange={setRequestOpen} />
 
         {/* KPI tiles */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
