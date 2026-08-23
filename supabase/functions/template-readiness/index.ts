@@ -90,6 +90,18 @@ Deno.serve(async (req) => {
         });
       }
     }
+    // GCP only needs a learner identity when the template grants the learner an
+    // IAM role directly; lab_service_account-only templates do not.
+    if (
+      readiness.provider === "gcp"
+      && gcpGrantsUserRole(readiness.effective_config, readiness.account_config)
+    ) {
+      const { data: prof } = await admin
+        .from("profiles").select("gcp_principal_email").eq("user_id", auth.userId).maybeSingle();
+      if (!prof?.gcp_principal_email || !String(prof.gcp_principal_email).trim()) {
+        blockers.unshift({ field: "gcp_principal_email", message: GCP_PRINCIPAL_EMAIL_MESSAGE });
+      }
+    }
 
     const payload = {
       ready: blockers.length === 0,
