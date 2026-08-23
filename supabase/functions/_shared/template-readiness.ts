@@ -19,7 +19,12 @@ export interface TemplateReadiness {
   blockers: ReadinessBlocker[];
   warnings: ReadinessBlocker[];
   provider_account_linked: boolean;
+  /** Template provider_config merged over the linked provider account defaults. */
+  effective_config: Record<string, unknown>;
+  /** Raw config of the linked provider account (null when none is linked). */
+  account_config: Record<string, unknown> | null;
 }
+
 
 /** Evaluates a template's binding + linked resource provider credentials. */
 export async function evaluateTemplateReadiness(
