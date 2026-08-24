@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy, ExternalLink, Info, Loader2, RefreshCw, Star, TimerReset } from "lucide-react";
+import { Check, Copy, ExternalLink, Info, Star } from "lucide-react";
 
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
