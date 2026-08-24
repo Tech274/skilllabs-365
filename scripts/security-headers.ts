@@ -18,6 +18,10 @@
 const SUPABASE = ["https://*.supabase.co", "wss://*.supabase.co"];
 const LOVABLE = ["https://*.lovable.app", "https://*.lovableproject.com"];
 
+/** Google Fonts stylesheet + font files (Inter / JetBrains Mono branding). */
+const GOOGLE_FONTS_CSS = ["https://fonts.googleapis.com"];
+const GOOGLE_FONTS_FILES = ["https://fonts.gstatic.com"];
+
 /** Guacamole gateway (embedded in an iframe on the lab session page). */
 const GUACAMOLE = ["https://guac.skillhub365.co.in"];
 
@@ -49,6 +53,8 @@ export function contentSecurityPolicy(opts: HeaderOptions = {}): string {
     ...SUPABASE,
     ...GUACAMOLE,
     ...CLOUD_CONSOLES,
+    ...GOOGLE_FONTS_CSS,
+    ...GOOGLE_FONTS_FILES,
     ...extra,
     // Vite HMR + the dev overlay speak websocket to the local server.
     ...(dev ? ["ws:", "wss:", "http://localhost:*", "http://127.0.0.1:*", ...LOVABLE] : []),
@@ -63,9 +69,9 @@ export function contentSecurityPolicy(opts: HeaderOptions = {}): string {
     "default-src": ["'self'"],
     // React/Vite inject inline bootstrap + style tags; 'unsafe-eval' is dev-only (HMR).
     "script-src": ["'self'", "'unsafe-inline'", ...(dev ? ["'unsafe-eval'"] : [])],
-    "style-src": ["'self'", "'unsafe-inline'"],
+    "style-src": ["'self'", "'unsafe-inline'", ...GOOGLE_FONTS_CSS],
     "img-src": ["'self'", "data:", "blob:", "https:"],
-    "font-src": ["'self'", "data:"],
+    "font-src": ["'self'", "data:", ...GOOGLE_FONTS_FILES],
     "connect-src": connect,
     "frame-src": frame,
     "worker-src": ["'self'", "blob:"],
