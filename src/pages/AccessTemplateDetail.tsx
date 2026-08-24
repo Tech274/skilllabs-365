@@ -525,6 +525,7 @@ export default function AccessTemplateDetail() {
             <TabsTrigger value="assignments">Assignments ({assignments.length})</TabsTrigger>
             <TabsTrigger value="workspace">Workspace Batch ({wsBatches.length})</TabsTrigger>
             <TabsTrigger value="binding"><KeyRound className="h-3.5 w-3.5 mr-1" />Access Binding</TabsTrigger>
+            <TabsTrigger value="seats"><TicketCheck className="h-3.5 w-3.5 mr-1" />Seat Usage</TabsTrigger>
             <TabsTrigger value="reports"><BarChart3 className="h-3.5 w-3.5 mr-1" />Reports</TabsTrigger>
           </TabsList>
 
