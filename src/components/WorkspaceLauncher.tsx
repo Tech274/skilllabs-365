@@ -97,7 +97,7 @@ function useWorkspaceCredentials(workspace: Workspace | null, learnerIdentity: s
       workspace_name: workspace.name,
       credential_id: credentialId,
       event_type: eventType,
-      detail,
+      detail: detail as Tables<"workspace_credential_events">["detail"],
     });
     setActivityKey((k) => k + 1);
   }, [user, workspace]);
