@@ -2004,6 +2004,65 @@ export type Database = {
           },
         ]
       }
+      template_seat_events: {
+        Row: {
+          actor_id: string | null
+          created_at: string
+          event_type: string
+          id: string
+          max_sessions: number | null
+          provider: string | null
+          reason: string | null
+          region: string | null
+          seats_delta: number
+          session_id: string | null
+          sessions_used_after: number | null
+          template_id: string
+          template_name: string | null
+          user_id: string | null
+        }
+        Insert: {
+          actor_id?: string | null
+          created_at?: string
+          event_type: string
+          id?: string
+          max_sessions?: number | null
+          provider?: string | null
+          reason?: string | null
+          region?: string | null
+          seats_delta?: number
+          session_id?: string | null
+          sessions_used_after?: number | null
+          template_id: string
+          template_name?: string | null
+          user_id?: string | null
+        }
+        Update: {
+          actor_id?: string | null
+          created_at?: string
+          event_type?: string
+          id?: string
+          max_sessions?: number | null
+          provider?: string | null
+          reason?: string | null
+          region?: string | null
+          seats_delta?: number
+          session_id?: string | null
+          sessions_used_after?: number | null
+          template_id?: string
+          template_name?: string | null
+          user_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "template_seat_events_template_id_fkey"
+            columns: ["template_id"]
+            isOneToOne: false
+            referencedRelation: "access_templates"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       template_workspace_batches: {
         Row: {
           created_at: string
@@ -2420,7 +2479,12 @@ export type Database = {
         Returns: boolean
       }
       consume_template_session_quota: {
-        Args: { _template_id: string }
+        Args: {
+          _region?: string
+          _session_id?: string
+          _template_id: string
+          _user_id?: string
+        }
         Returns: Json
       }
       has_asset_access: {
@@ -2443,6 +2507,15 @@ export type Database = {
         Returns: boolean
       }
       is_platform_admin: { Args: { _user_id: string }; Returns: boolean }
+      reactivate_template_session_pool: {
+        Args: {
+          _max_sessions?: number
+          _reason?: string
+          _target_status?: string
+          _template_id: string
+        }
+        Returns: Json
+      }
       record_readiness_metric: {
         Args: {
           _count?: number
@@ -2451,6 +2524,19 @@ export type Database = {
           _template_id?: string
         }
         Returns: undefined
+      }
+      record_template_seat_admin_event: {
+        Args: { _event_type: string; _reason?: string; _template_id: string }
+        Returns: undefined
+      }
+      release_template_session_quota: {
+        Args: {
+          _reason?: string
+          _session_id?: string
+          _template_id: string
+          _user_id?: string
+        }
+        Returns: Json
       }
       search_workspaces: {
         Args: {
