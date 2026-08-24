@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Plus, Search, Cloud, BookOpen, Users as UsersIcon, Clock, CreditCard, Filter } from "lucide-react";
+import { Plus, Search, Cloud, BookOpen, Users as UsersIcon, Clock, CreditCard, Filter, Zap } from "lucide-react";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
