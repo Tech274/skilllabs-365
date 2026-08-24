@@ -74,15 +74,11 @@ async function recordLaunch(params: {
 }
 
 /**
- * Issues, refreshes and audits the learner's temporary credentials for a workspace.
- * A credential is auto-issued when none exists or the stored one already expired.
+ * Exposes the login IDs configured on the workspace template and audits
+ * copy / open actions. No credentials are generated for the learner.
  */
-function useWorkspaceCredentials(workspace: Workspace | null, learnerIdentity: string) {
+function useWorkspaceCredentials(workspace: Workspace | null) {
   const { user } = useAuth();
-  const [credential, setCredential] = useState<WorkspaceCredential | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
-  const expiredLogged = useRef<string | null>(null);
   const [activityKey, setActivityKey] = useState(0);
 
   const logEvent = useCallback(async (
@@ -102,88 +98,14 @@ function useWorkspaceCredentials(workspace: Workspace | null, learnerIdentity: s
     setActivityKey((k) => k + 1);
   }, [user, workspace]);
 
-  const issue = useCallback(async (reason: "issued" | "regenerated") => {
-    if (!user || !workspace) return;
-    setBusy(true);
-    const row = {
-      user_id: user.id,
-      workspace_id: workspace.id,
-      username: buildUsername(learnerIdentity, workspace.slug),
-      password: generatePassword(),
-      issued_at: new Date().toISOString(),
-      expires_at: expiryFromNow(),
-    };
-    const { data, error } = await supabase
-      .from("workspace_credentials")
-      .upsert(row, { onConflict: "user_id,workspace_id" })
-      .select("id, workspace_id, username, password, issued_at, expires_at, regenerated_count")
-      .single();
-    setBusy(false);
-    if (error || !data) {
-      toast({
-        title: "Could not issue credentials",
-        description: error?.message ?? "Please try again.",
-        variant: "destructive",
-      });
-      return;
-    }
-    setCredential(data as WorkspaceCredential);
-    expiredLogged.current = null;
-    await logEvent(reason, data.id, { expires_at: data.expires_at, ttl_minutes: CREDENTIAL_TTL_MINUTES });
-    if (reason === "regenerated") {
-      toast({ title: "Credentials regenerated", description: `Valid for ${CREDENTIAL_TTL_MINUTES} minutes.` });
-    }
-  }, [user, workspace, learnerIdentity, logEvent]);
-
-  // Load (or auto-issue) whenever the dialog targets a workspace.
-  useEffect(() => {
-    let cancelled = false;
-    if (!workspace || !user) { setCredential(null); return; }
-    setBusy(true);
-    supabase
-      .from("workspace_credentials")
-      .select("id, workspace_id, username, password, issued_at, expires_at, regenerated_count")
-      .eq("user_id", user.id)
-      .eq("workspace_id", workspace.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (cancelled) return;
-        setBusy(false);
-        if (data && !isExpired(data.expires_at)) {
-          setCredential(data as WorkspaceCredential);
-        } else {
-          setCredential(null);
-          void issue("issued");
-        }
-      });
-    return () => { cancelled = true; };
-    // `issue` is stable per workspace/user pair.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspace?.id, user?.id]);
-
-  // Live countdown ticker.
-  useEffect(() => {
-    if (!credential) return;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [credential]);
-
-  const remaining = msRemaining(credential?.expires_at, now);
-  const expired = Boolean(credential) && remaining <= 0;
-
-  // Audit the moment credentials lapse, exactly once per credential.
-  useEffect(() => {
-    if (!expired || !credential || expiredLogged.current === credential.id) return;
-    expiredLogged.current = credential.id;
-    void logEvent("expired", credential.id, { expires_at: credential.expires_at });
-  }, [expired, credential, logEvent]);
-
   return {
-    credential, busy, remaining, expired, activityKey,
-    regenerate: () => issue("regenerated"),
+    username: workspace?.username_placeholder ?? "",
+    password: workspace?.password_placeholder ?? "",
+    activityKey,
     logEvent,
   };
 }
+
 
 /** Single labelled value with a copy-to-clipboard button. */
 function CopyRow({ label, value, disabled, onCopied }: {
