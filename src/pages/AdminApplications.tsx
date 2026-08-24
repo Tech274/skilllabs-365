@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AppWindow, ExternalLink, Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { AppWindow, ExternalLink, Pencil, Plus, RotateCcw, Search, Trash2, Users } from "lucide-react";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { supabase } from "@/integrations/supabase/client";
@@ -24,6 +24,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import type { Workspace } from "@/components/WorkspaceLauncher";
+import { WorkspaceAssignmentDialog } from "@/components/WorkspaceAssignmentDialog";
 import {
   CATEGORY_COLORS, DEFAULT_LOGIN_BINDING_NOTE, DEFAULT_PASSWORD_PLACEHOLDER,
   DEFAULT_USERNAME_PLACEHOLDER, DEFAULT_WORKSPACE_CATALOG, DEFAULT_WORKSPACE_EMAIL_DOMAIN,
@@ -77,12 +78,21 @@ export default function AdminApplications() {
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Workspace | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
+  const [assignTarget, setAssignTarget] = useState<Workspace | null>(null);
+  const [assignCounts, setAssignCounts] = useState<Record<string, number>>({});
   const [domain, setDomain] = useState(DEFAULT_WORKSPACE_EMAIL_DOMAIN);
 
   const load = useCallback(async () => {
     const { data } = await supabase
       .from("platform_applications").select("*").order("category").order("name");
     setWorkspaces(data ?? []);
+    const { data: assignments } = await supabase
+      .from("workspace_assignments").select("workspace_id").is("revoked_at", null);
+    const counts: Record<string, number> = {};
+    for (const row of assignments ?? []) {
+      counts[row.workspace_id] = (counts[row.workspace_id] ?? 0) + 1;
+    }
+    setAssignCounts(counts);
     setLoading(false);
   }, []);
 
@@ -272,9 +282,17 @@ export default function AdminApplications() {
                       <p className="text-sm font-medium text-foreground truncate">{w.name}</p>
                       <p className="text-[11px] text-muted-foreground truncate">{w.category} · {w.slug}</p>
                     </div>
-                    <Badge variant={w.status === "active" ? "secondary" : "outline"} className="text-[10px]">
-                      {w.status}
-                    </Badge>
+                    <div className="flex flex-col items-end gap-1">
+                      <Badge variant={w.status === "active" ? "secondary" : "outline"} className="text-[10px]">
+                        {w.status}
+                      </Badge>
+                      <Badge
+                        variant={assignCounts[w.id] ? "outline" : "destructive"}
+                        className="text-[10px]"
+                      >
+                        {assignCounts[w.id] ?? 0} assigned
+                      </Badge>
+                    </div>
                   </div>
                   <p className="text-xs text-muted-foreground line-clamp-2">{w.description}</p>
                   <div className="flex items-center justify-between pt-1">
@@ -294,6 +312,9 @@ export default function AdminApplications() {
                           <ExternalLink className="h-3.5 w-3.5" />
                         </a>
                       </Button>
+                      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setAssignTarget(w)} aria-label={`Assign learners to ${w.name}`}>
+                        <Users className="h-3.5 w-3.5" />
+                      </Button>
                       <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setDraft(toDraft(w))} aria-label={`Edit ${w.name}`}>
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
@@ -308,6 +329,11 @@ export default function AdminApplications() {
           </div>
         )}
       </div>
+
+      <WorkspaceAssignmentDialog
+        workspace={assignTarget}
+        onOpenChange={(open) => { if (!open) { setAssignTarget(null); void load(); } }}
+      />
 
       <Dialog open={Boolean(draft)} onOpenChange={(open) => { if (!open) setDraft(null); }}>
         <DialogContent className="sm:max-w-lg max-h-[85vh] overflow-y-auto">
