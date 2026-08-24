@@ -131,7 +131,7 @@ export default function Applications() {
           <EmptyState
             icon={AppWindow}
             title="No workspaces found"
-            description="No active workspaces match your search or category filter."
+            description="No workspaces are assigned to you yet. Ask your administrator to assign workspaces to your account."
           />
         ) : (
           <>

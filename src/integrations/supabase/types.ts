@@ -2192,6 +2192,47 @@ export type Database = {
           },
         ]
       }
+      workspace_assignments: {
+        Row: {
+          assigned_at: string
+          assigned_by: string | null
+          created_at: string
+          id: string
+          revoked_at: string | null
+          updated_at: string
+          user_id: string
+          workspace_id: string
+        }
+        Insert: {
+          assigned_at?: string
+          assigned_by?: string | null
+          created_at?: string
+          id?: string
+          revoked_at?: string | null
+          updated_at?: string
+          user_id: string
+          workspace_id: string
+        }
+        Update: {
+          assigned_at?: string
+          assigned_by?: string | null
+          created_at?: string
+          id?: string
+          revoked_at?: string | null
+          updated_at?: string
+          user_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_assignments_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "platform_applications"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       workspace_credential_events: {
         Row: {
           created_at: string
@@ -2421,6 +2462,10 @@ export type Database = {
       }
       user_can_access_template: {
         Args: { _template_id: string; _user_id: string }
+        Returns: boolean
+      }
+      user_can_access_workspace: {
+        Args: { _user_id: string; _workspace_id: string }
         Returns: boolean
       }
     }
