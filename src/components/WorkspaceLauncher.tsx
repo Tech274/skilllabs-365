@@ -175,10 +175,12 @@ function WorkspaceTrialDialog({ workspace, email, onOpenChange, onConfirm }: {
   );
 }
 
-export function WorkspaceTile({ workspace, onOpen, compact }: {
+export function WorkspaceTile({ workspace, onOpen, compact, isFavorite, onToggleFavorite }: {
   workspace: Workspace;
   onOpen: (workspace: Workspace) => void;
   compact?: boolean;
+  isFavorite?: boolean;
+  onToggleFavorite?: (workspaceId: string) => void;
 }) {
   const Icon = useMemo(() => workspaceIcon(workspace.category), [workspace.category]);
 
@@ -196,8 +198,21 @@ export function WorkspaceTile({ workspace, onOpen, compact }: {
           <p className="text-sm font-medium text-foreground truncate">{workspace.name}</p>
           <p className="text-[11px] text-muted-foreground truncate">{workspace.category}</p>
         </div>
+        {onToggleFavorite && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6 shrink-0"
+            aria-label={isFavorite ? `Remove ${workspace.name} from favorites` : `Add ${workspace.name} to favorites`}
+            aria-pressed={Boolean(isFavorite)}
+            onClick={() => onToggleFavorite(workspace.id)}
+          >
+            <Star className={`h-3.5 w-3.5 ${isFavorite ? "fill-warning text-warning" : "text-muted-foreground"}`} />
+          </Button>
+        )}
         {workspace.status === "inactive" && <Badge variant="outline" className="text-[10px]">Inactive</Badge>}
       </div>
+
       {!compact && (
         <>
           <p className="text-xs text-muted-foreground line-clamp-2">{workspace.description}</p>
