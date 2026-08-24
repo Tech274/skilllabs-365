@@ -430,9 +430,15 @@ Deno.serve(async (req) => {
       if (existing) return errorResponse("You already have an active session for this template", 409);
 
       // Admin-defined total session quota for this public cloud template.
-      // Consuming the last seat archives the template so nobody else can launch.
+      // The RPC takes a row lock, so concurrent launches can never double-spend
+      // the last seat. Every consumption is written to the seat-event ledger.
       const { data: quota, error: quotaErr } = await admin
-        .rpc("consume_template_session_quota", { _template_id: template_id });
+        .rpc("consume_template_session_quota", {
+          _template_id: template_id,
+          _user_id: userId,
+          _session_id: null,
+          _region: tpl.region ?? null,
+        });
       if (quotaErr) return errorResponse(`Could not reserve a session: ${quotaErr.message}`, 500);
       const quotaResult = (quota ?? {}) as {
         ok?: boolean; reason?: string; max_sessions?: number | null; sessions_used?: number; exhausted?: boolean;
