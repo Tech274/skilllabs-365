@@ -14,10 +14,8 @@ import { WorkspaceCredentialActivity } from "@/components/WorkspaceCredentialAct
 import {
   buildWorkspaceEmail, DEFAULT_WORKSPACE_EMAIL_DOMAIN, workspaceIcon,
 } from "@/lib/workspaces";
-import {
-  buildUsername, CREDENTIAL_TTL_MINUTES, expiryFromNow, formatCountdown, generatePassword,
-  isExpired, msRemaining, type CredentialEventType, type WorkspaceCredential,
-} from "@/lib/workspace-credentials";
+import type { CredentialEventType } from "@/lib/workspace-credentials";
+
 import type { Tables } from "@/integrations/supabase/types";
 
 export type Workspace = Tables<"platform_applications">;
