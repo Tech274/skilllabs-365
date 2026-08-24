@@ -71,92 +71,92 @@ async function recordLaunch(params: {
 
 export function useWorkspaceLauncher(domain: string) {
   const { user } = useAuth();
-  const [trialWorkspace, setTrialWorkspace] = useState<Workspace | null>(null);
+  const [active, setActive] = useState<Workspace | null>(null);
 
   const learnerIdentity = user?.email ?? user?.id ?? "learner";
 
   const open = useCallback((workspace: Workspace) => {
-    if (workspace.workspace_email_enabled) {
-      setTrialWorkspace(workspace);
-      return;
-    }
-    window.open(workspace.launch_url, "_blank", "noopener,noreferrer");
-    if (user) {
-      void recordLaunch({
-        userId: user.id, workspace, url: workspace.launch_url,
-        launchType: "direct", generatedEmail: null,
-      });
-    }
-  }, [user]);
+    setActive(workspace);
+  }, []);
 
-  const confirmTrial = useCallback(async (workspace: Workspace) => {
-    const url = workspace.trial_signup_url || workspace.launch_url;
-    const email = buildWorkspaceEmail(learnerIdentity, workspace.slug, domain);
+  const launch = useCallback(async (workspace: Workspace) => {
+    const url = workspace.launch_url;
+    const email = workspace.workspace_email_enabled
+      ? buildWorkspaceEmail(learnerIdentity, workspace.slug, domain)
+      : null;
     window.open(url, "_blank", "noopener,noreferrer");
     if (user) {
       await recordLaunch({
-        userId: user.id, workspace, url, launchType: "trial_signup", generatedEmail: email,
+        userId: user.id, workspace, url,
+        launchType: "direct", generatedEmail: email,
       });
     }
-    setTrialWorkspace(null);
+    setActive(null);
   }, [domain, learnerIdentity, user]);
 
   const dialog = (
-    <WorkspaceTrialDialog
-      workspace={trialWorkspace}
-      email={trialWorkspace ? buildWorkspaceEmail(learnerIdentity, trialWorkspace.slug, domain) : ""}
-      onOpenChange={(next) => { if (!next) setTrialWorkspace(null); }}
-      onConfirm={confirmTrial}
+    <WorkspaceCredentialsDialog
+      workspace={active}
+      email={active?.workspace_email_enabled
+        ? buildWorkspaceEmail(learnerIdentity, active.slug, domain)
+        : null}
+      onOpenChange={(next) => { if (!next) setActive(null); }}
+      onLaunch={launch}
     />
   );
 
   return { open, dialog };
 }
 
-function WorkspaceTrialDialog({ workspace, email, onOpenChange, onConfirm }: {
-  workspace: Workspace | null;
-  email: string;
-  onOpenChange: (open: boolean) => void;
-  onConfirm: (workspace: Workspace) => void;
-}) {
+/** Single labelled value with a copy-to-clipboard button. */
+function CopyRow({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);
 
   const copy = async () => {
-    await navigator.clipboard.writeText(email);
+    await navigator.clipboard.writeText(value);
     setCopied(true);
-    toast({ title: "Copied", description: "Workspace email copied to clipboard." });
+    toast({ title: "Copied", description: `${label} copied to clipboard.` });
     setTimeout(() => setCopied(false), 1500);
   };
 
   return (
+    <div className="rounded-md border border-border bg-muted/40 p-3">
+      <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{label}</p>
+      <div className="flex items-center gap-2">
+        <code className="flex-1 truncate text-sm font-mono text-foreground">{value}</code>
+        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={copy} aria-label={`Copy ${label}`}>
+          {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function WorkspaceCredentialsDialog({ workspace, email, onOpenChange, onLaunch }: {
+  workspace: Workspace | null;
+  email: string | null;
+  onOpenChange: (open: boolean) => void;
+  onLaunch: (workspace: Workspace) => void;
+}) {
+  return (
     <Dialog open={Boolean(workspace)} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Start trial — {workspace?.name}</DialogTitle>
+          <DialogTitle>{workspace?.name}</DialogTitle>
           <DialogDescription>
-            Use this workspace email when signing up so the account stays bound to your learner profile.
+            Copy the credentials below and sign in directly — no separate signup needed.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
-          <div className="rounded-md border border-border bg-muted/40 p-3">
-            <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">Workspace email</p>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 truncate text-sm font-mono text-foreground">{email}</code>
-              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={copy} aria-label="Copy workspace email">
-                {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
-              </Button>
-            </div>
-          </div>
-          <div className="grid gap-2 text-xs">
-            <div className="rounded-md border border-border p-2">
-              <p className="text-muted-foreground">Username</p>
-              <p className="text-foreground">{workspace?.username_placeholder}</p>
-            </div>
-            <div className="rounded-md border border-border p-2">
-              <p className="text-muted-foreground">Password</p>
-              <p className="text-foreground">{workspace?.password_placeholder}</p>
-            </div>
-          </div>
+          {workspace?.description && (
+            <p className="text-xs text-muted-foreground">{workspace.description}</p>
+          )}
+          {email && <CopyRow label="Workspace email" value={email} />}
+          <CopyRow label="Username" value={workspace?.username_placeholder ?? ""} />
+          <CopyRow label="Password" value={workspace?.password_placeholder ?? ""} />
+          {workspace?.access_note && (
+            <p className="text-[11px] text-warning">{workspace.access_note}</p>
+          )}
           {workspace?.login_binding_note && (
             <p className="flex gap-2 text-xs text-muted-foreground">
               <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
@@ -165,9 +165,9 @@ function WorkspaceTrialDialog({ workspace, email, onOpenChange, onConfirm }: {
           )}
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button onClick={() => workspace && onConfirm(workspace)}>
-            <ExternalLink className="h-4 w-4 mr-2" /> Open Signup
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>Close</Button>
+          <Button onClick={() => workspace && onLaunch(workspace)}>
+            <ExternalLink className="h-4 w-4 mr-2" /> Open Workspace
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -185,7 +185,16 @@ export function WorkspaceTile({ workspace, onOpen, compact, isFavorite, onToggle
   const Icon = useMemo(() => workspaceIcon(workspace.category), [workspace.category]);
 
   return (
-    <Card className="rounded-md p-3 flex flex-col gap-2 hover:border-primary/40 transition-colors">
+    <Card
+      role="button"
+      tabIndex={0}
+      aria-label={`Open ${workspace.name} credentials`}
+      onClick={() => onOpen(workspace)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(workspace); }
+      }}
+      className="rounded-md p-3 flex flex-col gap-2 cursor-pointer hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+    >
       <div className="flex items-start gap-2">
         <div
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold"
@@ -205,7 +214,7 @@ export function WorkspaceTile({ workspace, onOpen, compact, isFavorite, onToggle
             className="h-6 w-6 shrink-0"
             aria-label={isFavorite ? `Remove ${workspace.name} from favorites` : `Add ${workspace.name} to favorites`}
             aria-pressed={Boolean(isFavorite)}
-            onClick={() => onToggleFavorite(workspace.id)}
+            onClick={(e) => { e.stopPropagation(); onToggleFavorite(workspace.id); }}
           >
             <Star className={`h-3.5 w-3.5 ${isFavorite ? "fill-warning text-warning" : "text-muted-foreground"}`} />
           </Button>
@@ -225,10 +234,15 @@ export function WorkspaceTile({ workspace, onOpen, compact, isFavorite, onToggle
           </div>
         </>
       )}
-      <Button size="sm" className="mt-auto h-8 text-xs" onClick={() => onOpen(workspace)}>
-        {workspace.workspace_email_enabled ? "Start Trial" : "Open"}
+      <Button
+        size="sm"
+        className="mt-auto h-8 text-xs"
+        onClick={(e) => { e.stopPropagation(); onOpen(workspace); }}
+      >
+        View Login
         <ExternalLink className="h-3.5 w-3.5 ml-1.5" />
       </Button>
     </Card>
   );
 }
+
