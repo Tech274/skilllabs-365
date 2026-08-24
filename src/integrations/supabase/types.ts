@@ -236,6 +236,7 @@ export type Database = {
           credit_limit: number
           description: string | null
           id: string
+          max_sessions: number | null
           name: string
           org_id: string | null
           provider: Database["public"]["Enums"]["cloud_provider"]
@@ -245,6 +246,7 @@ export type Database = {
           region: string | null
           self_enroll: boolean
           session_duration_minutes: number
+          sessions_used: number
           status: Database["public"]["Enums"]["access_template_status"]
           updated_at: string
           validity_days: number
@@ -256,6 +258,7 @@ export type Database = {
           credit_limit?: number
           description?: string | null
           id?: string
+          max_sessions?: number | null
           name: string
           org_id?: string | null
           provider: Database["public"]["Enums"]["cloud_provider"]
@@ -265,6 +268,7 @@ export type Database = {
           region?: string | null
           self_enroll?: boolean
           session_duration_minutes?: number
+          sessions_used?: number
           status?: Database["public"]["Enums"]["access_template_status"]
           updated_at?: string
           validity_days?: number
@@ -276,6 +280,7 @@ export type Database = {
           credit_limit?: number
           description?: string | null
           id?: string
+          max_sessions?: number | null
           name?: string
           org_id?: string | null
           provider?: Database["public"]["Enums"]["cloud_provider"]
@@ -285,6 +290,7 @@ export type Database = {
           region?: string | null
           self_enroll?: boolean
           session_duration_minutes?: number
+          sessions_used?: number
           status?: Database["public"]["Enums"]["access_template_status"]
           updated_at?: string
           validity_days?: number
@@ -2412,6 +2418,10 @@ export type Database = {
       can_review_access_request: {
         Args: { _resource_id: string; _resource_type: string; _user_id: string }
         Returns: boolean
+      }
+      consume_template_session_quota: {
+        Args: { _template_id: string }
+        Returns: Json
       }
       has_asset_access: {
         Args: { _asset_id: string; _asset_type: string; _user_id: string }

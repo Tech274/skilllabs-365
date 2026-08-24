@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Plus, Search, Cloud, BookOpen, Users as UsersIcon, Clock, CreditCard, Filter } from "lucide-react";
+import { Plus, Search, Cloud, BookOpen, Users as UsersIcon, Clock, CreditCard, Filter, Zap } from "lucide-react";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -34,9 +34,11 @@ const emptyDraft = {
   credit_limit: 50,
   session_duration_minutes: 60,
   region: "us-east-1",
+  max_sessions: null as number | null,
   self_enroll: false,
   refresh_allowed: true,
   provider_config: {} as Record<string, string>,
+
 };
 
 
@@ -231,7 +233,16 @@ export default function AccessCatalogue() {
                       <CreditCard className="h-3.5 w-3.5" />
                       <span>{formatCredit(t.credit_limit)} credit</span>
                     </div>
+                    <div className="col-span-2 flex items-center gap-1.5 text-muted-foreground">
+                      <Zap className="h-3.5 w-3.5" />
+                      <span>
+                        {t.max_sessions
+                          ? `${t.sessions_used ?? 0}/${t.max_sessions} sessions used`
+                          : `${t.sessions_used ?? 0} sessions used · unlimited`}
+                      </span>
+                    </div>
                   </div>
+
                   <div className="px-4 pb-4">
                     <Button variant="ghost" size="sm" className="w-full text-primary group-hover:bg-primary/10">
                       View Template →
@@ -288,7 +299,22 @@ export default function AccessCatalogue() {
                   <Label>Credit limit</Label>
                   <Input type="number" min={0} step="0.01" value={draft.credit_limit} onChange={(e) => setDraft({ ...draft, credit_limit: Number(e.target.value) })} />
                 </div>
+                <div>
+                  <Label>Total sessions</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    placeholder="Unlimited"
+                    value={draft.max_sessions ?? ""}
+                    onChange={(e) =>
+                      setDraft({ ...draft, max_sessions: e.target.value === "" ? null : Number(e.target.value) })}
+                  />
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    Blank = unlimited. The template is archived automatically once every session is used.
+                  </p>
+                </div>
               </div>
+
 
               <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-3">
                 <div>
