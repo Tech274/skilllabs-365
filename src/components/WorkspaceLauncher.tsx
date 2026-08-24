@@ -160,7 +160,7 @@ export function useWorkspaceLauncher(domain: string) {
       ? buildWorkspaceEmail(learnerIdentity, workspace.slug, domain)
       : null;
     window.open(url, "_blank", "noopener,noreferrer");
-    await creds.logEvent("opened", creds.credential?.id ?? null, { launch_url: url });
+    await creds.logEvent("opened", null, { launch_url: url });
     if (user) {
       await recordLaunch({
         userId: user.id, workspace, url,
