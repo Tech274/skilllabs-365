@@ -48,6 +48,7 @@ import AdminWatchdogQueue from "./pages/AdminWatchdogQueue";
 import AdminSessionLifecycle from "./pages/AdminSessionLifecycle";
 import AdminProvisioningRetries from "./pages/AdminProvisioningRetries";
 import AdminProvisioningStatus from "./pages/AdminProvisioningStatus";
+import AdminProvisioningErrors from "./pages/AdminProvisioningErrors";
 import AdminPlatformAudit from "./pages/AdminPlatformAudit";
 import AccessRequests from "./pages/AccessRequests";
 import Applications from "./pages/Applications";
@@ -103,6 +104,7 @@ const App = () => (
                 <Route path="/admin/session-lifecycle" element={<RoleProtectedRoute allowedRoles={["admin", "instructor"]}><AdminSessionLifecycle /></RoleProtectedRoute>} />
                 <Route path="/admin/access-requests" element={<RoleProtectedRoute allowedRoles={["admin", "instructor"]}><AccessRequests /></RoleProtectedRoute>} />
                 <Route path="/admin/platform-audit" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminPlatformAudit /></RoleProtectedRoute>} />
+                <Route path="/admin/provisioning-errors" element={<RoleProtectedRoute allowedRoles={["admin", "instructor"]}><AdminProvisioningErrors /></RoleProtectedRoute>} />
                 <Route path="/admin/provisioning-retries" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminProvisioningRetries /></RoleProtectedRoute>} />
                 <Route path="/admin/applications" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminApplications /></RoleProtectedRoute>} />
                 <Route path="/admin/workspace-launches" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminWorkspaceLaunches /></RoleProtectedRoute>} />
