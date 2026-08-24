@@ -51,6 +51,7 @@ const entries: SitemapEntry[] = [
   { path: "/admin/cloud-reports", changefreq: "weekly", priority: "0.3", group: "internal" },
   { path: "/admin/provisioning-export", changefreq: "weekly", priority: "0.3", group: "internal" },
   { path: "/admin/provisioning-status", changefreq: "daily", priority: "0.3", group: "internal" },
+  { path: "/admin/provisioning-errors", changefreq: "daily", priority: "0.3", group: "internal" },
   { path: "/admin/credential-validation", changefreq: "weekly", priority: "0.3", group: "internal" },
   { path: "/admin/readiness-audit", changefreq: "daily", priority: "0.3", group: "internal" },
   { path: "/admin/watchdog-queue", changefreq: "daily", priority: "0.3", group: "internal" },

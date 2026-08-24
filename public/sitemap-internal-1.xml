@@ -81,6 +81,11 @@
     <priority>0.3</priority>
   </url>
   <url>
+    <loc>https://skillhub365.co.in/admin/provisioning-errors</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.3</priority>
+  </url>
+  <url>
     <loc>https://skillhub365.co.in/admin/credential-validation</loc>
     <changefreq>weekly</changefreq>
     <priority>0.3</priority>

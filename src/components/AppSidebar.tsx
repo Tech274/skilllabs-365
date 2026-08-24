@@ -29,6 +29,7 @@ const adminItems: NavNode[] = [
     title: "Provisioning", url: "/admin/provisioning-status", icon: Rocket,
     children: [
       { title: "Status", url: "/admin/provisioning-status", icon: Activity },
+      { title: "Error Breakdown", url: "/admin/provisioning-errors", icon: Activity },
       { title: "Retries", url: "/admin/provisioning-retries", icon: Activity },
       { title: "Export", url: "/admin/provisioning-export", icon: FileText },
       { title: "Resource Providers", url: "/admin/resource-providers", icon: Cloud },

@@ -7,7 +7,8 @@ import {
   rotateVmAdminCredential, validateAzureCredentials, vmProvisioningGaps, dryRunAzureProvisioning,
 } from "../_shared/cloud-providers/azure-runtime.ts";
 import { verifyAzureSubscription } from "../_shared/azure-preflight.ts";
-import { loadAzureNetworkDefaults } from "../_shared/azure-network-settings.ts";
+import { loadAzureNetworkDefaults, normalizeNetworkDefaults } from "../_shared/azure-network-settings.ts";
+import { validateAzureNetwork } from "../_shared/cloud-providers/azure-network-validate.ts";
 import { diffRecords, recordAudit } from "../_shared/admin-audit.ts";
 import { preflightProvider } from "../_shared/provider-preflight.ts";
 
@@ -234,6 +235,47 @@ Deno.serve(async (req) => {
         return jsonResponse({ readiness });
       } catch (e) {
         return errorResponse(e instanceof Error ? e.message : "Subnet readiness check failed", 400);
+      }
+    }
+
+    // Live validation of the saved (or unsaved) Azure network settings: does the
+    // resource group / VNet / subnet exist, and is the VNet in the lab region?
+    if (action === "validate_network") {
+      const id = String(body.id || "");
+      let row: any = null;
+      if (id) {
+        const { data } = await admin.from("cloud_provider_accounts").select("*").eq("id", id).maybeSingle();
+        row = data;
+        if (!row) return errorResponse("Account not found", 404);
+      } else {
+        const { data } = await admin.from("cloud_provider_accounts")
+          .select("*").eq("provider", "azure").eq("status", "active")
+          .order("is_default", { ascending: false }).limit(1).maybeSingle();
+        row = data;
+        if (!row) return errorResponse("No active Azure resource provider is registered.", 400);
+      }
+      if (row.provider !== "azure") return errorResponse("Network validation is only available for Azure accounts", 400);
+      try {
+        const runtime = azureRuntimeFromAccount(row as any);
+        const defaults = body.network
+          ? normalizeNetworkDefaults(body.network)
+          : await loadAzureNetworkDefaults(admin);
+        const validation = await validateAzureNetwork(runtime, defaults, {
+          region: body.region ? String(body.region) : undefined,
+          subnetId: body.subnet_id !== undefined ? (body.subnet_id ? String(body.subnet_id) : null) : undefined,
+        });
+        await recordAudit(admin, {
+          actorId: userId,
+          action: "provider.validate_network",
+          entityType: "cloud_provider_account",
+          entityId: row.id,
+          entityLabel: row.display_name,
+          message: `Validated Azure network settings for "${row.display_name}"`,
+          changes: { ok: validation.ok, issues: validation.issues.map((i) => i.code), region: validation.region },
+        });
+        return jsonResponse({ validation, account: { id: row.id, display_name: row.display_name } });
+      } catch (e) {
+        return errorResponse(e instanceof Error ? e.message : "Network validation failed", 400);
       }
     }
 

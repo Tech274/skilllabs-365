@@ -1,7 +1,7 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { errorMessage } from "@/lib/edge-error";
 import { motion } from "framer-motion";
-import { Clock, Server, Bell, Shield, Save, DollarSign, Loader2, Network, Gauge, Plus, Trash2, PlayCircle, Globe } from "lucide-react";
+import { Clock, Server, Bell, Shield, Save, DollarSign, Loader2, Network, Gauge, Plus, Trash2, PlayCircle, Globe, CheckCircle2, AlertTriangle, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -66,6 +66,15 @@ export default function Settings() {
     public_base_url: "",
     force_https: false,
   });
+  interface NetworkIssue { code: string; message: string; setting: string; suggestion: string }
+  interface NetworkValidation {
+    ok: boolean; summary: string; region: string; vnetRegion: string | null;
+    subnetId: string | null; issues: NetworkIssue[]; warnings: string[]; checkedAt: string;
+  }
+  const [netValidation, setNetValidation] = useState<NetworkValidation | null>(null);
+  const [netValidatedKey, setNetValidatedKey] = useState<string | null>(null);
+  const [savedNetworkKey, setSavedNetworkKey] = useState<string | null>(null);
+  const [validatingNetwork, setValidatingNetwork] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -122,7 +131,17 @@ export default function Settings() {
       if (networkData.data?.value) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         const v = networkData.data.value as any;
-        setNetwork((prev) => ({ ...prev, ...v }));
+        setNetwork((prev) => {
+          const next = { ...prev, ...v };
+          setSavedNetworkKey(JSON.stringify({
+            resource_group: String(next.resource_group ?? "").trim(),
+            vnet_name: String(next.vnet_name ?? "").trim(),
+            subnet_name: String(next.subnet_name ?? "").trim(),
+            vnet_cidr: String(next.vnet_cidr ?? "").trim(),
+            subnet_cidr: String(next.subnet_cidr ?? "").trim(),
+          }));
+          return next;
+        });
       }
       if (capacityData.data?.value) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
@@ -140,6 +159,43 @@ export default function Settings() {
 
   const budgetPolicyErrors = validateBudgetPolicy(budgetPolicy);
 
+  /** Identity of the network values that a validation result applies to. */
+  const networkKey = JSON.stringify({
+    resource_group: network.resource_group.trim(),
+    vnet_name: network.vnet_name.trim(),
+    subnet_name: network.subnet_name.trim(),
+    vnet_cidr: network.vnet_cidr.trim(),
+    subnet_cidr: network.subnet_cidr.trim(),
+  });
+  const networkValidated = netValidatedKey === networkKey && netValidation?.ok === true;
+  /** Only unsaved network edits have to pass validation before a save. */
+  const networkChanged = savedNetworkKey !== null && savedNetworkKey !== networkKey;
+
+  /** Live-check the VNet/subnet/resource group against Azure before allowing a save. */
+  const validateNetwork = async () => {
+    setValidatingNetwork(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("cloud-provider-accounts", {
+        body: { action: "validate_network", network },
+      });
+      if (error) throw error;
+      const validation = data?.validation as NetworkValidation;
+      setNetValidation(validation);
+      setNetValidatedKey(networkKey);
+      toast({
+        title: validation.ok ? "Network settings are valid" : "Network settings are invalid",
+        description: validation.summary,
+        variant: validation.ok ? "default" : "destructive",
+      });
+    } catch (err) {
+      setNetValidation(null);
+      setNetValidatedKey(null);
+      toast({ title: "Validation failed", description: errorMessage(err), variant: "destructive" });
+    } finally {
+      setValidatingNetwork(false);
+    }
+  };
+
   const handleSave = async () => {
     if (gatewayUrlError) {
       toast({ title: "Invalid gateway URL", description: gatewayUrlError, variant: "destructive" });
@@ -147,6 +203,18 @@ export default function Settings() {
     }
     if (budgetPolicyErrors.length > 0) {
       toast({ title: "Invalid budget policy", description: budgetPolicyErrors[0], variant: "destructive" });
+      return;
+    }
+    // Saving a VNet/subnet that does not exist causes InvalidResourceReference at
+    // NIC creation, so the network settings must pass live validation first.
+    if (networkChanged && !networkValidated) {
+      toast({
+        title: "Validate the Azure network first",
+        description: netValidation && netValidatedKey === networkKey
+          ? netValidation.summary
+          : "Run \"Validate Azure Network Settings\" on the Network tab — the VNet, subnet and resource group must exist in the lab region before settings can be saved.",
+        variant: "destructive",
+      });
       return;
     }
     setSaving(true);
@@ -187,6 +255,7 @@ export default function Settings() {
       ]);
       const error = results.find(r => r.error)?.error;
       if (error) throw error;
+      setSavedNetworkKey(networkKey);
       toast({ title: "Settings saved", description: "Platform configuration updated successfully." });
     } catch (err) {
       toast({ title: "Save failed", description: errorMessage(err), variant: "destructive" });
@@ -530,6 +599,61 @@ export default function Settings() {
                     onChange={(e) => setNetwork(p => ({ ...p, subnet_cidr: e.target.value }))}
                     placeholder="10.30.1.0/24" className="font-mono" />
                 </div>
+              </div>
+
+              <div className="border-t border-border pt-6 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <Label className="text-base font-semibold">Validate Azure Network Settings</Label>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Checks the resource group, VNet and subnet exist in the subscription and that the VNet region
+                      matches the lab region. Saving is blocked until this passes.
+                    </p>
+                  </div>
+                  <Button variant="outline" onClick={validateNetwork} disabled={validatingNetwork} className="gap-2">
+                    {validatingNetwork ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+                    Validate
+                  </Button>
+                </div>
+
+                {netValidatedKey !== networkKey && netValidation && (
+                  <p className="text-xs text-muted-foreground">
+                    Network values changed since the last check — validate again before saving.
+                  </p>
+                )}
+
+                {netValidation && netValidatedKey === networkKey && (
+                  <div className={cn(
+                    "rounded-lg border p-3 space-y-2",
+                    netValidation.ok ? "border-primary/40 bg-primary/5" : "border-destructive/50 bg-destructive/10",
+                  )}>
+                    <div className="flex items-start gap-2">
+                      {netValidation.ok
+                        ? <CheckCircle2 className="mt-0.5 h-4 w-4 text-primary" />
+                        : <AlertTriangle className="mt-0.5 h-4 w-4 text-destructive" />}
+                      <div className="min-w-0">
+                        <p className="text-sm text-foreground">{netValidation.summary}</p>
+                        <p className="text-xs text-muted-foreground">
+                          Lab region {netValidation.region}
+                          {netValidation.vnetRegion ? ` · VNet region ${netValidation.vnetRegion}` : ""}
+                        </p>
+                      </div>
+                    </div>
+                    {netValidation.issues.map((issue) => (
+                      <div key={issue.code} className="rounded-md border border-border/60 bg-background/60 p-2">
+                        <p className="text-xs font-medium text-destructive">{issue.code}</p>
+                        <p className="text-xs text-foreground">{issue.message}</p>
+                        <p className="mt-1 text-xs text-muted-foreground">{issue.setting} — {issue.suggestion}</p>
+                      </div>
+                    ))}
+                    {netValidation.warnings.map((w) => (
+                      <p key={w} className="text-xs text-muted-foreground">{w}</p>
+                    ))}
+                    {netValidation.subnetId && netValidation.ok && (
+                      <p className="break-all font-mono text-[11px] text-muted-foreground">{netValidation.subnetId}</p>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="border-t border-border pt-6 space-y-4">
