@@ -290,7 +290,22 @@ export default function AccessCatalogue() {
                   <Label>Credit limit</Label>
                   <Input type="number" min={0} step="0.01" value={draft.credit_limit} onChange={(e) => setDraft({ ...draft, credit_limit: Number(e.target.value) })} />
                 </div>
+                <div>
+                  <Label>Total sessions</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    placeholder="Unlimited"
+                    value={draft.max_sessions ?? ""}
+                    onChange={(e) =>
+                      setDraft({ ...draft, max_sessions: e.target.value === "" ? null : Number(e.target.value) })}
+                  />
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    Blank = unlimited. The template is archived automatically once every session is used.
+                  </p>
+                </div>
               </div>
+
 
               <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-3">
                 <div>
