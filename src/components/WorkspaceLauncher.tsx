@@ -307,8 +307,7 @@ export function WorkspaceTile({ workspace, onOpen, compact, isFavorite, onToggle
             <p className="text-[11px] text-warning">{workspace.access_note}</p>
           )}
           <div className="text-[11px] text-muted-foreground space-y-0.5">
-            <p className="truncate">Temporary login issued on open</p>
-            <p className="truncate">Valid for {CREDENTIAL_TTL_MINUTES} minutes</p>
+            <p className="truncate">Login IDs assigned in this template</p>
           </div>
         </>
       )}
