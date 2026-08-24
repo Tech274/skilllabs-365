@@ -18,6 +18,10 @@
 const SUPABASE = ["https://*.supabase.co", "wss://*.supabase.co"];
 const LOVABLE = ["https://*.lovable.app", "https://*.lovableproject.com"];
 
+/** Google Fonts stylesheet + font files (Inter / JetBrains Mono branding). */
+const GOOGLE_FONTS_CSS = ["https://fonts.googleapis.com"];
+const GOOGLE_FONTS_FILES = ["https://fonts.gstatic.com"];
+
 /** Guacamole gateway (embedded in an iframe on the lab session page). */
 const GUACAMOLE = ["https://guac.skillhub365.co.in"];
 
