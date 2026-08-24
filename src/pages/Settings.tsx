@@ -73,6 +73,7 @@ export default function Settings() {
   }
   const [netValidation, setNetValidation] = useState<NetworkValidation | null>(null);
   const [netValidatedKey, setNetValidatedKey] = useState<string | null>(null);
+  const [savedNetworkKey, setSavedNetworkKey] = useState<string | null>(null);
   const [validatingNetwork, setValidatingNetwork] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -130,7 +131,17 @@ export default function Settings() {
       if (networkData.data?.value) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         const v = networkData.data.value as any;
-        setNetwork((prev) => ({ ...prev, ...v }));
+        setNetwork((prev) => {
+          const next = { ...prev, ...v };
+          setSavedNetworkKey(JSON.stringify({
+            resource_group: String(next.resource_group ?? "").trim(),
+            vnet_name: String(next.vnet_name ?? "").trim(),
+            subnet_name: String(next.subnet_name ?? "").trim(),
+            vnet_cidr: String(next.vnet_cidr ?? "").trim(),
+            subnet_cidr: String(next.subnet_cidr ?? "").trim(),
+          }));
+          return next;
+        });
       }
       if (capacityData.data?.value) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
@@ -157,6 +168,8 @@ export default function Settings() {
     subnet_cidr: network.subnet_cidr.trim(),
   });
   const networkValidated = netValidatedKey === networkKey && netValidation?.ok === true;
+  /** Only unsaved network edits have to pass validation before a save. */
+  const networkChanged = savedNetworkKey !== null && savedNetworkKey !== networkKey;
 
   /** Live-check the VNet/subnet/resource group against Azure before allowing a save. */
   const validateNetwork = async () => {
@@ -194,7 +207,7 @@ export default function Settings() {
     }
     // Saving a VNet/subnet that does not exist causes InvalidResourceReference at
     // NIC creation, so the network settings must pass live validation first.
-    if (!networkValidated) {
+    if (networkChanged && !networkValidated) {
       toast({
         title: "Validate the Azure network first",
         description: netValidation && netValidatedKey === networkKey
@@ -242,6 +255,7 @@ export default function Settings() {
       ]);
       const error = results.find(r => r.error)?.error;
       if (error) throw error;
+      setSavedNetworkKey(networkKey);
       toast({ title: "Settings saved", description: "Platform configuration updated successfully." });
     } catch (err) {
       toast({ title: "Save failed", description: errorMessage(err), variant: "destructive" });
