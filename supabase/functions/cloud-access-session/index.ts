@@ -40,6 +40,28 @@ async function logEvent(supabase: any, session_id: string, event_type: string, a
   await supabase.from("access_session_events").insert({ session_id, event_type, actor_id, payload });
 }
 
+/**
+ * Return a reserved seat to the template pool. Best-effort: a bookkeeping
+ * failure must never mask the original launch error.
+ */
+async function releaseSeat(
+  // deno-lint-ignore no-explicit-any
+  admin: any,
+  templateId: string,
+  userId: string | null,
+  sessionId: string | null,
+  reason: string,
+) {
+  try {
+    await admin.rpc("release_template_session_quota", {
+      _template_id: templateId,
+      _user_id: userId,
+      _session_id: sessionId,
+      _reason: reason,
+    });
+  } catch { /* best-effort */ }
+}
+
 interface DispatchCtx {
   userId: string;
   userEmail?: string | null;
@@ -430,9 +452,15 @@ Deno.serve(async (req) => {
       if (existing) return errorResponse("You already have an active session for this template", 409);
 
       // Admin-defined total session quota for this public cloud template.
-      // Consuming the last seat archives the template so nobody else can launch.
+      // The RPC takes a row lock, so concurrent launches can never double-spend
+      // the last seat. Every consumption is written to the seat-event ledger.
       const { data: quota, error: quotaErr } = await admin
-        .rpc("consume_template_session_quota", { _template_id: template_id });
+        .rpc("consume_template_session_quota", {
+          _template_id: template_id,
+          _user_id: userId,
+          _session_id: null,
+          _region: tpl.region ?? null,
+        });
       if (quotaErr) return errorResponse(`Could not reserve a session: ${quotaErr.message}`, 500);
       const quotaResult = (quota ?? {}) as {
         ok?: boolean; reason?: string; max_sessions?: number | null; sessions_used?: number; exhausted?: boolean;
@@ -477,7 +505,11 @@ Deno.serve(async (req) => {
           expires_at: expiresAt,
           scope: tpl.provider_config || {},
         }).select().single();
-      if (insertErr || !pending) return errorResponse(`Could not create session: ${insertErr?.message}`, 500);
+      if (insertErr || !pending) {
+        // Roll the reserved seat back: nothing was ever handed to the learner.
+        await releaseSeat(admin, template_id, userId, null, "session_insert_failed");
+        return errorResponse(`Could not create session: ${insertErr?.message}`, 500);
+      }
 
       await logEvent(supabase, pending.id, "session.created", userId, { template_id });
 
@@ -525,6 +557,8 @@ Deno.serve(async (req) => {
           provider: tpl.provider, binding: (tpl.provider_config ?? {}) as Record<string, unknown>,
           action: "grant", outcome: "failed", message: msg, trigger: "user_generate",
         });
+        // Failed launch: give the seat back so the pool is not silently drained.
+        await releaseSeat(admin, template_id, userId, pending.id, `launch_failed: ${msg}`);
         return errorResponse(msg, 502);
       }
     }
