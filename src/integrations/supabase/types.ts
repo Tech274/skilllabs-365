@@ -2192,11 +2192,44 @@ export type Database = {
           },
         ]
       }
+      workspace_favorites: {
+        Row: {
+          created_at: string
+          id: string
+          user_id: string
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          user_id: string
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          user_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_favorites_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "platform_applications"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       workspace_trial_identities: {
         Row: {
           created_at: string
           generated_email: string
           id: string
+          provisioned_at: string | null
+          provisioning_detail: string | null
+          provisioning_provider: string | null
+          provisioning_status: string
           updated_at: string
           user_id: string
           workspace_id: string
@@ -2205,6 +2238,10 @@ export type Database = {
           created_at?: string
           generated_email: string
           id?: string
+          provisioned_at?: string | null
+          provisioning_detail?: string | null
+          provisioning_provider?: string | null
+          provisioning_status?: string
           updated_at?: string
           user_id: string
           workspace_id: string
@@ -2213,6 +2250,10 @@ export type Database = {
           created_at?: string
           generated_email?: string
           id?: string
+          provisioned_at?: string | null
+          provisioning_detail?: string | null
+          provisioning_provider?: string | null
+          provisioning_status?: string
           updated_at?: string
           user_id?: string
           workspace_id?: string
@@ -2265,6 +2306,20 @@ export type Database = {
         }
         Returns: undefined
       }
+      search_workspaces: {
+        Args: {
+          _category?: string
+          _limit?: number
+          _offset?: number
+          _search?: string
+        }
+        Returns: {
+          total_count: number
+          workspace: Json
+        }[]
+      }
+      show_limit: { Args: never; Returns: number }
+      show_trgm: { Args: { "": string }; Returns: string[] }
       user_can_access_lab_template: {
         Args: { _lab_template_id: string; _user_id: string }
         Returns: boolean

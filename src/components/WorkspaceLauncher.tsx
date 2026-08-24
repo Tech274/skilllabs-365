@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, Copy, ExternalLink, Info } from "lucide-react";
+import { Check, Copy, ExternalLink, Info, Star } from "lucide-react";
+
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { toast } from "@/hooks/use-toast";
@@ -52,11 +53,21 @@ async function recordLaunch(params: {
     generated_email: generatedEmail,
   });
   if (generatedEmail) {
-    await supabase
-      .from("workspace_trial_identities")
-      .insert({ user_id: userId, workspace_id: workspace.id, generated_email: generatedEmail });
+    // The edge function owns trial identity records so the mailbox alias can be
+    // provisioned (Microsoft 365 / AWS SES) and its outcome recorded for audits.
+    const { error } = await supabase.functions.invoke("workspace-alias", {
+      body: { workspace_id: workspace.id, email: generatedEmail },
+    });
+    if (error) {
+      toast({
+        title: "Workspace email not provisioned",
+        description: "The alias was generated but automatic mailbox provisioning failed. An admin has been notified.",
+        variant: "destructive",
+      });
+    }
   }
 }
+
 
 export function useWorkspaceLauncher(domain: string) {
   const { user } = useAuth();
@@ -164,10 +175,12 @@ function WorkspaceTrialDialog({ workspace, email, onOpenChange, onConfirm }: {
   );
 }
 
-export function WorkspaceTile({ workspace, onOpen, compact }: {
+export function WorkspaceTile({ workspace, onOpen, compact, isFavorite, onToggleFavorite }: {
   workspace: Workspace;
   onOpen: (workspace: Workspace) => void;
   compact?: boolean;
+  isFavorite?: boolean;
+  onToggleFavorite?: (workspaceId: string) => void;
 }) {
   const Icon = useMemo(() => workspaceIcon(workspace.category), [workspace.category]);
 
@@ -185,8 +198,21 @@ export function WorkspaceTile({ workspace, onOpen, compact }: {
           <p className="text-sm font-medium text-foreground truncate">{workspace.name}</p>
           <p className="text-[11px] text-muted-foreground truncate">{workspace.category}</p>
         </div>
+        {onToggleFavorite && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6 shrink-0"
+            aria-label={isFavorite ? `Remove ${workspace.name} from favorites` : `Add ${workspace.name} to favorites`}
+            aria-pressed={Boolean(isFavorite)}
+            onClick={() => onToggleFavorite(workspace.id)}
+          >
+            <Star className={`h-3.5 w-3.5 ${isFavorite ? "fill-warning text-warning" : "text-muted-foreground"}`} />
+          </Button>
+        )}
         {workspace.status === "inactive" && <Badge variant="outline" className="text-[10px]">Inactive</Badge>}
       </div>
+
       {!compact && (
         <>
           <p className="text-xs text-muted-foreground line-clamp-2">{workspace.description}</p>

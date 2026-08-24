@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { AppWindow, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AppWindow, ChevronLeft, ChevronRight, Search, Star } from "lucide-react";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { Input } from "@/components/ui/input";
@@ -8,41 +8,64 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   useWorkspaceEmailDomain, useWorkspaceLauncher, WorkspaceTile, type Workspace,
 } from "@/components/WorkspaceLauncher";
+import { useWorkspaceAffinity } from "@/hooks/use-workspace-affinity";
+import { orderByAffinity } from "@/lib/workspace-launches";
 import { WORKSPACE_CATEGORIES } from "@/lib/workspaces";
+
+const PAGE_SIZE = 24;
 
 export default function Applications() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [term, setTerm] = useState("");
   const [category, setCategory] = useState<string>("All");
+  const [page, setPage] = useState(0);
   const domain = useWorkspaceEmailDomain();
   const { open, dialog } = useWorkspaceLauncher(domain);
+  const { favorites, recentOrder, toggleFavorite, refresh } = useWorkspaceAffinity();
 
+  // Debounce typing so fuzzy search does not fire on every keystroke.
   useEffect(() => {
-    supabase
-      .from("platform_applications")
-      .select("*")
-      .eq("status", "active")
-      .order("category")
-      .order("name")
-      .then(({ data }) => {
-        setWorkspaces(data ?? []);
-        setLoading(false);
-      });
-  }, []);
+    const id = setTimeout(() => { setTerm(search); setPage(0); }, 250);
+    return () => clearTimeout(id);
+  }, [search]);
 
-  const categories = useMemo(
-    () => ["All", ...WORKSPACE_CATEGORIES.filter((c) => workspaces.some((w) => w.category === c))],
-    [workspaces],
+  const load = useCallback(async () => {
+    setLoading(true);
+    const { data } = await supabase.rpc("search_workspaces", {
+      _search: term || null,
+      _category: category,
+      _limit: PAGE_SIZE,
+      _offset: page * PAGE_SIZE,
+    });
+    const rows = (data ?? []) as Array<{ workspace: unknown; total_count: number }>;
+    setWorkspaces(rows.map((r) => r.workspace as Workspace));
+    setTotal(rows.length > 0 ? Number(rows[0].total_count) : 0);
+    setLoading(false);
+  }, [term, category, page]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const categories = useMemo(() => ["All", ...WORKSPACE_CATEGORIES], []);
+
+  const ordered = useMemo(
+    () => orderByAffinity(workspaces, favorites, recentOrder),
+    [workspaces, favorites, recentOrder],
   );
 
-  const filtered = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    return workspaces.filter((w) =>
-      (category === "All" || w.category === category) &&
-      (!term || w.name.toLowerCase().includes(term) || w.description.toLowerCase().includes(term)),
-    );
-  }, [workspaces, search, category]);
+  const pinned = useMemo(
+    () => ordered.filter((w) => favorites.has(w.id) || recentOrder.slice(0, 6).includes(w.id)).slice(0, 6),
+    [ordered, favorites, recentOrder],
+  );
+
+  const launch = (workspace: Workspace) => {
+    open(workspace);
+    setTimeout(() => { void refresh(); }, 1200);
+  };
+
+  const lastPage = Math.max(Math.ceil(total / PAGE_SIZE) - 1, 0);
 
   return (
     <DashboardLayout>
@@ -60,7 +83,7 @@ export default function Applications() {
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search workspaces"
+              placeholder="Search workspaces (typos are ok)"
               className="pl-8 h-9"
               aria-label="Search workspaces"
             />
@@ -72,7 +95,7 @@ export default function Applications() {
                 size="sm"
                 variant={category === c ? "secondary" : "ghost"}
                 className="h-7 rounded-md text-xs"
-                onClick={() => setCategory(c)}
+                onClick={() => { setCategory(c); setPage(0); }}
               >
                 {c}
               </Button>
@@ -80,20 +103,68 @@ export default function Applications() {
           </div>
         </div>
 
+        {pinned.length > 0 && (
+          <section className="space-y-2">
+            <div className="flex items-center gap-2">
+              <Star className="h-3.5 w-3.5 text-warning" />
+              <h2 className="text-sm font-semibold text-foreground">Favorites &amp; recently opened</h2>
+            </div>
+            <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
+              {pinned.map((w) => (
+                <WorkspaceTile
+                  key={`pin-${w.id}`}
+                  workspace={w}
+                  onOpen={launch}
+                  compact
+                  isFavorite={favorites.has(w.id)}
+                  onToggleFavorite={toggleFavorite}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
         {loading ? (
           <p className="text-sm text-muted-foreground">Loading workspaces…</p>
-        ) : filtered.length === 0 ? (
+        ) : ordered.length === 0 ? (
           <EmptyState
             icon={AppWindow}
             title="No workspaces found"
             description="No active workspaces match your search or category filter."
           />
         ) : (
-          <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {filtered.map((w) => (
-              <WorkspaceTile key={w.id} workspace={w} onOpen={open} />
-            ))}
-          </div>
+          <>
+            <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {ordered.map((w) => (
+                <WorkspaceTile
+                  key={w.id}
+                  workspace={w}
+                  onOpen={launch}
+                  isFavorite={favorites.has(w.id)}
+                  onToggleFavorite={toggleFavorite}
+                />
+              ))}
+            </div>
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>
+                Showing {page * PAGE_SIZE + 1}–{page * PAGE_SIZE + ordered.length} of {total}
+              </span>
+              <div className="flex gap-1.5">
+                <Button
+                  size="sm" variant="ghost" className="h-7 text-xs"
+                  disabled={page === 0} onClick={() => setPage((p) => Math.max(p - 1, 0))}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Previous
+                </Button>
+                <Button
+                  size="sm" variant="ghost" className="h-7 text-xs"
+                  disabled={page >= lastPage} onClick={() => setPage((p) => Math.min(p + 1, lastPage))}
+                >
+                  Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                </Button>
+              </div>
+            </div>
+          </>
         )}
       </div>
       {dialog}
