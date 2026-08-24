@@ -191,6 +191,37 @@ export default function AccessTemplateDetail() {
     fetchAll();
   };
 
+  // Admin-defined total session pool for this public cloud template.
+  const [quotaDraft, setQuotaDraft] = useState<string>("");
+  const [savingQuota, setSavingQuota] = useState(false);
+
+  useEffect(() => {
+    setQuotaDraft(tpl?.max_sessions == null ? "" : String(tpl.max_sessions));
+  }, [tpl?.max_sessions]);
+
+  const saveQuota = async (opts: { resetUsed?: boolean } = {}) => {
+    if (!id || !tpl) return;
+    const trimmed = quotaDraft.trim();
+    const max_sessions = trimmed === "" ? null : Number(trimmed);
+    if (max_sessions !== null && (!Number.isInteger(max_sessions) || max_sessions < 1)) {
+      return toast({ title: "Enter a whole number of sessions (or leave blank for unlimited).", variant: "destructive" });
+    }
+    setSavingQuota(true);
+    const patch: { max_sessions: number | null; sessions_used?: number } = { max_sessions };
+    if (opts.resetUsed) patch.sessions_used = 0;
+    const { error } = await supabase.from("access_templates").update(patch).eq("id", id);
+    setSavingQuota(false);
+    if (error) return toast({ title: "Failed", description: error.message, variant: "destructive" });
+    await recordAdminEvent({ event: "session_quota_changed", from: tpl.max_sessions, to: max_sessions });
+    toast({
+      title: opts.resetUsed ? "Session quota saved and counter reset" : "Session quota saved",
+      description: max_sessions === null ? "Unlimited sessions." : `${max_sessions} sessions allowed in total.`,
+    });
+    fetchAll();
+  };
+
+
+
   const saveBinding = async () => {
     if (!id || !tpl) return;
     // Never persist a binding that could not mint credentials (GCP needs a
