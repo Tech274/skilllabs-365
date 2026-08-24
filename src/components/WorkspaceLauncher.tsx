@@ -192,34 +192,20 @@ function WorkspaceCredentialsDialog({ workspace, email, credentials, onOpenChang
   onOpenChange: (open: boolean) => void;
   onLaunch: (workspace: Workspace) => void;
 }) {
-  const { credential, busy, remaining, expired, activityKey, regenerate, logEvent } = credentials;
-  const locked = expired || !credential;
+  const { username, password, activityKey, logEvent } = credentials;
+  const hasCredentials = Boolean(username || password);
 
-  const onCopied = (field: string) =>
-    void logEvent("copied", credential?.id ?? null, { field });
+  const onCopied = (field: string) => void logEvent("copied", null, { field });
 
   return (
     <Dialog open={Boolean(workspace)} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            {workspace?.name}
-            {credential && (
-              <Badge
-                variant="outline"
-                className={expired
-                  ? "border-destructive/40 text-destructive"
-                  : "border-primary/40 text-primary"}
-              >
-                <TimerReset className="h-3 w-3 mr-1" />
-                {expired ? "Expired" : `Expires in ${formatCountdown(remaining)}`}
-              </Badge>
-            )}
-          </DialogTitle>
+          <DialogTitle>{workspace?.name}</DialogTitle>
           <DialogDescription>
-            {expired
-              ? "These credentials have expired. Copying and regeneration are disabled — reopen this workspace to get a fresh set."
-              : "Copy the credentials below and sign in directly — no separate signup needed."}
+            {hasCredentials
+              ? "Use the login IDs assigned in this workspace template — no separate signup needed."
+              : "No login IDs have been assigned to this workspace template yet. Contact your administrator."}
           </DialogDescription>
         </DialogHeader>
 
@@ -227,22 +213,17 @@ function WorkspaceCredentialsDialog({ workspace, email, credentials, onOpenChang
           {workspace?.description && (
             <p className="text-xs text-muted-foreground">{workspace.description}</p>
           )}
-          {busy && !credential && (
-            <p className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Issuing credentials…
-            </p>
-          )}
-          {email && <CopyRow label="Workspace email" value={email} disabled={locked} onCopied={onCopied} />}
+          {email && <CopyRow label="Workspace email" value={email} onCopied={onCopied} />}
           <CopyRow
             label="Username"
-            value={credential?.username ?? workspace?.username_placeholder ?? ""}
-            disabled={locked}
+            value={username}
+            disabled={!username}
             onCopied={onCopied}
           />
           <CopyRow
             label="Password"
-            value={credential?.password ?? workspace?.password_placeholder ?? ""}
-            disabled={locked}
+            value={password}
+            disabled={!password}
             onCopied={onCopied}
           />
           {workspace?.access_note && (
@@ -264,19 +245,11 @@ function WorkspaceCredentialsDialog({ workspace, email, credentials, onOpenChang
 
         <DialogFooter className="gap-2 sm:gap-2">
           <Button variant="ghost" onClick={() => onOpenChange(false)}>Close</Button>
-          <Button
-            variant="outline"
-            onClick={() => void regenerate()}
-            disabled={locked || busy}
-            title={expired ? "Expired credentials cannot be regenerated" : undefined}
-          >
-            {busy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
-            Regenerate credentials
-          </Button>
-          <Button onClick={() => workspace && onLaunch(workspace)} disabled={locked}>
+          <Button onClick={() => workspace && onLaunch(workspace)}>
             <ExternalLink className="h-4 w-4 mr-2" /> Open Workspace
           </Button>
         </DialogFooter>
+
       </DialogContent>
     </Dialog>
   );
