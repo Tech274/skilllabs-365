@@ -34,9 +34,11 @@ const emptyDraft = {
   credit_limit: 50,
   session_duration_minutes: 60,
   region: "us-east-1",
+  max_sessions: null as number | null,
   self_enroll: false,
   refresh_allowed: true,
   provider_config: {} as Record<string, string>,
+
 };
 
 
