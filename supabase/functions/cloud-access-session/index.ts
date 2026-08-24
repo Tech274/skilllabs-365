@@ -483,7 +483,11 @@ Deno.serve(async (req) => {
           expires_at: expiresAt,
           scope: tpl.provider_config || {},
         }).select().single();
-      if (insertErr || !pending) return errorResponse(`Could not create session: ${insertErr?.message}`, 500);
+      if (insertErr || !pending) {
+        // Roll the reserved seat back: nothing was ever handed to the learner.
+        await releaseSeat(admin, template_id, userId, null, "session_insert_failed");
+        return errorResponse(`Could not create session: ${insertErr?.message}`, 500);
+      }
 
       await logEvent(supabase, pending.id, "session.created", userId, { template_id });
 
