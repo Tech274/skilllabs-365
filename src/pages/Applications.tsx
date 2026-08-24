@@ -8,6 +8,7 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   useWorkspaceEmailDomain, useWorkspaceLauncher, WorkspaceTile, type Workspace,
 } from "@/components/WorkspaceLauncher";
+import { WorkspaceCredentialActivity } from "@/components/WorkspaceCredentialActivity";
 import { useWorkspaceAffinity } from "@/hooks/use-workspace-affinity";
 import { orderByAffinity } from "@/lib/workspace-launches";
 import { WORKSPACE_CATEGORIES } from "@/lib/workspaces";
@@ -166,6 +167,7 @@ export default function Applications() {
             </div>
           </>
         )}
+        <WorkspaceCredentialActivity />
       </div>
       {dialog}
     </DashboardLayout>

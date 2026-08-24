@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, Copy, ExternalLink, Info, Star } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, Copy, ExternalLink, Info, Loader2, RefreshCw, Star, TimerReset } from "lucide-react";
 
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
@@ -10,9 +10,14 @@ import { Card } from "@/components/ui/card";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
+import { WorkspaceCredentialActivity } from "@/components/WorkspaceCredentialActivity";
 import {
   buildWorkspaceEmail, DEFAULT_WORKSPACE_EMAIL_DOMAIN, workspaceIcon,
 } from "@/lib/workspaces";
+import {
+  buildUsername, CREDENTIAL_TTL_MINUTES, expiryFromNow, formatCountdown, generatePassword,
+  isExpired, msRemaining, type CredentialEventType, type WorkspaceCredential,
+} from "@/lib/workspace-credentials";
 import type { Tables } from "@/integrations/supabase/types";
 
 export type Workspace = Tables<"platform_applications">;
@@ -68,12 +73,160 @@ async function recordLaunch(params: {
   }
 }
 
+/**
+ * Issues, refreshes and audits the learner's temporary credentials for a workspace.
+ * A credential is auto-issued when none exists or the stored one already expired.
+ */
+function useWorkspaceCredentials(workspace: Workspace | null, learnerIdentity: string) {
+  const { user } = useAuth();
+  const [credential, setCredential] = useState<WorkspaceCredential | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const expiredLogged = useRef<string | null>(null);
+  const [activityKey, setActivityKey] = useState(0);
+
+  const logEvent = useCallback(async (
+    eventType: CredentialEventType,
+    credentialId: string | null,
+    detail: Record<string, unknown> = {},
+  ) => {
+    if (!user || !workspace) return;
+    await supabase.from("workspace_credential_events").insert({
+      user_id: user.id,
+      workspace_id: workspace.id,
+      workspace_name: workspace.name,
+      credential_id: credentialId,
+      event_type: eventType,
+      detail: detail as Tables<"workspace_credential_events">["detail"],
+    });
+    setActivityKey((k) => k + 1);
+  }, [user, workspace]);
+
+  const issue = useCallback(async (reason: "issued" | "regenerated") => {
+    if (!user || !workspace) return;
+    setBusy(true);
+    const row = {
+      user_id: user.id,
+      workspace_id: workspace.id,
+      username: buildUsername(learnerIdentity, workspace.slug),
+      password: generatePassword(),
+      issued_at: new Date().toISOString(),
+      expires_at: expiryFromNow(),
+    };
+    const { data, error } = await supabase
+      .from("workspace_credentials")
+      .upsert(row, { onConflict: "user_id,workspace_id" })
+      .select("id, workspace_id, username, password, issued_at, expires_at, regenerated_count")
+      .single();
+    setBusy(false);
+    if (error || !data) {
+      toast({
+        title: "Could not issue credentials",
+        description: error?.message ?? "Please try again.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setCredential(data as WorkspaceCredential);
+    expiredLogged.current = null;
+    await logEvent(reason, data.id, { expires_at: data.expires_at, ttl_minutes: CREDENTIAL_TTL_MINUTES });
+    if (reason === "regenerated") {
+      toast({ title: "Credentials regenerated", description: `Valid for ${CREDENTIAL_TTL_MINUTES} minutes.` });
+    }
+  }, [user, workspace, learnerIdentity, logEvent]);
+
+  // Load (or auto-issue) whenever the dialog targets a workspace.
+  useEffect(() => {
+    let cancelled = false;
+    if (!workspace || !user) { setCredential(null); return; }
+    setBusy(true);
+    supabase
+      .from("workspace_credentials")
+      .select("id, workspace_id, username, password, issued_at, expires_at, regenerated_count")
+      .eq("user_id", user.id)
+      .eq("workspace_id", workspace.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (cancelled) return;
+        setBusy(false);
+        if (data && !isExpired(data.expires_at)) {
+          setCredential(data as WorkspaceCredential);
+        } else {
+          setCredential(null);
+          void issue("issued");
+        }
+      });
+    return () => { cancelled = true; };
+    // `issue` is stable per workspace/user pair.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspace?.id, user?.id]);
+
+  // Live countdown ticker.
+  useEffect(() => {
+    if (!credential) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [credential]);
+
+  const remaining = msRemaining(credential?.expires_at, now);
+  const expired = Boolean(credential) && remaining <= 0;
+
+  // Audit the moment credentials lapse, exactly once per credential.
+  useEffect(() => {
+    if (!expired || !credential || expiredLogged.current === credential.id) return;
+    expiredLogged.current = credential.id;
+    void logEvent("expired", credential.id, { expires_at: credential.expires_at });
+  }, [expired, credential, logEvent]);
+
+  return {
+    credential, busy, remaining, expired, activityKey,
+    regenerate: () => issue("regenerated"),
+    logEvent,
+  };
+}
+
+/** Single labelled value with a copy-to-clipboard button. */
+function CopyRow({ label, value, disabled, onCopied }: {
+  label: string;
+  value: string;
+  disabled?: boolean;
+  onCopied?: (label: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const copy = async () => {
+    if (disabled) return;
+    await navigator.clipboard.writeText(value);
+    setCopied(true);
+    onCopied?.(label);
+    toast({ title: "Copied", description: `${label} copied to clipboard.` });
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <div className="rounded-md border border-border bg-muted/40 p-3">
+      <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{label}</p>
+      <div className="flex items-center gap-2">
+        <code className={`flex-1 truncate text-sm font-mono ${disabled ? "text-muted-foreground line-through" : "text-foreground"}`}>
+          {value}
+        </code>
+        <Button
+          variant="ghost" size="icon" className="h-7 w-7"
+          onClick={copy} disabled={disabled} aria-label={`Copy ${label}`}
+        >
+          {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 export function useWorkspaceLauncher(domain: string) {
   const { user } = useAuth();
   const [active, setActive] = useState<Workspace | null>(null);
 
   const learnerIdentity = user?.email ?? user?.id ?? "learner";
+  const creds = useWorkspaceCredentials(active, learnerIdentity);
 
   const open = useCallback((workspace: Workspace) => {
     setActive(workspace);
@@ -85,6 +238,7 @@ export function useWorkspaceLauncher(domain: string) {
       ? buildWorkspaceEmail(learnerIdentity, workspace.slug, domain)
       : null;
     window.open(url, "_blank", "noopener,noreferrer");
+    await creds.logEvent("opened", creds.credential?.id ?? null, { launch_url: url });
     if (user) {
       await recordLaunch({
         userId: user.id, workspace, url,
@@ -92,7 +246,7 @@ export function useWorkspaceLauncher(domain: string) {
       });
     }
     setActive(null);
-  }, [domain, learnerIdentity, user]);
+  }, [domain, learnerIdentity, user, creds]);
 
   const dialog = (
     <WorkspaceCredentialsDialog
@@ -100,6 +254,7 @@ export function useWorkspaceLauncher(domain: string) {
       email={active?.workspace_email_enabled
         ? buildWorkspaceEmail(learnerIdentity, active.slug, domain)
         : null}
+      credentials={creds}
       onOpenChange={(next) => { if (!next) setActive(null); }}
       onLaunch={launch}
     />
@@ -108,52 +263,66 @@ export function useWorkspaceLauncher(domain: string) {
   return { open, dialog };
 }
 
-/** Single labelled value with a copy-to-clipboard button. */
-function CopyRow({ label, value }: { label: string; value: string }) {
-  const [copied, setCopied] = useState(false);
-
-  const copy = async () => {
-    await navigator.clipboard.writeText(value);
-    setCopied(true);
-    toast({ title: "Copied", description: `${label} copied to clipboard.` });
-    setTimeout(() => setCopied(false), 1500);
-  };
-
-  return (
-    <div className="rounded-md border border-border bg-muted/40 p-3">
-      <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{label}</p>
-      <div className="flex items-center gap-2">
-        <code className="flex-1 truncate text-sm font-mono text-foreground">{value}</code>
-        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={copy} aria-label={`Copy ${label}`}>
-          {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function WorkspaceCredentialsDialog({ workspace, email, onOpenChange, onLaunch }: {
+function WorkspaceCredentialsDialog({ workspace, email, credentials, onOpenChange, onLaunch }: {
   workspace: Workspace | null;
   email: string | null;
+  credentials: ReturnType<typeof useWorkspaceCredentials>;
   onOpenChange: (open: boolean) => void;
   onLaunch: (workspace: Workspace) => void;
 }) {
+  const { credential, busy, remaining, expired, activityKey, regenerate, logEvent } = credentials;
+  const locked = expired || !credential;
+
+  const onCopied = (field: string) =>
+    void logEvent("copied", credential?.id ?? null, { field });
+
   return (
     <Dialog open={Boolean(workspace)} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{workspace?.name}</DialogTitle>
+          <DialogTitle className="flex items-center gap-2">
+            {workspace?.name}
+            {credential && (
+              <Badge
+                variant="outline"
+                className={expired
+                  ? "border-destructive/40 text-destructive"
+                  : "border-primary/40 text-primary"}
+              >
+                <TimerReset className="h-3 w-3 mr-1" />
+                {expired ? "Expired" : `Expires in ${formatCountdown(remaining)}`}
+              </Badge>
+            )}
+          </DialogTitle>
           <DialogDescription>
-            Copy the credentials below and sign in directly — no separate signup needed.
+            {expired
+              ? "These credentials have expired. Copying and regeneration are disabled — reopen this workspace to get a fresh set."
+              : "Copy the credentials below and sign in directly — no separate signup needed."}
           </DialogDescription>
         </DialogHeader>
+
         <div className="space-y-3">
           {workspace?.description && (
             <p className="text-xs text-muted-foreground">{workspace.description}</p>
           )}
-          {email && <CopyRow label="Workspace email" value={email} />}
-          <CopyRow label="Username" value={workspace?.username_placeholder ?? ""} />
-          <CopyRow label="Password" value={workspace?.password_placeholder ?? ""} />
+          {busy && !credential && (
+            <p className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Issuing credentials…
+            </p>
+          )}
+          {email && <CopyRow label="Workspace email" value={email} disabled={locked} onCopied={onCopied} />}
+          <CopyRow
+            label="Username"
+            value={credential?.username ?? workspace?.username_placeholder ?? ""}
+            disabled={locked}
+            onCopied={onCopied}
+          />
+          <CopyRow
+            label="Password"
+            value={credential?.password ?? workspace?.password_placeholder ?? ""}
+            disabled={locked}
+            onCopied={onCopied}
+          />
           {workspace?.access_note && (
             <p className="text-[11px] text-warning">{workspace.access_note}</p>
           )}
@@ -163,10 +332,26 @@ function WorkspaceCredentialsDialog({ workspace, email, onOpenChange, onLaunch }
               <span>{workspace.login_binding_note}</span>
             </p>
           )}
+
+          {workspace && (
+            <div className="pt-1">
+              <WorkspaceCredentialActivity key={activityKey} workspaceId={workspace.id} limit={6} />
+            </div>
+          )}
         </div>
-        <DialogFooter>
+
+        <DialogFooter className="gap-2 sm:gap-2">
           <Button variant="ghost" onClick={() => onOpenChange(false)}>Close</Button>
-          <Button onClick={() => workspace && onLaunch(workspace)}>
+          <Button
+            variant="outline"
+            onClick={() => void regenerate()}
+            disabled={locked || busy}
+            title={expired ? "Expired credentials cannot be regenerated" : undefined}
+          >
+            {busy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
+            Regenerate credentials
+          </Button>
+          <Button onClick={() => workspace && onLaunch(workspace)} disabled={locked}>
             <ExternalLink className="h-4 w-4 mr-2" /> Open Workspace
           </Button>
         </DialogFooter>
@@ -229,8 +414,8 @@ export function WorkspaceTile({ workspace, onOpen, compact, isFavorite, onToggle
             <p className="text-[11px] text-warning">{workspace.access_note}</p>
           )}
           <div className="text-[11px] text-muted-foreground space-y-0.5">
-            <p className="truncate">User: {workspace.username_placeholder}</p>
-            <p className="truncate">Pass: {workspace.password_placeholder}</p>
+            <p className="truncate">Temporary login issued on open</p>
+            <p className="truncate">Valid for {CREDENTIAL_TTL_MINUTES} minutes</p>
           </div>
         </>
       )}
@@ -245,4 +430,3 @@ export function WorkspaceTile({ workspace, onOpen, compact, isFavorite, onToggle
     </Card>
   );
 }
-

@@ -2192,6 +2192,101 @@ export type Database = {
           },
         ]
       }
+      workspace_credential_events: {
+        Row: {
+          created_at: string
+          credential_id: string | null
+          detail: Json
+          event_type: string
+          id: string
+          user_id: string
+          workspace_id: string | null
+          workspace_name: string
+        }
+        Insert: {
+          created_at?: string
+          credential_id?: string | null
+          detail?: Json
+          event_type: string
+          id?: string
+          user_id: string
+          workspace_id?: string | null
+          workspace_name: string
+        }
+        Update: {
+          created_at?: string
+          credential_id?: string | null
+          detail?: Json
+          event_type?: string
+          id?: string
+          user_id?: string
+          workspace_id?: string | null
+          workspace_name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_credential_events_credential_id_fkey"
+            columns: ["credential_id"]
+            isOneToOne: false
+            referencedRelation: "workspace_credentials"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "workspace_credential_events_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "platform_applications"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workspace_credentials: {
+        Row: {
+          created_at: string
+          expires_at: string
+          id: string
+          issued_at: string
+          password: string
+          regenerated_count: number
+          updated_at: string
+          user_id: string
+          username: string
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          expires_at: string
+          id?: string
+          issued_at?: string
+          password: string
+          regenerated_count?: number
+          updated_at?: string
+          user_id: string
+          username: string
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          expires_at?: string
+          id?: string
+          issued_at?: string
+          password?: string
+          regenerated_count?: number
+          updated_at?: string
+          user_id?: string
+          username?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_credentials_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "platform_applications"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       workspace_favorites: {
         Row: {
           created_at: string
