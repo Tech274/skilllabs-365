@@ -80,3 +80,6 @@ verify_jwt = false
 
 [functions.vm-template-readiness]
 verify_jwt = false
+
+[functions.workspace-alias]
+verify_jwt = false
