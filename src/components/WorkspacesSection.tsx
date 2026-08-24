@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AppWindow, ArrowRight } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -6,12 +6,15 @@ import { Button } from "@/components/ui/button";
 import {
   useWorkspaceEmailDomain, useWorkspaceLauncher, WorkspaceTile, type Workspace,
 } from "@/components/WorkspaceLauncher";
+import { useWorkspaceAffinity } from "@/hooks/use-workspace-affinity";
+import { orderByAffinity } from "@/lib/workspace-launches";
 
-/** Compact workspaces strip for the student dashboard. */
+/** Compact workspaces strip for the student dashboard, favorites/most-used first. */
 export function WorkspacesSection({ limit = 6 }: { limit?: number }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const domain = useWorkspaceEmailDomain();
   const { open, dialog } = useWorkspaceLauncher(domain);
+  const { favorites, recentOrder, toggleFavorite } = useWorkspaceAffinity();
 
   useEffect(() => {
     supabase
@@ -19,11 +22,16 @@ export function WorkspacesSection({ limit = 6 }: { limit?: number }) {
       .select("*")
       .eq("status", "active")
       .order("name")
-      .limit(limit)
       .then(({ data }) => setWorkspaces(data ?? []));
-  }, [limit]);
+  }, []);
 
-  if (workspaces.length === 0) return null;
+  const visible = useMemo(
+    () => orderByAffinity(workspaces, favorites, recentOrder).slice(0, limit),
+    [workspaces, favorites, recentOrder, limit],
+  );
+
+  if (visible.length === 0) return null;
+
 
   return (
     <section className="space-y-3">
