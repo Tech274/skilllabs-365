@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   ArrowLeft, Trash2, Archive, CheckCircle2, Plus, Clock, CreditCard,
-  Calendar, Cloud, Layers, Users as UsersIcon, BarChart3, UserPlus, X, KeyRound,
+  Calendar, Cloud, Layers, Users as UsersIcon, BarChart3, UserPlus, X, KeyRound, TicketCheck,
 } from "lucide-react";
 
 import { DashboardLayout } from "@/components/DashboardLayout";
@@ -32,6 +32,7 @@ import {
 import { CloudBindingWizard } from "@/components/CloudBindingWizard";
 import { BindingValidationReport } from "@/components/BindingValidationReport";
 import { wizardFor } from "@/lib/binding-wizard";
+import { SeatUsagePanel } from "@/components/SeatUsagePanel";
 
 const emptyBatch = { name: "", start_date: "", end_date: "", credit_allocation: 0, session_duration_override: null as number | null };
 const emptyWsBatch = { name: "", start_date: "", end_date: "", shared_credit_pool: 0 };
@@ -213,6 +214,14 @@ export default function AccessTemplateDetail() {
     setSavingQuota(false);
     if (error) return toast({ title: "Failed", description: error.message, variant: "destructive" });
     await recordAdminEvent({ event: "session_quota_changed", from: tpl.max_sessions, to: max_sessions });
+    // Ledger entry so the seat audit trail explains manual admin changes too.
+    await supabase.rpc("record_template_seat_admin_event", {
+      _template_id: id,
+      _event_type: opts.resetUsed ? "reset" : "quota_changed",
+      _reason: opts.resetUsed
+        ? "Used counter reset by admin"
+        : `Total sessions set to ${max_sessions ?? "unlimited"}`,
+    });
     toast({
       title: opts.resetUsed ? "Session quota saved and counter reset" : "Session quota saved",
       description: max_sessions === null ? "Unlimited sessions." : `${max_sessions} sessions allowed in total.`,
@@ -733,6 +742,17 @@ export default function AccessTemplateDetail() {
           </TabsContent>
 
           {/* REPORTS TAB */}
+          {/* SEAT USAGE TAB */}
+          <TabsContent value="seats" className="mt-4">
+            <SeatUsagePanel
+              template={tpl}
+              learnerNames={Object.fromEntries(
+                profiles.map((p) => [p.user_id, p.display_name || p.email || p.user_id.slice(0, 8)]),
+              )}
+              onChanged={fetchAll}
+            />
+          </TabsContent>
+
           <TabsContent value="reports" className="mt-4 space-y-4">
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
               <ReportTile label="Sessions" value={stats.total} />
