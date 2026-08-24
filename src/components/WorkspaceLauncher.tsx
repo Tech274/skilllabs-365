@@ -53,11 +53,21 @@ async function recordLaunch(params: {
     generated_email: generatedEmail,
   });
   if (generatedEmail) {
-    await supabase
-      .from("workspace_trial_identities")
-      .insert({ user_id: userId, workspace_id: workspace.id, generated_email: generatedEmail });
+    // The edge function owns trial identity records so the mailbox alias can be
+    // provisioned (Microsoft 365 / AWS SES) and its outcome recorded for audits.
+    const { error } = await supabase.functions.invoke("workspace-alias", {
+      body: { workspace_id: workspace.id, email: generatedEmail },
+    });
+    if (error) {
+      toast({
+        title: "Workspace email not provisioned",
+        description: "The alias was generated but automatic mailbox provisioning failed. An admin has been notified.",
+        variant: "destructive",
+      });
+    }
   }
 }
+
 
 export function useWorkspaceLauncher(domain: string) {
   const { user } = useAuth();
