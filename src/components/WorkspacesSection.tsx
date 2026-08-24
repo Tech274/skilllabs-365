@@ -47,9 +47,17 @@ export function WorkspacesSection({ limit = 6 }: { limit?: number }) {
         </Button>
       </div>
       <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
-        {workspaces.map((w) => (
-          <WorkspaceTile key={w.id} workspace={w} onOpen={open} compact />
+        {visible.map((w) => (
+          <WorkspaceTile
+            key={w.id}
+            workspace={w}
+            onOpen={open}
+            compact
+            isFavorite={favorites.has(w.id)}
+            onToggleFavorite={toggleFavorite}
+          />
         ))}
+
       </div>
       {dialog}
     </section>
