@@ -535,6 +535,8 @@ Deno.serve(async (req) => {
           provider: tpl.provider, binding: (tpl.provider_config ?? {}) as Record<string, unknown>,
           action: "grant", outcome: "failed", message: msg, trigger: "user_generate",
         });
+        // Failed launch: give the seat back so the pool is not silently drained.
+        await releaseSeat(admin, template_id, userId, pending.id, `launch_failed: ${msg}`);
         return errorResponse(msg, 502);
       }
     }
