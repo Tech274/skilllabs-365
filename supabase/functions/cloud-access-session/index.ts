@@ -421,8 +421,42 @@ Deno.serve(async (req) => {
         .in("status", ["created", "active"]).limit(1).maybeSingle();
       if (existing) return errorResponse("You already have an active session for this template", 409);
 
+      // Admin-defined total session quota for this public cloud template.
+      // Consuming the last seat archives the template so nobody else can launch.
+      const { data: quota, error: quotaErr } = await admin
+        .rpc("consume_template_session_quota", { _template_id: template_id });
+      if (quotaErr) return errorResponse(`Could not reserve a session: ${quotaErr.message}`, 500);
+      const quotaResult = (quota ?? {}) as {
+        ok?: boolean; reason?: string; max_sessions?: number | null; sessions_used?: number; exhausted?: boolean;
+      };
+      if (!quotaResult.ok) {
+        if (quotaResult.reason === "quota_exhausted") {
+          await recordAudit(admin, {
+            actorId: userId,
+            actorEmail: auth.email ?? null,
+            action: "access_template.session_quota_exhausted",
+            entityType: "access_template",
+            entityId: template_id,
+            entityLabel: tpl.name ?? null,
+            outcome: "blocked",
+            changes: { max_sessions: quotaResult.max_sessions, sessions_used: quotaResult.sessions_used },
+            message: "Session quota exhausted; template archived.",
+          });
+          return new Response(
+            JSON.stringify({
+              error: `This lab template has used all ${quotaResult.max_sessions} of its allotted sessions and is no longer available. Ask an administrator to raise the session limit.`,
+              code: "SESSION_QUOTA_EXHAUSTED",
+              max_sessions: quotaResult.max_sessions ?? null,
+              sessions_used: quotaResult.sessions_used ?? null,
+            }),
+            { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+          );
+        }
+        return errorResponse("Template not found", 404);
+      }
 
       const expiresAt = new Date(Date.now() + tpl.session_duration_minutes * 60_000).toISOString();
+
 
       // Insert in 'created' state first
       const { data: pending, error: insertErr } = await supabase
