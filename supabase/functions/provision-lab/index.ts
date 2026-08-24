@@ -3,6 +3,7 @@ import { corsHeadersFor } from "../_shared/auth.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { mapAzureError, azureFailurePhase } from "../_shared/vm-state.ts";
 import { verifyAzureSubscription, detectConfigIssue } from "../_shared/azure-preflight.ts";
+import { validateAzureNetwork } from "../_shared/cloud-providers/azure-network-validate.ts";
 import { vmBindingLaunchGate } from "../_shared/vm-binding-readiness.ts";
 import { notifyConfigIssue } from "../_shared/config-alerts.ts";
 import { correlationHeaders, correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
@@ -816,6 +817,60 @@ Deno.serve(async (req) => {
           triggered_by: user.email ?? userId,
           vnet_cidr: networkDefaults.vnetCidr,
           subnet_cidr: networkDefaults.subnetCidr,
+        },
+      );
+
+      // Network existence + region preflight: Azure otherwise fails NIC creation
+      // with an opaque InvalidResourceReference. Block early with a clear cause.
+      await trace.start(SOURCE, "network-validate", "Verifying the VNet/subnet exists in the lab region");
+      const netCheck = await validateAzureNetwork(azure, networkDefaults, {
+        region: regionHint,
+        subnetId: subnetResolution.subnetId,
+      });
+      if (!netCheck.ok) {
+        const blocker = netCheck.issues[0];
+        const message = `Azure network settings are invalid: ${netCheck.issues.map((i) => i.message).join(" ")}`;
+        await trace.failed(SOURCE, "network-validate", message, {
+          subnet_id: subnetResolution.subnetId,
+          vnet_id: netCheck.vnetId,
+          vnet_region: netCheck.vnetRegion,
+          region: netCheck.region,
+          issues: netCheck.issues,
+        });
+        await notifyConfigIssue(service, {
+          provider: "azure",
+          code: blocker.code,
+          setting: blocker.setting,
+          message,
+          suggestion: blocker.suggestion,
+          context: "lab provisioning network preflight",
+        });
+        return new Response(
+          JSON.stringify({
+            error: message,
+            code: blocker.code,
+            setting: blocker.setting,
+            suggestion: netCheck.issues.map((i) => i.suggestion).join(" "),
+            issues: netCheck.issues,
+            details: {
+              subnet_id: subnetResolution.subnetId,
+              vnet_id: netCheck.vnetId,
+              vnet_region: netCheck.vnetRegion,
+              lab_region: netCheck.region,
+            },
+            correlation_id: correlationId,
+            stage: "network-validate",
+          }),
+          { status: 400, headers: traceHeaders },
+        );
+      }
+      await trace.success(
+        SOURCE,
+        "network-validate",
+        netCheck.summary,
+        {
+          subnet_id: netCheck.subnetId, vnet_id: netCheck.vnetId, vnet_region: netCheck.vnetRegion,
+          address_prefix: netCheck.addressPrefix, warnings: netCheck.warnings, checked_at: netCheck.checkedAt,
         },
       );
 
