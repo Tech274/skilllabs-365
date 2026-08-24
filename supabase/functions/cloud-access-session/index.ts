@@ -315,9 +315,17 @@ Deno.serve(async (req) => {
           message: "No cloud provider account is linked to this template. An administrator must connect one under Resource Providers.",
         });
       }
+      if (tpl.max_sessions !== null && tpl.max_sessions !== undefined
+        && Number(tpl.sessions_used ?? 0) >= Number(tpl.max_sessions)) {
+        blockers.unshift({
+          field: "max_sessions",
+          message: `All ${tpl.max_sessions} sessions allotted to this template have been used. An administrator must raise the session limit.`,
+        });
+      }
       if (tpl.status !== "published") {
         blockers.unshift({ field: "status", message: "This template is not published yet." });
       }
+
 
       // Audit every blocked readiness check and alert admins (in-app + email)
       // with the exact binding fields that stopped a learner.
