@@ -485,7 +485,37 @@ export default function AccessTemplateDetail() {
                 <Label className="text-[11px] text-muted-foreground">Refresh allowed</Label>
                 <Switch checked={tpl.refresh_allowed} onCheckedChange={(v) => toggleField("refresh_allowed", v)} />
               </div>
+
+              <div className="rounded-lg border border-border/60 bg-muted/20 p-2 space-y-1.5">
+                <Label className="text-[11px] text-muted-foreground">Total sessions allowed</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  placeholder="Unlimited"
+                  className="h-8 text-xs"
+                  value={quotaDraft}
+                  onChange={(e) => setQuotaDraft(e.target.value)}
+                />
+                <p className="text-[10px] leading-snug text-muted-foreground">
+                  {tpl.sessions_used ?? 0} used
+                  {tpl.max_sessions ? ` of ${tpl.max_sessions}` : " · unlimited"}. When the pool runs out the
+                  template is archived automatically and learners can no longer launch it.
+                </p>
+                <div className="flex gap-1.5">
+                  <Button size="sm" className="h-7 text-[11px] flex-1" disabled={savingQuota} onClick={() => saveQuota()}>
+                    Save
+                  </Button>
+                  <Button
+                    size="sm" variant="outline" className="h-7 text-[11px] flex-1"
+                    disabled={savingQuota || (tpl.sessions_used ?? 0) === 0}
+                    onClick={() => saveQuota({ resetUsed: true })}
+                  >
+                    Reset used
+                  </Button>
+                </div>
+              </div>
             </div>
+
           </div>
         </motion.header>
 
