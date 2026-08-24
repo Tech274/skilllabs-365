@@ -174,6 +174,10 @@ const Index = () => {
           if (data) setLabs(data);
         });
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "virtual_machines" }, () => {
+        fetchVMs();
+        fetchQuotas();
+      })
       .subscribe();
 
     return () => { supabase.removeChannel(channel); };
