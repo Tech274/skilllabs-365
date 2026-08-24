@@ -266,9 +266,11 @@ Deno.serve(async (req) => {
         });
         await recordAudit(admin, {
           actorId: userId,
-          action: "validate_network",
-          entity: "cloud_provider_account",
+          action: "provider.validate_network",
+          entityType: "cloud_provider_account",
           entityId: row.id,
+          entityLabel: row.display_name,
+          message: `Validated Azure network settings for "${row.display_name}"`,
           changes: { ok: validation.ok, issues: validation.issues.map((i) => i.code), region: validation.region },
         });
         return jsonResponse({ validation, account: { id: row.id, display_name: row.display_name } });
