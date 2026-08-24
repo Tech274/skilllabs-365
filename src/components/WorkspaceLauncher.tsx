@@ -148,7 +148,7 @@ export function useWorkspaceLauncher(domain: string) {
   const [active, setActive] = useState<Workspace | null>(null);
 
   const learnerIdentity = user?.email ?? user?.id ?? "learner";
-  const creds = useWorkspaceCredentials(active, learnerIdentity);
+  const creds = useWorkspaceCredentials(active);
 
   const open = useCallback((workspace: Workspace) => {
     setActive(workspace);
