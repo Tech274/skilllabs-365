@@ -233,7 +233,16 @@ export default function AccessCatalogue() {
                       <CreditCard className="h-3.5 w-3.5" />
                       <span>{formatCredit(t.credit_limit)} credit</span>
                     </div>
+                    <div className="col-span-2 flex items-center gap-1.5 text-muted-foreground">
+                      <Zap className="h-3.5 w-3.5" />
+                      <span>
+                        {t.max_sessions
+                          ? `${t.sessions_used ?? 0}/${t.max_sessions} sessions used`
+                          : `${t.sessions_used ?? 0} sessions used · unlimited`}
+                      </span>
+                    </div>
                   </div>
+
                   <div className="px-4 pb-4">
                     <Button variant="ghost" size="sm" className="w-full text-primary group-hover:bg-primary/10">
                       View Template →
