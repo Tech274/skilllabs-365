@@ -40,6 +40,28 @@ async function logEvent(supabase: any, session_id: string, event_type: string, a
   await supabase.from("access_session_events").insert({ session_id, event_type, actor_id, payload });
 }
 
+/**
+ * Return a reserved seat to the template pool. Best-effort: a bookkeeping
+ * failure must never mask the original launch error.
+ */
+async function releaseSeat(
+  // deno-lint-ignore no-explicit-any
+  admin: any,
+  templateId: string,
+  userId: string | null,
+  sessionId: string | null,
+  reason: string,
+) {
+  try {
+    await admin.rpc("release_template_session_quota", {
+      _template_id: templateId,
+      _user_id: userId,
+      _session_id: sessionId,
+      _reason: reason,
+    });
+  } catch { /* best-effort */ }
+}
+
 interface DispatchCtx {
   userId: string;
   userEmail?: string | null;
