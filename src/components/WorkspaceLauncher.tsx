@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { WorkspaceCredentialActivity } from "@/components/WorkspaceCredentialActivity";
 import {
-  buildWorkspaceEmail, DEFAULT_WORKSPACE_EMAIL_DOMAIN, workspaceIcon,
+  buildWorkspaceEmail, DEFAULT_WORKSPACE_EMAIL_DOMAIN, isRealWorkspaceCredential, workspaceIcon,
 } from "@/lib/workspaces";
 import type { CredentialEventType } from "@/lib/workspace-credentials";
 
