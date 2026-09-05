@@ -107,6 +107,21 @@ export async function revokeAccessSession(
     payload: { reason: opts.reason, provider: session.provider, error: error ?? null, message: opts.message ?? null },
   });
 
+  // The session is over, so the seat it held goes back to the template pool.
+  // Skipped for internal re-mints, where the same session keeps its seat.
+  if (!opts.keepActive && opts.reason !== "remint") {
+    try {
+      await admin.rpc("release_template_session_quota", {
+        _template_id: session.template_id,
+        _user_id: session.user_id,
+        _session_id: session.id,
+        _reason: `session_ended: ${opts.reason}`,
+      });
+    } catch (e) {
+      console.error(`seat release failed for ${session.id}:`, e);
+    }
+  }
+
   const { data: tpl } = await admin
     .from("access_templates").select("name, provider_config").eq("id", session.template_id).maybeSingle();
 
