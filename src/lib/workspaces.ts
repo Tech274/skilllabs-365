@@ -22,6 +22,16 @@ export const DEFAULT_WORKSPACE_EMAIL_DOMAIN = "skillbridge365.co.in";
 
 export const DEFAULT_USERNAME_PLACEHOLDER = "Learner email / workspace username";
 export const DEFAULT_PASSWORD_PLACEHOLDER = "Learner password / platform password";
+/**
+ * A workspace login field only counts as real when an admin replaced the
+ * generic catalogue placeholder text with an actual ID.
+ */
+export function isRealWorkspaceCredential(value: string | null | undefined): boolean {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return false;
+  return trimmed !== DEFAULT_USERNAME_PLACEHOLDER && trimmed !== DEFAULT_PASSWORD_PLACEHOLDER;
+}
+
 export const DEFAULT_LOGIN_BINDING_NOTE =
   "Use the generated workspace email, SSO, or admin-provisioned credentials. Bind the external workspace login back to the learner profile after signup.";
 

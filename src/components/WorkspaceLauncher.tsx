@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { WorkspaceCredentialActivity } from "@/components/WorkspaceCredentialActivity";
 import {
-  buildWorkspaceEmail, DEFAULT_WORKSPACE_EMAIL_DOMAIN, workspaceIcon,
+  buildWorkspaceEmail, DEFAULT_WORKSPACE_EMAIL_DOMAIN, isRealWorkspaceCredential, workspaceIcon,
 } from "@/lib/workspaces";
 import type { CredentialEventType } from "@/lib/workspace-credentials";
 
@@ -96,9 +96,14 @@ function useWorkspaceCredentials(workspace: Workspace | null) {
     setActivityKey((k) => k + 1);
   }, [user, workspace]);
 
+  // Catalogue defaults are generic wording, not real logins — never present
+  // them to learners as copyable credentials.
+  const rawUsername = workspace?.username_placeholder ?? "";
+  const rawPassword = workspace?.password_placeholder ?? "";
+
   return {
-    username: workspace?.username_placeholder ?? "",
-    password: workspace?.password_placeholder ?? "",
+    username: isRealWorkspaceCredential(rawUsername) ? rawUsername : "",
+    password: isRealWorkspaceCredential(rawPassword) ? rawPassword : "",
     activityKey,
     logEvent,
   };
