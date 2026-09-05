@@ -233,7 +233,11 @@ export function SeatUsagePanel({ template, learnerNames, onChanged }: Props) {
               This publishes the template again so learners can launch sessions. The used counter
               ({template.sessions_used ?? 0}) is kept intact — raise the total to free up new seats.
             </p>
-            <Label className="text-xs">New total sessions (leave blank to keep {template.max_sessions ?? "unlimited"})</Label>
+            <Label className="text-xs">
+              {isExhausted
+                ? `New total sessions (required — must be more than ${template.sessions_used ?? 0})`
+                : `New total sessions (leave blank to keep ${template.max_sessions ?? "unlimited"})`}
+            </Label>
             <Input
               type="number" min={(template.sessions_used ?? 0) + 1}
               placeholder={String((template.sessions_used ?? 0) + 10)}
