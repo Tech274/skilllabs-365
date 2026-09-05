@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AreaChart, Area, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { RotateCcw, TicketCheck, AlertTriangle, Undo2 } from "lucide-react";
 
@@ -41,6 +41,19 @@ export function SeatUsagePanel({ template, learnerNames, onChanged }: Props) {
   };
 
   useEffect(() => { load(); }, [template.id, template.sessions_used, template.max_sessions]);
+
+  // Keep the tiles, chart and ledger current while an admin watches the panel:
+  // seats change whenever learners launch or their sessions end.
+  const refreshRef = useRef(onChanged);
+  refreshRef.current = onChanged;
+  useEffect(() => {
+    const tick = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      refreshRef.current();
+      load();
+    }, 15_000);
+    return () => window.clearInterval(tick);
+  }, [template.id]);
 
   const summary = useMemo(
     () => summariseSeatUsage(events, template.max_sessions ?? null, template.sessions_used ?? 0),
