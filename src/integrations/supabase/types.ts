@@ -1725,6 +1725,48 @@ export type Database = {
           },
         ]
       }
+      skilltrack_handoff_events: {
+        Row: {
+          captured_at: string | null
+          cert: string | null
+          created_at: string
+          email: string | null
+          handoff: string | null
+          id: string
+          invoice: string | null
+          lead: string | null
+          phone: string | null
+          sku: string | null
+          user_id: string | null
+        }
+        Insert: {
+          captured_at?: string | null
+          cert?: string | null
+          created_at?: string
+          email?: string | null
+          handoff?: string | null
+          id?: string
+          invoice?: string | null
+          lead?: string | null
+          phone?: string | null
+          sku?: string | null
+          user_id?: string | null
+        }
+        Update: {
+          captured_at?: string | null
+          cert?: string | null
+          created_at?: string
+          email?: string | null
+          handoff?: string | null
+          id?: string
+          invoice?: string | null
+          lead?: string | null
+          phone?: string | null
+          sku?: string | null
+          user_id?: string | null
+        }
+        Relationships: []
+      }
       student_lab_assignment_audit: {
         Row: {
           action: string

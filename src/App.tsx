@@ -54,6 +54,7 @@ import AccessRequests from "./pages/AccessRequests";
 import Applications from "./pages/Applications";
 import AdminApplications from "./pages/AdminApplications";
 import AdminWorkspaceLaunches from "./pages/AdminWorkspaceLaunches";
+import { SkillTrackHandoffCapture } from "./components/SkillTrackHandoffCapture";
 
 
 const queryClient = new QueryClient();
@@ -67,6 +68,7 @@ const App = () => (
         <BrowserRouter>
           <AuthProvider>
             <ProvisioningProvider>
+              <SkillTrackHandoffCapture />
               <Routes>
                 <Route path="/login" element={<Login />} />
                 <Route path="/signup" element={<Signup />} />
