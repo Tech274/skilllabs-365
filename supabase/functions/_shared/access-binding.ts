@@ -37,7 +37,7 @@ const GCP_PROJECT = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const GCP_SA = /^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+\.iam\.gserviceaccount\.com$/;
 
 const AZURE_BUILTIN_ROLES: Record<string, string> = {
-  "acdd72a7-3385-48ef-bd42-f606fba81ae7": "Reader (read-only)",
+  "acdd72a7-3385-48ef-bd42-f606fbee0e2a": "Reader (read-only)",
   "b24988ac-6180-42a0-ab88-20f7382dd24c": "Contributor (create/modify/delete)",
   "8e3af657-a8ff-443c-a75c-2fe8c4bcb635": "Owner (full control incl. RBAC)",
 };
