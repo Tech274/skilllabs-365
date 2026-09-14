@@ -38,6 +38,7 @@ import {
 import { Tooltip as UITooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Progress } from "@/components/ui/progress";
 import { AiInsightCard } from "@/components/AiInsightCard";
+import { SkillTrackHandoffPanel } from "@/components/SkillTrackHandoffPanel";
 import { cn } from "@/lib/utils";
 
 interface QuotaItem {
@@ -274,6 +275,9 @@ const Index = () => {
             </motion.div>
           )}
         </AnimatePresence>
+
+        {/* SkillTrack handoff status */}
+        <SkillTrackHandoffPanel />
 
         {/* AI Insights */}
         <AiInsightCard
