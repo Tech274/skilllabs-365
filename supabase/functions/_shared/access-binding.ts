@@ -37,7 +37,7 @@ const GCP_PROJECT = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const GCP_SA = /^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+\.iam\.gserviceaccount\.com$/;
 
 const AZURE_BUILTIN_ROLES: Record<string, string> = {
-  "acdd72a7-3385-48ef-bd42-f606fba81ae7": "Reader (read-only)",
+  "acdd72a7-3385-48ef-bd42-f606fbee0e2a": "Reader (read-only)",
   "b24988ac-6180-42a0-ab88-20f7382dd24c": "Contributor (create/modify/delete)",
   "8e3af657-a8ff-443c-a75c-2fe8c4bcb635": "Owner (full control incl. RBAC)",
 };
@@ -117,7 +117,12 @@ export function validateBinding(
     } else if (!AZURE_GUID.test(subscription)) {
       errors.push({ field: "subscription_id", message: "Subscription ID must be a GUID." });
     }
-    const roleGuid = roleDef.split("/").pop() ?? "";
+    const rawGuid = roleDef.split("/").pop() ?? "";
+    const bareGuid = rawGuid.replace(/-/g, "");
+    // Accept a GUID pasted without hyphens; the runtime re-hyphenates it before calling Azure.
+    const roleGuid = /^[0-9a-f]{32}$/i.test(bareGuid)
+      ? `${bareGuid.slice(0, 8)}-${bareGuid.slice(8, 12)}-${bareGuid.slice(12, 16)}-${bareGuid.slice(16, 20)}-${bareGuid.slice(20)}`
+      : rawGuid;
     if (roleDef && !AZURE_GUID.test(roleGuid)) {
       errors.push({ field: "role_definition_id", message: "Role definition must be a GUID or a full /providers/Microsoft.Authorization/roleDefinitions/<guid> ID." });
     }
