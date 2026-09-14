@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/use-auth";
 import {
@@ -17,13 +17,19 @@ export function SkillTrackHandoffCapture() {
   const location = useLocation();
   const navigate = useNavigate();
   const { session, loading, role } = useAuth();
+  const loggedRef = useRef<string | null>(null);
 
   useEffect(() => {
     const captured = captureHandoffFromLocation(location.search);
     const stored = captured || readStoredHandoff();
     if (!stored) return;
 
-    void logHandoffEvent(supabase, { ...stored, user_id: session?.user?.id ?? null });
+    // Log once per captured payload + auth state so a lead is one row, not one per render.
+    const fingerprint = `${stored.capturedAt}|${session?.user?.id ?? "anon"}`;
+    if (loggedRef.current !== fingerprint) {
+      loggedRef.current = fingerprint;
+      void logHandoffEvent(supabase, { ...stored, user_id: session?.user?.id ?? null });
+    }
 
     if (loading) return;
 

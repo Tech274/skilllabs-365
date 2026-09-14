@@ -55,6 +55,7 @@ const adminItems: NavNode[] = [
       { title: "Access Requests", url: "/admin/access-requests", icon: ClipboardList },
       { title: "Cloud Workspaces", url: "/admin/applications", icon: AppWindow },
       { title: "Workspace Launches", url: "/admin/workspace-launches", icon: AppWindow },
+      { title: "SkillTrack Handoffs", url: "/admin/skilltrack-leads", icon: ClipboardList },
       { title: "User Management", url: "/users", icon: Users },
     ],
   },

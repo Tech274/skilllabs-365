@@ -54,6 +54,7 @@ import AccessRequests from "./pages/AccessRequests";
 import Applications from "./pages/Applications";
 import AdminApplications from "./pages/AdminApplications";
 import AdminWorkspaceLaunches from "./pages/AdminWorkspaceLaunches";
+import AdminSkillTrackLeads from "./pages/AdminSkillTrackLeads";
 import { SkillTrackHandoffCapture } from "./components/SkillTrackHandoffCapture";
 
 
@@ -110,6 +111,7 @@ const App = () => (
                 <Route path="/admin/provisioning-retries" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminProvisioningRetries /></RoleProtectedRoute>} />
                 <Route path="/admin/applications" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminApplications /></RoleProtectedRoute>} />
                 <Route path="/admin/workspace-launches" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminWorkspaceLaunches /></RoleProtectedRoute>} />
+                <Route path="/admin/skilltrack-leads" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminSkillTrackLeads /></RoleProtectedRoute>} />
                 <Route path="/applications" element={<ProtectedRoute><Applications /></ProtectedRoute>} />
                 <Route path="/cloud-access" element={<ProtectedRoute><UserCloudAccess /></ProtectedRoute>} />
                 <Route path="/cloud-access/:id" element={<ProtectedRoute><UserCloudAccess /></ProtectedRoute>} />
