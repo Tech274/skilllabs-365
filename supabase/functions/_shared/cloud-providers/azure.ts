@@ -141,7 +141,16 @@ export async function createSession(ctx: CreateCtx): Promise<Result> {
     body: JSON.stringify(body),
   });
   const text = await resp.text();
-  if (!resp.ok) throw new Error(`Azure role assignment failed (${resp.status}): ${text.slice(0, 500)}`);
+  if (!resp.ok) {
+    if (/RoleDefinitionDoesNotExist/i.test(text)) {
+      throw new Error(
+        `The Azure role set on this template does not exist in subscription scope ${scope}. ` +
+        `An administrator must correct the role definition ID (Admin → Access Catalogue → template → Azure binding), ` +
+        `or leave it blank to use the built-in Reader role.`,
+      );
+    }
+    throw new Error(`Azure role assignment failed (${resp.status}): ${text.slice(0, 500)}`);
+  }
   const json = JSON.parse(text);
 
   const assignmentId: string = json?.id || assignmentPath.split("?")[0];

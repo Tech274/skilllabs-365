@@ -117,7 +117,12 @@ export function validateBinding(
     } else if (!AZURE_GUID.test(subscription)) {
       errors.push({ field: "subscription_id", message: "Subscription ID must be a GUID." });
     }
-    const roleGuid = roleDef.split("/").pop() ?? "";
+    const rawGuid = roleDef.split("/").pop() ?? "";
+    const bareGuid = rawGuid.replace(/-/g, "");
+    // Accept a GUID pasted without hyphens; the runtime re-hyphenates it before calling Azure.
+    const roleGuid = /^[0-9a-f]{32}$/i.test(bareGuid)
+      ? `${bareGuid.slice(0, 8)}-${bareGuid.slice(8, 12)}-${bareGuid.slice(12, 16)}-${bareGuid.slice(16, 20)}-${bareGuid.slice(20)}`
+      : rawGuid;
     if (roleDef && !AZURE_GUID.test(roleGuid)) {
       errors.push({ field: "role_definition_id", message: "Role definition must be a GUID or a full /providers/Microsoft.Authorization/roleDefinitions/<guid> ID." });
     }
