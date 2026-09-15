@@ -235,6 +235,7 @@ export type Database = {
           created_by: string | null
           credit_limit: number
           description: string | null
+          guided: boolean
           id: string
           max_sessions: number | null
           name: string
@@ -257,6 +258,7 @@ export type Database = {
           created_by?: string | null
           credit_limit?: number
           description?: string | null
+          guided?: boolean
           id?: string
           max_sessions?: number | null
           name: string
@@ -279,6 +281,7 @@ export type Database = {
           created_by?: string | null
           credit_limit?: number
           description?: string | null
+          guided?: boolean
           id?: string
           max_sessions?: number | null
           name?: string
@@ -518,6 +521,33 @@ export type Database = {
           scope?: string
           scope_id?: string | null
           updated_at?: string
+        }
+        Relationships: []
+      }
+      app_user_connections: {
+        Row: {
+          connection_key_ciphertext: string
+          connector_id: string
+          created_at: string
+          id: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          connection_key_ciphertext: string
+          connector_id: string
+          created_at?: string
+          id?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          connection_key_ciphertext?: string
+          connector_id?: string
+          created_at?: string
+          id?: string
+          updated_at?: string
+          user_id?: string
         }
         Relationships: []
       }
@@ -789,6 +819,140 @@ export type Database = {
           },
         ]
       }
+      lab_guide_steps: {
+        Row: {
+          body: Json
+          command: string | null
+          created_at: string
+          guide_id: string
+          heading: string | null
+          id: string
+          image_path: string | null
+          note: string | null
+          position: number
+          updated_at: string
+        }
+        Insert: {
+          body?: Json
+          command?: string | null
+          created_at?: string
+          guide_id: string
+          heading?: string | null
+          id?: string
+          image_path?: string | null
+          note?: string | null
+          position: number
+          updated_at?: string
+        }
+        Update: {
+          body?: Json
+          command?: string | null
+          created_at?: string
+          guide_id?: string
+          heading?: string | null
+          id?: string
+          image_path?: string | null
+          note?: string | null
+          position?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lab_guide_steps_guide_id_fkey"
+            columns: ["guide_id"]
+            isOneToOne: false
+            referencedRelation: "lab_guides"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      lab_guides: {
+        Row: {
+          access_template_id: string | null
+          cleanup: Json
+          created_at: string
+          difficulty: string | null
+          duration_min: number | null
+          id: string
+          imported_at: string | null
+          imported_by: string | null
+          lab_template_id: string | null
+          objective: string | null
+          prerequisites: Json
+          reference_links: Json
+          source: string
+          source_page_id: string | null
+          source_page_url: string | null
+          status: string
+          tags: Json
+          title: string
+          updated_at: string
+          validation: Json
+          validation_report: Json
+        }
+        Insert: {
+          access_template_id?: string | null
+          cleanup?: Json
+          created_at?: string
+          difficulty?: string | null
+          duration_min?: number | null
+          id?: string
+          imported_at?: string | null
+          imported_by?: string | null
+          lab_template_id?: string | null
+          objective?: string | null
+          prerequisites?: Json
+          reference_links?: Json
+          source?: string
+          source_page_id?: string | null
+          source_page_url?: string | null
+          status?: string
+          tags?: Json
+          title: string
+          updated_at?: string
+          validation?: Json
+          validation_report?: Json
+        }
+        Update: {
+          access_template_id?: string | null
+          cleanup?: Json
+          created_at?: string
+          difficulty?: string | null
+          duration_min?: number | null
+          id?: string
+          imported_at?: string | null
+          imported_by?: string | null
+          lab_template_id?: string | null
+          objective?: string | null
+          prerequisites?: Json
+          reference_links?: Json
+          source?: string
+          source_page_id?: string | null
+          source_page_url?: string | null
+          status?: string
+          tags?: Json
+          title?: string
+          updated_at?: string
+          validation?: Json
+          validation_report?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lab_guides_access_template_id_fkey"
+            columns: ["access_template_id"]
+            isOneToOne: false
+            referencedRelation: "access_templates"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "lab_guides_lab_template_id_fkey"
+            columns: ["lab_template_id"]
+            isOneToOne: false
+            referencedRelation: "lab_templates"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       lab_template_bindings: {
         Row: {
           blockers: Json
@@ -862,6 +1026,7 @@ export type Database = {
           file_transfer_enabled: boolean
           gallery_image_id: string | null
           gallery_image_label: string | null
+          guided: boolean
           id: string
           idle_timeout: number
           name: string
@@ -883,6 +1048,7 @@ export type Database = {
           file_transfer_enabled?: boolean
           gallery_image_id?: string | null
           gallery_image_label?: string | null
+          guided?: boolean
           id?: string
           idle_timeout?: number
           name: string
@@ -904,6 +1070,7 @@ export type Database = {
           file_transfer_enabled?: boolean
           gallery_image_id?: string | null
           gallery_image_label?: string | null
+          guided?: boolean
           id?: string
           idle_timeout?: number
           name?: string
