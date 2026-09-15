@@ -50,11 +50,25 @@ export default function StudentDashboard() {
   useEffect(() => {
     if (!user) return;
     const load = async () => {
-      const [labRes, sessionRes, grants] = await Promise.all([
-        supabase.from("lab_templates").select("*").eq("status", "published").order("name"),
+      // Learners only ever see labs explicitly assigned to them.
+      const [assignRes, sessionRes, grants] = await Promise.all([
+        supabase
+          .from("student_lab_assignments")
+          .select("lab_template_id")
+          .eq("student_id", user.id)
+          .is("revoked_at", null),
         supabase.from("sessions").select("*").eq("user_id", user.id).order("started_at", { ascending: false }),
         listGrants({ userId: user.id }).catch(() => []),
       ]);
+      const assignedIds = (assignRes.data ?? []).map((a) => a.lab_template_id);
+      const labRes = assignedIds.length
+        ? await supabase
+            .from("lab_templates")
+            .select("*")
+            .in("id", assignedIds)
+            .eq("status", "published")
+            .order("name")
+        : { data: [] as LabTemplate[] };
       setLabs(labRes.data ?? []);
       setSessions(sessionRes.data ?? []);
       const active = (grants || []).filter((g: GrantRow) => g.active !== false);
