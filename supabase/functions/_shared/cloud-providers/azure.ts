@@ -76,7 +76,7 @@ export function normalizeRoleGuid(value: string): string {
 function resolveRoleDefinitionId(cfg: Record<string, unknown>, defaults: Record<string, unknown> | null, scope: string): string {
   const raw = ((cfg.role_definition_id as string | undefined)
     || (defaults?.role_definition_id as string | undefined)
-    || "acdd72a7-3385-48ef-bd42-f606fbee0e2a").trim(); // Reader (built-in)
+    || "acdd72a7-3385-48ef-bd42-f606fba81ae7").trim(); // Reader (built-in)
   if (raw.startsWith("/")) {
     const parts = raw.split("/");
     parts[parts.length - 1] = normalizeRoleGuid(parts[parts.length - 1]);
