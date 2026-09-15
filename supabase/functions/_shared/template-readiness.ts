@@ -67,6 +67,29 @@ export async function evaluateTemplateReadiness(
     blockers.unshift({ field: "status", message: "This template is not published yet." });
   }
 
+  // A guided lab must have a guide that matches the required format, otherwise
+  // learners would open a half-written guide next to a running lab.
+  const { data: guide } = await admin
+    .from("lab_guides")
+    .select("id, status, validation_report")
+    .eq("access_template_id", templateId)
+    .maybeSingle();
+
+  if (tpl.guided && !guide) {
+    blockers.push({
+      field: "guide",
+      message: "This lab is marked as guided but no guide has been imported yet.",
+    });
+  } else if (guide && guide.status !== "published") {
+    const issues = Array.isArray(guide.validation_report) ? guide.validation_report : [];
+    blockers.push({
+      field: "guide",
+      message: issues.length
+        ? `The lab guide does not match the required format: ${issues.map((i: { message: string }) => i.message).join(" ")}`
+        : "The lab guide is hidden from learners. Publish it or remove it.",
+    });
+  }
+
   const accountConfig = (account?.config ?? null) as Record<string, unknown> | null;
 
   return {

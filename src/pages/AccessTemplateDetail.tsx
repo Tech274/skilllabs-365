@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   ArrowLeft, Trash2, Archive, CheckCircle2, Plus, Clock, CreditCard,
-  Calendar, Cloud, Layers, Users as UsersIcon, BarChart3, UserPlus, X, KeyRound, TicketCheck,
+  Calendar, Cloud, Layers, Users as UsersIcon, BarChart3, UserPlus, X, KeyRound, TicketCheck, BookOpen,
 } from "lucide-react";
 
 import { DashboardLayout } from "@/components/DashboardLayout";
@@ -33,6 +33,7 @@ import { CloudBindingWizard } from "@/components/CloudBindingWizard";
 import { BindingValidationReport } from "@/components/BindingValidationReport";
 import { wizardFor } from "@/lib/binding-wizard";
 import { SeatUsagePanel } from "@/components/SeatUsagePanel";
+import { NotionGuideManager } from "@/components/NotionGuideManager";
 
 const emptyBatch = { name: "", start_date: "", end_date: "", credit_allocation: 0, session_duration_override: null as number | null };
 const emptyWsBatch = { name: "", start_date: "", end_date: "", shared_credit_pool: 0 };
@@ -535,8 +536,14 @@ export default function AccessTemplateDetail() {
             <TabsTrigger value="workspace">Workspace Batch ({wsBatches.length})</TabsTrigger>
             <TabsTrigger value="binding"><KeyRound className="h-3.5 w-3.5 mr-1" />Access Binding</TabsTrigger>
             <TabsTrigger value="seats"><TicketCheck className="h-3.5 w-3.5 mr-1" />Seat Usage</TabsTrigger>
+            <TabsTrigger value="guide"><BookOpen className="h-3.5 w-3.5 mr-1" />Guide</TabsTrigger>
             <TabsTrigger value="reports"><BarChart3 className="h-3.5 w-3.5 mr-1" />Reports</TabsTrigger>
           </TabsList>
+
+          {/* GUIDED CONTENT TAB */}
+          <TabsContent value="guide" className="mt-4">
+            <NotionGuideManager accessTemplateId={tpl.id} />
+          </TabsContent>
 
           {/* ACCESS BINDING TAB */}
           <TabsContent value="binding" className="mt-4">

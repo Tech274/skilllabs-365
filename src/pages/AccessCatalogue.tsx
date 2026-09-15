@@ -52,6 +52,8 @@ export default function AccessCatalogue() {
   const [createOpen, setCreateOpen] = useState(false);
   const [draft, setDraft] = useState(emptyDraft);
   const [saving, setSaving] = useState(false);
+  // Which templates have a step-by-step guide, and whether learners can see it.
+  const [guideStatus, setGuideStatus] = useState<Record<string, string>>({});
 
   const fetchTemplates = async () => {
     setLoading(true);
@@ -70,10 +72,15 @@ export default function AccessCatalogue() {
     let bCounts: Record<string, number> = {};
     let wbCounts: Record<string, number> = {};
     if (ids.length) {
-      const [{ data: bRows }, { data: wbRows }] = await Promise.all([
+      const [{ data: bRows }, { data: wbRows }, { data: gRows }] = await Promise.all([
         supabase.from("template_batches").select("template_id").in("template_id", ids),
         supabase.from("template_workspace_batches").select("template_id").in("template_id", ids),
+        supabase.from("lab_guides").select("access_template_id, status").in("access_template_id", ids),
       ]);
+      setGuideStatus((gRows || []).reduce<Record<string, string>>((acc, r) => {
+        if (r.access_template_id) acc[r.access_template_id] = r.status;
+        return acc;
+      }, {}));
       bCounts = (bRows || []).reduce<Record<string, number>>((acc, r) => {
         if (r.template_id) acc[r.template_id] = (acc[r.template_id] || 0) + 1;
         return acc;
@@ -207,9 +214,21 @@ export default function AccessCatalogue() {
                       <span className={`text-xs font-mono font-semibold uppercase tracking-wider ${meta.color}`}>
                         {meta.label}
                       </span>
-                      <Badge variant="outline" className={TEMPLATE_STATUS_STYLE[t.status] || ""}>
-                        {t.status}
-                      </Badge>
+                      <div className="flex items-center gap-1.5">
+                        {guideStatus[t.id] && (
+                          <Badge
+                            variant="outline"
+                            className={guideStatus[t.id] === "published"
+                              ? "text-success border-success/40 bg-success/10"
+                              : "text-warning border-warning/40 bg-warning/10"}
+                          >
+                            {guideStatus[t.id] === "published" ? "Guide" : "Guide draft"}
+                          </Badge>
+                        )}
+                        <Badge variant="outline" className={TEMPLATE_STATUS_STYLE[t.status] || ""}>
+                          {t.status}
+                        </Badge>
+                      </div>
                     </div>
                     <h3 className="mt-2 text-base font-semibold text-foreground line-clamp-1">{t.name}</h3>
                     <p className="text-xs text-muted-foreground line-clamp-2 mt-1 min-h-[2rem]">
