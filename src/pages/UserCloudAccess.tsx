@@ -651,6 +651,8 @@ function TemplateView({ id }: { id: string }) {
             </div>
           </div>
         )}
+
+        <LabGuideSection accessTemplateId={tpl.id} />
       </div>
     </DashboardLayout>
   );
