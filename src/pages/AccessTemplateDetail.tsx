@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   ArrowLeft, Trash2, Archive, CheckCircle2, Plus, Clock, CreditCard,
-  Calendar, Cloud, Layers, Users as UsersIcon, BarChart3, UserPlus, X, KeyRound, TicketCheck,
+  Calendar, Cloud, Layers, Users as UsersIcon, BarChart3, UserPlus, X, KeyRound, TicketCheck, BookOpen,
 } from "lucide-react";
 
 import { DashboardLayout } from "@/components/DashboardLayout";
