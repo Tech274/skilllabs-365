@@ -9,9 +9,11 @@ import { useAuth } from "@/hooks/use-auth";
 import { toast } from "sonner";
 import { Monitor, Lock, Mail, User } from "lucide-react";
 import { readStoredHandoff } from "@/lib/skilltrack-handoff";
+import { safeNextPath } from "@/lib/auth-redirect";
 
 const Signup = () => {
   const { session, loading, role } = useAuth();
+  const location = useLocation();
   const handoff = readStoredHandoff();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState(handoff?.email ?? "");
