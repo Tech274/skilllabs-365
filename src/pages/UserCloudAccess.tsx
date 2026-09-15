@@ -11,6 +11,7 @@ import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { RequestAccessDialog } from "@/components/RequestAccessDialog";
 import { CloudCredentialChecklist } from "@/components/CloudCredentialChecklist";
+import { LabGuideSection } from "@/components/LabGuideSection";
 import { loadPendingLabRequest, savePendingLabRequest, clearPendingLabRequest, type PendingLabRequest } from "@/lib/lab-session-context";
 
 import { Button } from "@/components/ui/button";
