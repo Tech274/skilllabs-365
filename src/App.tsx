@@ -27,6 +27,7 @@ import StudentDashboard from "./pages/StudentDashboard";
 import SessionPlayback from "./pages/SessionPlayback";
 import Login from "./pages/Login";
 import OAuthConsent from "./pages/OAuthConsent";
+import NotionReturn from "./pages/NotionReturn";
 import Signup from "./pages/Signup";
 import DailyReports from "./pages/DailyReports";
 import AccessCatalogue from "./pages/AccessCatalogue";
