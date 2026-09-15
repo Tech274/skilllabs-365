@@ -33,6 +33,7 @@ import { CloudBindingWizard } from "@/components/CloudBindingWizard";
 import { BindingValidationReport } from "@/components/BindingValidationReport";
 import { wizardFor } from "@/lib/binding-wizard";
 import { SeatUsagePanel } from "@/components/SeatUsagePanel";
+import { NotionGuideManager } from "@/components/NotionGuideManager";
 
 const emptyBatch = { name: "", start_date: "", end_date: "", credit_allocation: 0, session_duration_override: null as number | null };
 const emptyWsBatch = { name: "", start_date: "", end_date: "", shared_credit_pool: 0 };
