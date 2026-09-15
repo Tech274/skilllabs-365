@@ -84,7 +84,8 @@ async function persistImage(admin: Json, url: string, guideKey: string, index: n
       console.error("guide image upload failed:", error.message);
       return null;
     }
-    return admin.storage.from(GUIDE_BUCKET).getPublicUrl(path).data.publicUrl as string;
+    // The bucket is private; the app resolves a short-lived signed URL on read.
+    return path;
   } catch (error) {
     console.error("guide image copy failed:", error);
     return null;
