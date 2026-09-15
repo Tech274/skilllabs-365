@@ -33,9 +33,17 @@ export function SkillTrackHandoffCapture() {
 
     if (loading) return;
 
-    // Strip query from URL after capture so refreshes stay clean (storage keeps context).
+    // Strip only the handoff keys after capture — other query params (e.g. the
+    // lab session's vm_id) must survive, or the lab cannot connect.
     if (location.search && stored.handoff) {
-      navigate({ pathname: location.pathname, search: "" }, { replace: true });
+      const params = new URLSearchParams(location.search);
+      const handoffKeys = ["handoff", "email", "phone", "sku", "cert", "lead", "invoice"];
+      const hadHandoffKey = handoffKeys.some((k) => params.has(k));
+      if (hadHandoffKey) {
+        for (const k of handoffKeys) params.delete(k);
+        const rest = params.toString();
+        navigate({ pathname: location.pathname, search: rest ? `?${rest}` : "" }, { replace: true });
+      }
     }
 
     if (!session && stored.handoff === "skilltrack" && location.pathname === "/") {
