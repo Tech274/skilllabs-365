@@ -52,6 +52,8 @@ export default function AccessCatalogue() {
   const [createOpen, setCreateOpen] = useState(false);
   const [draft, setDraft] = useState(emptyDraft);
   const [saving, setSaving] = useState(false);
+  // Which templates have a step-by-step guide, and whether learners can see it.
+  const [guideStatus, setGuideStatus] = useState<Record<string, string>>({});
 
   const fetchTemplates = async () => {
     setLoading(true);
