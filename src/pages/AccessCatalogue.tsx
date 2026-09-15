@@ -214,9 +214,21 @@ export default function AccessCatalogue() {
                       <span className={`text-xs font-mono font-semibold uppercase tracking-wider ${meta.color}`}>
                         {meta.label}
                       </span>
-                      <Badge variant="outline" className={TEMPLATE_STATUS_STYLE[t.status] || ""}>
-                        {t.status}
-                      </Badge>
+                      <div className="flex items-center gap-1.5">
+                        {guideStatus[t.id] && (
+                          <Badge
+                            variant="outline"
+                            className={guideStatus[t.id] === "published"
+                              ? "text-success border-success/40 bg-success/10"
+                              : "text-warning border-warning/40 bg-warning/10"}
+                          >
+                            {guideStatus[t.id] === "published" ? "Guide" : "Guide draft"}
+                          </Badge>
+                        )}
+                        <Badge variant="outline" className={TEMPLATE_STATUS_STYLE[t.status] || ""}>
+                          {t.status}
+                        </Badge>
+                      </div>
                     </div>
                     <h3 className="mt-2 text-base font-semibold text-foreground line-clamp-1">{t.name}</h3>
                     <p className="text-xs text-muted-foreground line-clamp-2 mt-1 min-h-[2rem]">
