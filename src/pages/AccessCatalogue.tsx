@@ -72,10 +72,15 @@ export default function AccessCatalogue() {
     let bCounts: Record<string, number> = {};
     let wbCounts: Record<string, number> = {};
     if (ids.length) {
-      const [{ data: bRows }, { data: wbRows }] = await Promise.all([
+      const [{ data: bRows }, { data: wbRows }, { data: gRows }] = await Promise.all([
         supabase.from("template_batches").select("template_id").in("template_id", ids),
         supabase.from("template_workspace_batches").select("template_id").in("template_id", ids),
+        supabase.from("lab_guides").select("access_template_id, status").in("access_template_id", ids),
       ]);
+      setGuideStatus((gRows || []).reduce<Record<string, string>>((acc, r) => {
+        if (r.access_template_id) acc[r.access_template_id] = r.status;
+        return acc;
+      }, {}));
       bCounts = (bRows || []).reduce<Record<string, number>>((acc, r) => {
         if (r.template_id) acc[r.template_id] = (acc[r.template_id] || 0) + 1;
         return acc;
