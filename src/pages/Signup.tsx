@@ -27,8 +27,8 @@ const Signup = () => {
 
   if (loading) return null;
   if (session) {
-    const dest = role === "admin" ? "/" : role === "instructor" ? "/instructor" : "/student";
-    return <Navigate to={dest} replace />;
+    const roleDest = role === "admin" ? "/" : role === "instructor" ? "/instructor" : "/student";
+    return <Navigate to={safeNextPath(location.search, roleDest)} replace />;
   }
 
   const handleSignup = async (e: React.FormEvent) => {
