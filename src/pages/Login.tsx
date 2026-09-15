@@ -26,8 +26,9 @@ const Login = () => {
 
   if (loading) return null;
   if (session) {
-    const dest = role === "admin" ? "/" : role === "instructor" ? "/instructor" : "/student";
-    return <Navigate to={dest} replace />;
+    // Honour ?next= (e.g. the OAuth consent flow) before the role default.
+    const roleDest = role === "admin" ? "/" : role === "instructor" ? "/instructor" : "/student";
+    return <Navigate to={safeNextPath(location.search, roleDest)} replace />;
   }
 
   const handleLogin = async (e: React.FormEvent) => {
