@@ -97,10 +97,10 @@ export default function Sessions() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <MetricCard title="Active Sessions" value={activeSessions.length} icon={Users} variant="success" to="/admin/session-lifecycle" actionLabel="Session lifecycle" />
-          <MetricCard title="Total Sessions" value={sessions.length} icon={TrendingUp} variant="primary" to="/admin/session-lifecycle" actionLabel="Session lifecycle" />
-          <MetricCard title="Avg Idle" value={`${avgIdleMinutes}m`} icon={Timer} variant="warning" subtitle="before auto-stop" to="/admin/session-lifecycle" actionLabel="Session lifecycle" />
-          <MetricCard title="Completed" value={sessions.filter(s => s.status === 'completed').length} icon={Clock} variant="default" to="/admin/session-lifecycle" actionLabel="Session lifecycle" />
+          <MetricCard title="Active Sessions" value={activeSessions.length} icon={Users} variant="success" to="/admin/session-lifecycle" />
+          <MetricCard title="Total Sessions" value={sessions.length} icon={TrendingUp} variant="primary" to="/admin/session-lifecycle" />
+          <MetricCard title="Avg Idle" value={`${avgIdleMinutes}m`} icon={Timer} variant="warning" subtitle="before auto-stop" to="/admin/session-lifecycle" />
+          <MetricCard title="Completed" value={sessions.filter(s => s.status === 'completed').length} icon={Clock} variant="default" to="/admin/session-lifecycle" />
 
         </div>
 
