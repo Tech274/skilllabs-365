@@ -150,7 +150,7 @@ export default function LabSession() {
     (async () => {
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("region, private_ip, vm_size, lab_templates(name, protocol, duration_minutes)")
+        .select("region, private_ip, vm_size, lab_templates(name, protocol, duration)")
         .eq("id", vmId)
         .maybeSingle();
       if (cancelled || !vm) return;
@@ -162,7 +162,7 @@ export default function LabSession() {
         vmSize: vm.vm_size || prev.vmSize,
         region: (vm.region && String(vm.region).trim()) || prev.region,
         privateIp: vm.private_ip || prev.privateIp,
-        duration: (tpl as { duration_minutes?: number } | null)?.duration_minutes || prev.duration,
+        duration: (tpl as { duration?: number } | null)?.duration_minutes || prev.duration,
       }));
     })();
     return () => { cancelled = true; };
