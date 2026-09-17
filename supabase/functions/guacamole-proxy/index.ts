@@ -254,6 +254,9 @@ Deno.serve(async (req) => {
         .eq("id", vm_id).maybeSingle();
       if (vmError || !vm) throw new Error(`VM not found: ${vmError?.message || vm_id}`);
       if (!vm.private_ip) throw new Error("VM has no private IP assigned");
+      // Labs that live outside the gateway's own network (AWS today) are dialled on
+      // their routable address; ingress stays locked to the gateway CIDR.
+      const vmHost = String(vm.public_ip || vm.private_ip);
 
       if (vm.user_id !== user.id && !(await isAdmin())) {
         return new Response(JSON.stringify({ error: "Forbidden" }), {
@@ -316,7 +319,7 @@ Deno.serve(async (req) => {
             session_id: liveSession.id,
             iframe_url: buildPublicIframeUrl(guacBaseUrl, guacPublicBase, reusedClientId, scoped.token),
             protocol: (labTemplateProtocol(vm) === "ssh" ? "SSH" : "RDP"),
-            vm_ip: vm.private_ip,
+            vm_ip: vmHost,
             region: vm.region ?? null,
             cloud_provider: cloudProvider,
             reused_existing: true,
@@ -420,7 +423,7 @@ Deno.serve(async (req) => {
 
       const connectionName = `session-${vm_id}-${Date.now()}`;
       const connectionId = await createGuacConnection(guacBaseUrl, adminToken, dataSource, {
-        name: connectionName, protocol, hostname: vm.private_ip, port,
+        name: connectionName, protocol, hostname: vmHost, port,
         username: VM_ADMIN_USERNAME, password: VM_ADMIN_PASSWORD, parameters: connParams,
       });
 
@@ -473,7 +476,7 @@ Deno.serve(async (req) => {
         session_id: session.id,
         iframe_url: iframeUrl,
         protocol: protocol.toUpperCase(),
-        vm_ip: vm.private_ip,
+        vm_ip: vmHost,
         region: vm.region ?? null,
         cloud_provider: cloudProvider,
         correlation_id: correlationId,
