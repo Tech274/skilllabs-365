@@ -48,13 +48,14 @@ export default function StudentDashboard() {
   const [launchErrors, setLaunchErrors] = useState<Record<string, string>>({});
   const [launchErrorPayloads, setLaunchErrorPayloads] = useState<Record<string, { missing_fields?: string[]; setting?: string; suggestion?: string } | null>>({});
   const [hasLabGrant, setHasLabGrant] = useState<boolean | null>(null);
+  const [skuEntitlements, setSkuEntitlements] = useState<SkuEntitlement[]>([]);
   const handoff = readStoredHandoff();
 
   useEffect(() => {
     if (!user) return;
     const load = async () => {
       // Learners only ever see labs explicitly assigned to them.
-      const [assignRes, sessionRes, grants] = await Promise.all([
+      const [assignRes, sessionRes, grants, handoffRes, skuRes] = await Promise.all([
         supabase
           .from("student_lab_assignments")
           .select("lab_template_id")
@@ -62,6 +63,8 @@ export default function StudentDashboard() {
           .is("revoked_at", null),
         supabase.from("sessions").select("*").eq("user_id", user.id).order("started_at", { ascending: false }),
         listGrants({ userId: user.id }).catch(() => []),
+        supabase.from("skilltrack_handoff_events").select("sku").eq("user_id", user.id),
+        supabase.from("skilltrack_sku_map").select("sku, lab_template_id, label, active"),
       ]);
       const assignedIds = (assignRes.data ?? []).map((a) => a.lab_template_id);
       const labRes = assignedIds.length
@@ -74,7 +77,30 @@ export default function StudentDashboard() {
         : { data: [] as LabTemplate[] };
       setLabs(labRes.data ?? []);
       setSessions(sessionRes.data ?? []);
-      const active = (grants || []).filter((g: GrantRow) => g.active !== false);
+
+      // SkillTrack SKUs the learner arrived with, paired with the lab they map to.
+      const labNames = new Map((labRes.data ?? []).map((l) => [l.id, l.name]));
+      const mappings = (skuRes.data ?? []).filter((m) => m.active);
+      const skus = [
+        ...new Set(
+          [...(handoffRes.data ?? []).map((e) => e.sku), handoff?.sku]
+            .filter((s): s is string => !!s && s.trim() !== "")
+            .map((s) => s.trim()),
+        ),
+      ];
+      setSkuEntitlements(
+        skus.map((sku) => {
+          const m = mappings.find((x) => x.sku.trim().toLowerCase() === sku.toLowerCase());
+          return {
+            sku,
+            labName: m ? m.label ?? (m.lab_template_id ? labNames.get(m.lab_template_id) ?? "Lab assigned by admin" : null) : null,
+          };
+        }),
+      );
+
+      const active = (grants || []).filter(
+        (g: GrantRow) => g.active !== false && g.approval_status !== "denied" && g.approval_status !== "pending",
+      );
       const cert = (handoff?.cert || "").toLowerCase();
       if (!cert) {
         setHasLabGrant(active.length > 0);
