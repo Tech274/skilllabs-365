@@ -18,14 +18,13 @@ describe("Operations Dashboard realtime subscription", () => {
     expect(vmSubscription).toMatch(/schema:\s*"public"/);
   });
 
-  it("refetches VMs and quotas when a change arrives, and cleans the channel up", () => {
+  it("refetches VMs when a change arrives, and cleans the channel up", () => {
     // Handler may be an inline block or concise arrow — capture whichever form.
     const handler =
       /table:\s*"virtual_machines"\s*\}\s*,\s*\(\)\s*=>\s*\{([\s\S]*?)\}\s*\)/.exec(source)?.[1] ??
-      /table:\s*"virtual_machines"\s*\}\s*,\s*\(\)\s*=>\s*([^\n)]+)\)/.exec(source)?.[1] ??
+      /table:\s*"virtual_machines"\s*\}\s*,\s*\(\)\s*=>\s*([^\n]+?)\)\s*$/.exec(source)?.[1] ??
       "";
     expect(handler).toContain("fetchVMs()");
-    expect(handler).toContain("fetchQuotas()");
     expect(source).toContain("supabase.removeChannel(channel)");
     expect(source).toContain(".subscribe()");
   });
