@@ -21,6 +21,7 @@ import { readFunctionError } from "@/lib/function-error";
 import type { Tables, TablesInsert } from "@/integrations/supabase/types";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { VmBindingDialog, type VmBindingLab } from "@/components/VmBindingDialog";
+import { LabWorkbenchManager } from "@/components/LabWorkbenchManager";
 
 type LabTemplate = Tables<"lab_templates">;
 
