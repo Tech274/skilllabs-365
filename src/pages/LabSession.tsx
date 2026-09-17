@@ -172,11 +172,12 @@ export default function LabSession() {
     (async () => {
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("region, private_ip, vm_size, lab_templates(name, protocol, duration)")
+        .select("region, private_ip, vm_size, lab_template_id, lab_templates(name, protocol, duration)")
         .eq("id", vmId)
         .maybeSingle();
       if (cancelled || !vm) return;
       const tpl = Array.isArray(vm.lab_templates) ? vm.lab_templates[0] : vm.lab_templates;
+      setLabTemplateId(vm.lab_template_id ?? null);
       setSession((prev) => ({
         ...prev,
         labName: (tpl as { name?: string } | null)?.name || prev.labName,
