@@ -163,6 +163,7 @@ export default function AdminSkillTrackLeads() {
               <TabsTrigger value="leads">Leads ({leads.length})</TabsTrigger>
               <TabsTrigger value="invoices">Invoices ({invoices.length})</TabsTrigger>
               <TabsTrigger value="certs">Certifications ({certs.length})</TabsTrigger>
+              <TabsTrigger value="skus">SKU mapping</TabsTrigger>
             </TabsList>
 
             <TabsContent value="leads" className="mt-4">
