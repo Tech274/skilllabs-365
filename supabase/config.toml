@@ -83,3 +83,6 @@ verify_jwt = false
 
 [functions.workspace-alias]
 verify_jwt = false
+
+[functions.cloud-quotas]
+verify_jwt = false
