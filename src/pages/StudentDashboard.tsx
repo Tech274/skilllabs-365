@@ -29,13 +29,10 @@ type Session = Tables<"sessions">;
 
 type GrantRow = {
   active?: boolean;
-  approval_status?: string | null;
   certification_slug?: string | null;
   asset_id?: string | null;
   note?: string | null;
 };
-
-type SkuEntitlement = { sku: string; labName: string | null };
 
 export default function StudentDashboard() {
   const { user } = useAuth();
@@ -48,59 +45,19 @@ export default function StudentDashboard() {
   const [launchErrors, setLaunchErrors] = useState<Record<string, string>>({});
   const [launchErrorPayloads, setLaunchErrorPayloads] = useState<Record<string, { missing_fields?: string[]; setting?: string; suggestion?: string } | null>>({});
   const [hasLabGrant, setHasLabGrant] = useState<boolean | null>(null);
-  const [skuEntitlements, setSkuEntitlements] = useState<SkuEntitlement[]>([]);
   const handoff = readStoredHandoff();
 
   useEffect(() => {
     if (!user) return;
     const load = async () => {
-      // Learners only ever see labs explicitly assigned to them.
-      const [assignRes, sessionRes, grants, handoffRes, skuRes] = await Promise.all([
-        supabase
-          .from("student_lab_assignments")
-          .select("lab_template_id")
-          .eq("student_id", user.id)
-          .is("revoked_at", null),
+      const [labRes, sessionRes, grants] = await Promise.all([
+        supabase.from("lab_templates").select("*").eq("status", "published").order("name"),
         supabase.from("sessions").select("*").eq("user_id", user.id).order("started_at", { ascending: false }),
         listGrants({ userId: user.id }).catch(() => []),
-        supabase.from("skilltrack_handoff_events").select("sku").eq("user_id", user.id),
-        supabase.from("skilltrack_sku_map").select("sku, lab_template_id, label, active"),
       ]);
-      const assignedIds = (assignRes.data ?? []).map((a) => a.lab_template_id);
-      const labRes = assignedIds.length
-        ? await supabase
-            .from("lab_templates")
-            .select("*")
-            .in("id", assignedIds)
-            .eq("status", "published")
-            .order("name")
-        : { data: [] as LabTemplate[] };
       setLabs(labRes.data ?? []);
       setSessions(sessionRes.data ?? []);
-
-      // SkillTrack SKUs the learner arrived with, paired with the lab they map to.
-      const labNames = new Map((labRes.data ?? []).map((l) => [l.id, l.name]));
-      const mappings = (skuRes.data ?? []).filter((m) => m.active);
-      const skus = [
-        ...new Set(
-          [...(handoffRes.data ?? []).map((e) => e.sku), handoff?.sku]
-            .filter((s): s is string => !!s && s.trim() !== "")
-            .map((s) => s.trim()),
-        ),
-      ];
-      setSkuEntitlements(
-        skus.map((sku) => {
-          const m = mappings.find((x) => x.sku.trim().toLowerCase() === sku.toLowerCase());
-          return {
-            sku,
-            labName: m ? m.label ?? (m.lab_template_id ? labNames.get(m.lab_template_id) ?? "Lab assigned by admin" : null) : null,
-          };
-        }),
-      );
-
-      const active = (grants || []).filter(
-        (g: GrantRow) => g.active !== false && g.approval_status !== "denied" && g.approval_status !== "pending",
-      );
+      const active = (grants || []).filter((g: GrantRow) => g.active !== false);
       const cert = (handoff?.cert || "").toLowerCase();
       if (!cert) {
         setHasLabGrant(active.length > 0);
@@ -198,22 +155,10 @@ export default function StudentDashboard() {
                     <p className="font-medium text-foreground">Lab access pending</p>
                     <p className="text-muted-foreground text-xs mt-0.5">
                       Sign-in worked{handoff?.email ? ` as ${handoff.email}` : ""}. After payment,
-                      Ops unlocks labs via Lab Grants (manual this cut — not Cloud Access
-                      Catalogue). Message us if you
-                      already paid.
+                      Ops unlocks labs via Lab Grants (manual this cut — not Cloud Access Catalogue).
+                      Message us if you already paid.
                     </p>
                   </>
-                )}
-                {skuEntitlements.length > 0 && (
-                  <ul className="mt-2 space-y-1">
-                    {skuEntitlements.map((s) => (
-                      <li key={s.sku} className="text-xs text-muted-foreground">
-                        <span className="font-mono text-foreground">{s.sku}</span>
-                        {" · "}
-                        {s.labName ?? "no lab mapped yet"}
-                      </li>
-                    ))}
-                  </ul>
                 )}
               </div>
               {!hasLabGrant && (
@@ -313,6 +258,7 @@ export default function StudentDashboard() {
                     <ProvisioningErrorPanel
                       message={launchErrors[lab.id]}
                       payload={launchErrorPayloads[lab.id]}
+                      learnerFacing
                     />
                   )}
                   {provisioning.isProvisioning && provisioning.labId === lab.id && (
