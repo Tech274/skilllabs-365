@@ -58,6 +58,7 @@ import AdminWorkspaceLaunches from "./pages/AdminWorkspaceLaunches";
 import AdminSkillTrackLeads from "./pages/AdminSkillTrackLeads";
 import AdminAccessGrants from "./pages/AdminAccessGrants";
 import AdminManualLabGrants from "./pages/AdminManualLabGrants";
+import AdminCloudQuotas from "./pages/AdminCloudQuotas";
 import { SkillTrackHandoffCapture } from "./components/SkillTrackHandoffCapture";
 
 
