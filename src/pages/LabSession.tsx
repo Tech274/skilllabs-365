@@ -141,14 +141,14 @@ export default function LabSession() {
     (async () => {
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("name, region, private_ip, vm_size, lab_templates(name, protocol, duration_minutes)")
+        .select("region, private_ip, vm_size, lab_templates(name, protocol, duration_minutes)")
         .eq("id", vmId)
         .maybeSingle();
       if (cancelled || !vm) return;
       const tpl = Array.isArray(vm.lab_templates) ? vm.lab_templates[0] : vm.lab_templates;
       setSession((prev) => ({
         ...prev,
-        labName: (tpl as { name?: string } | null)?.name || vm.name || prev.labName,
+        labName: (tpl as { name?: string } | null)?.name || prev.labName,
         protocol: ((tpl as { protocol?: string } | null)?.protocol?.toUpperCase() === "SSH" ? "SSH" : "RDP"),
         vmSize: vm.vm_size || prev.vmSize,
         region: (vm.region && String(vm.region).trim()) || prev.region,
