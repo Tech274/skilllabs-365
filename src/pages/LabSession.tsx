@@ -17,7 +17,9 @@ import {
   AlertTriangle,
   Loader2,
   Send,
+  ExternalLink,
 } from "lucide-react";
+import { LabGuideSection } from "@/components/LabGuideSection";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -206,6 +208,9 @@ export default function LabSession() {
   const awaitReady = searchParams.get("await_ready") === "1";
   // The route param is the lab template this session belongs to.
   const labTemplateId = sessionId ?? null;
+  // Handed over from a cloud access template launch: the live console and its guide.
+  const consoleUrl = searchParams.get("console_url");
+  const accessTemplateId = searchParams.get("access_template_id");
 
   useEffect(() => {
     if (awaitReady) setAutoRetryUntil(Date.now() + AUTO_RETRY_WINDOW_MS);
