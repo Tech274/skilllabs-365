@@ -203,6 +203,17 @@ export default function StudentDashboard() {
                     </p>
                   </>
                 )}
+                {skuEntitlements.length > 0 && (
+                  <ul className="mt-2 space-y-1">
+                    {skuEntitlements.map((s) => (
+                      <li key={s.sku} className="text-xs text-muted-foreground">
+                        <span className="font-mono text-foreground">{s.sku}</span>
+                        {" · "}
+                        {s.labName ?? "no lab mapped yet"}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
               {!hasLabGrant && (
                 <a
