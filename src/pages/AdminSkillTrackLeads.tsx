@@ -186,7 +186,7 @@ export default function AdminSkillTrackLeads() {
                       </thead>
                       <tbody>
                         {leads.map((l) => {
-                          const granted = !!l.user_id && grantedUsers.has(l.user_id);
+                          const state = l.user_id ? grantStates.get(l.user_id) ?? "none" : null;
                           return (
                             <tr key={l.key} className="border-b border-border/50 hover:bg-muted/20">
                               <td className="p-3 text-foreground">{l.email || "—"}</td>
@@ -203,10 +203,14 @@ export default function AdminSkillTrackLeads() {
                               <td className="text-center p-3">
                                 {!l.user_id ? (
                                   <Badge variant="outline" className="text-[10px]">Not signed up</Badge>
-                                ) : granted ? (
-                                  <Badge variant="outline" className="text-[10px] text-success border-success/30">Granted</Badge>
-                                ) : (
+                                ) : state === "approved" ? (
+                                  <Badge variant="outline" className="text-[10px] text-success border-success/30">Approved</Badge>
+                                ) : state === "denied" ? (
+                                  <Badge variant="outline" className="text-[10px] text-destructive border-destructive/30">Denied</Badge>
+                                ) : state === "pending" ? (
                                   <Badge variant="outline" className="text-[10px] text-warning border-warning/30">Pending</Badge>
+                                ) : (
+                                  <Badge variant="outline" className="text-[10px] text-muted-foreground">No grant</Badge>
                                 )}
                               </td>
                               <td className="p-3 text-muted-foreground">{new Date(l.lastSeen).toLocaleString()}</td>
