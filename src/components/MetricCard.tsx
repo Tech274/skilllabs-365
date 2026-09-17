@@ -51,7 +51,7 @@ export function MetricCard({ title, value, subtitle, icon: Icon, trend, variant 
       <div className="space-y-1">
         <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">{title}</p>
         <p className="text-2xl font-semibold text-foreground font-mono">{value}</p>
-        {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
+        <p className={cn("text-xs text-muted-foreground", !subtitle && "invisible")}>{subtitle || "—"}</p>
         {trend && (
           <p className={cn("text-xs font-medium", trend.value > 0 ? "text-success" : "text-destructive")}>
             {trend.value > 0 ? '↑' : '↓'} {Math.abs(trend.value)}% {trend.label}
@@ -68,7 +68,7 @@ export function MetricCard({ title, value, subtitle, icon: Icon, trend, variant 
   );
 
   const className = cn(
-    "block w-full text-left rounded-xl border border-border bg-card p-5 transition-all hover:border-primary/30",
+    "block w-full min-h-[108px] text-left rounded-xl border border-border bg-card p-5 transition-all hover:border-primary/30",
     glowMap[variant],
     interactive && "cursor-pointer hover:bg-muted/20 hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
   );

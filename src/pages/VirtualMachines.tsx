@@ -13,6 +13,7 @@ import {
   X,
   Server,
   Info,
+  Monitor,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VMStatus } from "@/lib/types";
@@ -21,6 +22,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Link } from "react-router-dom";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -391,6 +393,7 @@ export default function VirtualMachines() {
     "failed",
   ];
   const isActiveStatus = (s: string) => ["running", "idle", "provisioning", "starting"].includes(s);
+  const isConnectableStatus = (s: string) => ["running", "idle"].includes(s);
   const hasSelection = selectedIds.size > 0;
 
   return (
@@ -631,6 +634,26 @@ export default function VirtualMachines() {
                       </td>
                       <td className="px-5 py-3">
                         <div className="flex gap-1">
+                          {isConnectableStatus(vm.status) && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  asChild
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-primary hover:bg-primary/10 hover:text-primary"
+                                >
+                                  <Link
+                                    to={`/labs/session/${vm.lab_template_id || vm.id}?vm_id=${vm.id}`}
+                                    aria-label={`Connect to ${vm.instanceName || vm.id}`}
+                                  >
+                                    <Monitor className="h-3.5 w-3.5" />
+                                  </Link>
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>Connect (admin)</TooltipContent>
+                            </Tooltip>
+                          )}
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <button
