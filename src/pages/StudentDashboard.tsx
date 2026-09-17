@@ -24,6 +24,7 @@ import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { listGrants } from "@/lib/manual-grants.functions";
 import { HUB_WHATSAPP_UPSELL, readStoredHandoff } from "@/lib/skilltrack-handoff";
 import { MessageCircle } from "lucide-react";
+import { LabWorkbenchPanel } from "@/components/LabWorkbenchPanel";
 
 type LabTemplate = Tables<"lab_templates">;
 type Session = Tables<"sessions">;
