@@ -3,6 +3,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Search,
   RotateCcw,
@@ -22,7 +23,6 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { Link } from "react-router-dom";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -82,6 +82,8 @@ function formatDateTime(iso: string | null | undefined): string {
 }
 
 export default function VirtualMachines() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [vms, setVms] = useState<VMRow[]>([]);
@@ -93,6 +95,15 @@ export default function VirtualMachines() {
   const [bulkDeleteConfirmText, setBulkDeleteConfirmText] = useState("");
   const [deleteConfirmVmId, setDeleteConfirmVmId] = useState<string | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
+
+  // Honor Overview KPI deep-links: /vms?status=running|idle|active|...
+  useEffect(() => {
+    const raw = searchParams.get("status");
+    if (!raw) return;
+    const normalized = raw.trim().toLowerCase();
+    if (normalized) setStatusFilter(normalized);
+  }, [searchParams]);
+
   const statusPollInFlight = useRef(false);
   const provisioningIdsKey = useMemo(
     () =>
@@ -377,7 +388,10 @@ export default function VirtualMachines() {
       (vm.instanceName || "").toLowerCase().includes(q) ||
       (vm.labName || "").toLowerCase().includes(q) ||
       (vm.azure_vm_id || "").toLowerCase().includes(q);
-    const matchStatus = statusFilter === "all" || vm.status === statusFilter;
+    const matchStatus =
+      statusFilter === "all" ||
+      (statusFilter === "active" && ["running", "idle"].includes(vm.status)) ||
+      vm.status === statusFilter;
     return matchSearch && matchStatus;
   });
 
@@ -393,7 +407,6 @@ export default function VirtualMachines() {
     "failed",
   ];
   const isActiveStatus = (s: string) => ["running", "idle", "provisioning", "starting"].includes(s);
-  const isConnectableStatus = (s: string) => ["running", "idle"].includes(s);
   const hasSelection = selectedIds.size > 0;
 
   return (
@@ -430,7 +443,7 @@ export default function VirtualMachines() {
               <code className="text-[10px]">virtual_machines</code> yet.
             </p>
             <p>
-              Actions: <span className="font-medium text-foreground">Stop / Delete</span> via{" "}
+              Actions: <span className="font-medium text-foreground">Connect / Stop / Delete</span> via{" "}
               <code className="text-[10px]">cleanup-idle-labs</code>. Start / Reset / Heartbeat are not
               shown (no backend support).
             </p>
@@ -453,6 +466,7 @@ export default function VirtualMachines() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Status</SelectItem>
+              <SelectItem value="active">Active (running + idle)</SelectItem>
               {allStatuses.map((s) => (
                 <SelectItem key={s} value={s} className="capitalize">
                   {s.charAt(0).toUpperCase() + s.slice(1)}
@@ -634,22 +648,21 @@ export default function VirtualMachines() {
                       </td>
                       <td className="px-5 py-3">
                         <div className="flex gap-1">
-                          {isConnectableStatus(vm.status) && (
+                          {["running", "idle"].includes(vm.status) && (
                             <Tooltip>
                               <TooltipTrigger asChild>
-                                <Button
-                                  asChild
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-7 w-7 text-primary hover:bg-primary/10 hover:text-primary"
+                                <button
+                                  className="p-1.5 rounded hover:bg-primary/10 text-primary transition-colors disabled:opacity-40"
+                                  title="Connect (admin)"
+                                  disabled={actionLoading === vm.id}
+                                  onClick={() =>
+                                    navigate(
+                                      `/labs/session/${vm.lab_template_id || vm.id}?vm_id=${vm.id}`,
+                                    )
+                                  }
                                 >
-                                  <Link
-                                    to={`/labs/session/${vm.lab_template_id || vm.id}?vm_id=${vm.id}`}
-                                    aria-label={`Connect to ${vm.instanceName || vm.id}`}
-                                  >
-                                    <Monitor className="h-3.5 w-3.5" />
-                                  </Link>
-                                </Button>
+                                  <Monitor className="h-3.5 w-3.5" />
+                                </button>
                               </TooltipTrigger>
                               <TooltipContent>Connect (admin)</TooltipContent>
                             </Tooltip>
