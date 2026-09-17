@@ -25,7 +25,7 @@ import { SkuMappingManager } from "@/components/SkuMappingManager";
 
 export default function AdminSkillTrackLeads() {
   const [events, setEvents] = useState<HandoffEvent[]>([]);
-  const [grantedUsers, setGrantedUsers] = useState<Set<string>>(new Set());
+  const [grantStates, setGrantStates] = useState<Map<string, ApprovalStatus | "none">>(new Map());
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
 
@@ -34,10 +34,16 @@ export default function AdminSkillTrackLeads() {
     try {
       const [rows, grants] = await Promise.all([
         listHandoffEvents(1000),
-        supabase.from("manual_access_grants").select("user_id, active").eq("active", true),
+        supabase.from("manual_access_grants").select("user_id, active, approval_status"),
       ]);
       setEvents(rows);
-      setGrantedUsers(new Set((grants.data ?? []).map((g) => g.user_id)));
+      const byUser = new Map<string, { active: boolean; approval_status: ApprovalStatus }[]>();
+      for (const g of grants.data ?? []) {
+        const list = byUser.get(g.user_id) ?? [];
+        list.push({ active: g.active, approval_status: g.approval_status as ApprovalStatus });
+        byUser.set(g.user_id, list);
+      }
+      setGrantStates(new Map([...byUser].map(([k, v]) => [k, grantStateFor(v)])));
     } catch (err) {
       toast({
         title: "Could not load handoffs",
