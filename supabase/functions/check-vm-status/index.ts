@@ -28,12 +28,8 @@ Deno.serve(async (req) => {
     const forbidden = await requireOwnerOrAdmin(auth, vm.user_id);
     if (forbidden) return forbidden;
 
-    if (vm.status !== "provisioning") {
-      return jsonResponse({ status: vm.status });
-    }
-
     if (!vm.azure_vm_id) {
-      return jsonResponse({ status: "provisioning" });
+      return jsonResponse({ status: vm.status === "provisioning" ? "provisioning" : vm.status });
     }
 
     const admin = serviceClient();
@@ -49,14 +45,26 @@ Deno.serve(async (req) => {
       if (acct?.provider) provider = String(acct.provider);
     }
 
+    // Settled VMs need no cloud call, except an AWS lab whose routable address
+    // has not been recorded yet — the gateway dials that address.
+    const needsAwsAddress = provider === "aws" && !vm.public_ip &&
+      (vm.status === "running" || vm.status === "starting");
+    if (vm.status !== "provisioning" && !needsAwsAddress) {
+      return jsonResponse({ status: vm.status });
+    }
+
+
     if (provider === "aws") {
       const aws = await resolveAwsRuntime(admin, vm.provider_account_id);
       // Prefer the VM's stored region when present
       if (vm.region) aws.defaultRegion = String(vm.region);
       const desc = await describeAwsInstance(aws, vm.azure_vm_id);
+      if (desc.publicIp && desc.publicIp !== vm.public_ip) {
+        await supabase.from("virtual_machines").update({ public_ip: desc.publicIp }).eq("id", vm_id);
+      }
       if (desc.state === "running") {
         await applyPromoteToRunning(supabase, vm_id, desc.privateIp);
-        return jsonResponse({ status: "running", private_ip: desc.privateIp });
+        return jsonResponse({ status: "running", private_ip: desc.privateIp, public_ip: desc.publicIp });
       }
       if (desc.state === "terminated" || desc.state === "shutting-down") {
         await supabase.from("virtual_machines").update({ status: "failed" }).eq("id", vm_id);
