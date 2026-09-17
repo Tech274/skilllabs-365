@@ -19,11 +19,10 @@ describe("Operations Dashboard realtime subscription", () => {
   });
 
   it("refetches VMs when a change arrives, and cleans the channel up", () => {
-    // Handler may be an inline block or concise arrow — capture whichever form.
+    // Handler may be an inline block or a concise arrow on one line.
+    const vmLine = source.split("\n").find((l) => /table:\s*"virtual_machines"/.test(l)) ?? "";
     const handler =
-      /table:\s*"virtual_machines"\s*\}\s*,\s*\(\)\s*=>\s*\{([\s\S]*?)\}\s*\)/.exec(source)?.[1] ??
-      /table:\s*"virtual_machines"\s*\}\s*,\s*\(\)\s*=>\s*([^\n]+?)\)\s*$/.exec(source)?.[1] ??
-      "";
+      /table:\s*"virtual_machines"\s*\}\s*,\s*\(\)\s*=>\s*\{([\s\S]*?)\}\s*\)/.exec(source)?.[1] ?? vmLine;
     expect(handler).toContain("fetchVMs()");
     expect(source).toContain("supabase.removeChannel(channel)");
     expect(source).toContain(".subscribe()");
