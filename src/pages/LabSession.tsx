@@ -104,6 +104,15 @@ export default function LabSession() {
     if (!isTokenizedGuacUrl(data.iframe_url)) {
       throw new Error("Secure lab desktop is not ready yet (missing connection token).");
     }
+    // Mixed content (http Guac on https Hub) blanks the iframe — fail closed
+    try {
+      const u = new URL(data.iframe_url);
+      if (typeof window !== "undefined" && window.location.protocol === "https:" && u.protocol === "http:") {
+        throw new Error("Secure lab gateway URL must be HTTPS (mixed content blocked).");
+      }
+    } catch (e) {
+      if (e instanceof Error && e.message.includes("HTTPS")) throw e;
+    }
     setGuacIframeUrl(data.iframe_url);
     if (data.session_id) setDbSessionId(data.session_id);
     setSession((prev) => ({
@@ -141,7 +150,7 @@ export default function LabSession() {
     (async () => {
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("region, private_ip, vm_size, lab_templates(name, protocol, duration_minutes)")
+        .select("region, private_ip, vm_size, lab_templates(name, protocol, duration)")
         .eq("id", vmId)
         .maybeSingle();
       if (cancelled || !vm) return;
@@ -153,7 +162,7 @@ export default function LabSession() {
         vmSize: vm.vm_size || prev.vmSize,
         region: (vm.region && String(vm.region).trim()) || prev.region,
         privateIp: vm.private_ip || prev.privateIp,
-        duration: (tpl as { duration_minutes?: number } | null)?.duration_minutes || prev.duration,
+        duration: (tpl as { duration?: number } | null)?.duration || prev.duration,
       }));
     })();
     return () => { cancelled = true; };
