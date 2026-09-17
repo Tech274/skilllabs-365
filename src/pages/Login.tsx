@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate, useLocation } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,11 +9,9 @@ import { useAuth } from "@/hooks/use-auth";
 import { toast } from "sonner";
 import { Monitor, Lock, Mail } from "lucide-react";
 import { readStoredHandoff } from "@/lib/skilltrack-handoff";
-import { safeNextPath } from "@/lib/auth-redirect";
 
 const Login = () => {
   const { session, loading, role } = useAuth();
-  const location = useLocation();
   const handoff = readStoredHandoff();
   const [email, setEmail] = useState(handoff?.email ?? "");
   const [password, setPassword] = useState("");
@@ -26,9 +24,8 @@ const Login = () => {
 
   if (loading) return null;
   if (session) {
-    // Honour ?next= (e.g. the OAuth consent flow) before the role default.
-    const roleDest = role === "admin" ? "/" : role === "instructor" ? "/instructor" : "/student";
-    return <Navigate to={safeNextPath(location.search, roleDest)} replace />;
+    const dest = role === "admin" || role === "super_admin" ? "/" : role === "instructor" ? "/instructor" : "/student";
+    return <Navigate to={dest} replace />;
   }
 
   const handleLogin = async (e: React.FormEvent) => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate, useLocation } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,11 +9,9 @@ import { useAuth } from "@/hooks/use-auth";
 import { toast } from "sonner";
 import { Monitor, Lock, Mail, User } from "lucide-react";
 import { readStoredHandoff } from "@/lib/skilltrack-handoff";
-import { safeNextPath } from "@/lib/auth-redirect";
 
 const Signup = () => {
   const { session, loading, role } = useAuth();
-  const location = useLocation();
   const handoff = readStoredHandoff();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState(handoff?.email ?? "");
@@ -27,8 +25,8 @@ const Signup = () => {
 
   if (loading) return null;
   if (session) {
-    const roleDest = role === "admin" ? "/" : role === "instructor" ? "/instructor" : "/student";
-    return <Navigate to={safeNextPath(location.search, roleDest)} replace />;
+    const dest = role === "admin" || role === "super_admin" ? "/" : role === "instructor" ? "/instructor" : "/student";
+    return <Navigate to={dest} replace />;
   }
 
   const handleSignup = async (e: React.FormEvent) => {
@@ -39,7 +37,7 @@ const Signup = () => {
       password,
       options: {
         data: { display_name: displayName },
-        emailRedirectTo: `${window.location.origin}${safeNextPath(location.search)}`,
+        emailRedirectTo: window.location.origin,
       },
     });
     if (error) {
