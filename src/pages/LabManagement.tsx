@@ -1123,6 +1123,12 @@ export default function LabManagement() {
                 <Switch checked={form.file_transfer_enabled} onCheckedChange={v => setForm({ ...form, file_transfer_enabled: v })} />
               </div>
             </div>
+            {editingLab && (
+              <div className="mt-6 space-y-3 border-t border-border pt-4">
+                <p className="text-sm font-semibold">Keys &amp; folders for learners</p>
+                <LabWorkbenchManager labTemplateId={editingLab.id} />
+              </div>
+            )}
             <DialogFooter>
               <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
               <Button onClick={handleSave} disabled={!form.name.trim()}>{editingLab ? 'Save Changes' : 'Create Lab'}</Button>
