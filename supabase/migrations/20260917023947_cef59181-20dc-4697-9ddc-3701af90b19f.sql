@@ -1,0 +1,1 @@
+REVOKE ALL ON FUNCTION public.grant_skilltrack_access_on_signup() FROM PUBLIC, anon, authenticated;
