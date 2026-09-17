@@ -26,6 +26,7 @@ const adminItems = [
   { title: "Lab Management", url: "/labs", icon: BookOpen },
   { title: "Cloud Access Catalogue", url: "/admin/access-catalogue", icon: KeyRound },
   { title: "Lab Grants", url: "/admin/manual-grants", icon: Unlock },
+  { title: "Cloud Quotas", url: "/admin/cloud-quotas", icon: Gauge },
   { title: "Cloud Reports", url: "/admin/cloud-reports", icon: FileText },
   { title: "Resource Providers", url: "/admin/resource-providers", icon: Cloud },
   { title: "AI Status", url: "/admin/ai-status", icon: Sparkles },
