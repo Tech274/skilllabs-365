@@ -47,8 +47,8 @@ interface BulkReport {
  * for many lab service accounts at once, and export the impersonation audit log.
  */
 export default function AdminImpersonation() {
-  const { isAdmin, roleLoading } = useAuth();
-  const canManage = isAdmin && !roleLoading;
+  const { isAdmin } = useAuth();
+  const canManage = isAdmin;
 
   const [targetsText, setTargetsText] = useState("");
   const [running, setRunning] = useState(false);

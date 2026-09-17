@@ -60,8 +60,8 @@ export function CloudBindingWizard({ open, onOpenChange, provider, templateId, i
   const isGcp = provider === "gcp";
   // Only platform admins may read or change IAM impersonation settings, so the
   // verify / live-test controls stay disabled for everyone else.
-  const { isAdmin, roleLoading } = useAuth();
-  const canManageImpersonation = isAdmin && !roleLoading;
+  const { isAdmin } = useAuth();
+  const canManageImpersonation = isAdmin;
   const steps = useMemo(
     () => (isGcp ? ["Identifiers", "Policy", "Verify impersonation", "Validate & save"] : ["Identifiers", "Policy", "Validate & save"]),
     [isGcp],
