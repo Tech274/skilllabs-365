@@ -105,23 +105,12 @@ async function createAzureVM(
   await new Promise((resolve) => setTimeout(resolve, 5000));
 
   // 2. Determine OS image reference
-  const osImageLower = options.osImage.toLowerCase();
-  const isWindows = osImageLower.includes("windows");
-  const isRhelFamily = ["rocky", "centos", "rhel", "redhat"].some((k) => osImageLower.includes(k));
+  const isWindows = options.osImage.toLowerCase().includes("windows");
   const imageReference = isWindows
     ? {
         publisher: "MicrosoftWindowsServer",
         offer: "WindowsServer",
         sku: "2022-datacenter-azure-edition",
-        version: "latest",
-      }
-    : isRhelFamily
-    ? {
-        // Rocky/CentOS/RHEL family -> RHEL 9 gen2 (first-party, no marketplace
-        // plan acceptance required, available in centralus).
-        publisher: "RedHat",
-        offer: "RHEL",
-        sku: "9-lvm-gen2",
         version: "latest",
       }
     : {
@@ -130,7 +119,6 @@ async function createAzureVM(
         sku: "22_04-lts-gen2",
         version: "latest",
       };
-
 
   // 3. Create VM
   const vmPayload: Record<string, unknown> = {
@@ -519,7 +507,7 @@ Deno.serve(async (req) => {
             region: awsRegion,
             vm_size: instanceType,
             status: "provisioning",
-            expires_at: new Date(Date.now() + template.duration * 60 * 1000).toISOString(),
+            expires_at: template.is_persistent ? null : new Date(Date.now() + template.duration * 60 * 1000).toISOString(),
           })
           .select()
           .single();
@@ -804,7 +792,7 @@ Deno.serve(async (req) => {
         region: azureRegion,
         vm_size: template.vm_size,
         status: "provisioning",
-        expires_at: new Date(Date.now() + template.duration * 60 * 1000).toISOString(),
+        expires_at: template.is_persistent ? null : new Date(Date.now() + template.duration * 60 * 1000).toISOString(),
       })
       .select()
       .single();
