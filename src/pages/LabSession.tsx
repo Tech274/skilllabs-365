@@ -72,7 +72,8 @@ export default function LabSession() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const { isAdmin, isSuperAdmin } = useAuth();
+  const { isAdmin, isSuperAdmin, user } = useAuth();
+  const [labTemplateId, setLabTemplateId] = useState<string | null>(null);
   const canDebug = isAdmin || isSuperAdmin;
 
   const [connectionState, setConnectionState] = useState<ConnectionState>("connecting");
