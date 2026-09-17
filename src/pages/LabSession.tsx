@@ -455,6 +455,31 @@ export default function LabSession() {
 
             {/* Right: Actions */}
             <div className="flex items-center gap-1">
+              {labTemplateId && (
+                <Sheet>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <SheetTrigger asChild>
+                        <Button variant="ghost" size="icon" className="h-8 w-8">
+                          <KeyRound className="h-3.5 w-3.5" />
+                        </Button>
+                      </SheetTrigger>
+                    </TooltipTrigger>
+                    <TooltipContent>Keys &amp; folders</TooltipContent>
+                  </Tooltip>
+                  <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-md">
+                    <SheetHeader>
+                      <SheetTitle>Keys &amp; folders</SheetTitle>
+                    </SheetHeader>
+                    <LabWorkbenchPanel
+                      labTemplateId={labTemplateId}
+                      userId={user?.id}
+                      dense
+                      className="mt-4 border-none shadow-none"
+                    />
+                  </SheetContent>
+                </Sheet>
+              )}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleClipboardSync}>
