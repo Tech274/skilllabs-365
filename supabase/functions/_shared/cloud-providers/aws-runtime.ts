@@ -1,30 +1,8 @@
-// AWS runtime for lab VM provisioning.
-//
-// Everything here resolves from the Resource Providers registry
-// (public.cloud_provider_accounts) — no ambient AWS_* environment credentials.
-//
-// Responsibilities:
-//  * SigV4 signing for EC2 / SSM / CloudWatch / CloudWatch Logs
-//  * STS AssumeRole credentials WITH automatic refresh before expiry
-//  * Automatic VPC / subnet / security-group selection (or actionable guidance)
-//  * EC2 instance lifecycle: run, describe, stop, start, terminate
-//  * AWS-side observability: instance status checks, console output, CloudWatch
-//  * Resource tagging + per-hour cost snapshot
-import { XMLParser } from "https://esm.sh/fast-xml-parser@4.4.1";
+// AWS runtime configuration resolved from the Resource Providers registry.
+// Mirrors azure-runtime.ts: credentials, default region, VPC/subnet, lab EC2 ops,
+// and Service Quotas helpers used by cloud-quotas + provision-lab.
 import { resolveAccount, type ProviderAccount } from "./accounts.ts";
-import { assumeRole } from "./aws.ts";
-
-const EC2_API_VERSION = "2016-11-15";
-const enc = new TextEncoder();
-
-const xml = new XMLParser({
-  ignoreAttributes: false,
-  attributeNamePrefix: "@_",
-  parseTagValue: true,
-  trimValues: true,
-});
-
-/* ------------------------------------------------------------------ types */
+import { ProviderConfigError } from "./azure-runtime.ts";
 
 export interface AwsRuntime {
   accountId: string;
@@ -32,56 +10,168 @@ export interface AwsRuntime {
   accessKeyId: string;
   secretAccessKey: string;
   sessionToken: string | null;
-  roleArn: string;
-  externalId: string | null;
-  region: string;
-  /** Optional whitelist of regions this account may launch into. */
-  allowedRegions: string[];
-  /** Preselected network — blank means "discover automatically". */
+  /** AWS account id when known (from STS / config). */
+  awsAccountId: string | null;
+  defaultRegion: string;
   vpcId: string;
   subnetId: string;
   securityGroupId: string;
-  /** CIDR allowed to reach RDP/SSH — normally the Guacamole gateway's IP/32. */
-  gatewayCidr: string;
+  /** Optional EC2 key pair name for SSH. */
   keyName: string;
-  instanceProfileArn: string;
-  defaultInstanceType: string;
-  defaultAmiId: string;
-  logGroup: string;
-  extraTags: Record<string, string>;
-}
-
-export class AwsConfigError extends Error {
-  readonly setting: string;
-  readonly suggestion: string;
-  readonly code = "ResourceProviderNotConfigured";
-  readonly fields: string[];
-  constructor(message: string, setting: string, suggestion: string, fields: string[] = []) {
-    super(message);
-    this.name = "AwsConfigError";
-    this.setting = setting;
-    this.suggestion = suggestion;
-    this.fields = fields;
-  }
+  adminUsername: string;
+  adminPassword: string;
+  /** Optional pinned AMI; otherwise resolved via SSM Ubuntu 22.04. */
+  amiId: string;
+  /** Optional default IAM role ARN for console federation (access templates). */
+  defaultRoleArn: string;
+  externalId: string;
 }
 
 const ADMIN_HINT = "Open Admin → Resource Providers and complete this AWS account.";
+const DEFAULT_REGION = "ap-south-1";
+const DEFAULT_VPC_CIDR = "10.40.0.0/16";
+const DEFAULT_SUBNET_CIDR = "10.40.1.0/24";
 
-/** Normalize an AWS region code. Rejects Azure locations and placeholder text. */
-export function normalizeAwsRegion(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  for (const part of value.split(/[/,|]/)) {
-    const candidate = part.trim().toLowerCase();
-    if (/^[a-z]{2}(-gov)?-[a-z]+-\d$/.test(candidate)) return candidate;
-  }
-  return null;
+const enc = new TextEncoder();
+
+async function sha256Hex(data: string | Uint8Array): Promise<string> {
+  const buf = typeof data === "string" ? enc.encode(data) : data;
+  const hash = await crypto.subtle.digest("SHA-256", buf as BufferSource);
+  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+async function hmac(key: Uint8Array, data: string): Promise<Uint8Array> {
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    key as BufferSource,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  return new Uint8Array(await crypto.subtle.sign("HMAC", cryptoKey, enc.encode(data) as BufferSource));
+}
 
+async function signingKey(secret: string, date: string, region: string, service: string): Promise<Uint8Array> {
+  const kDate = await hmac(enc.encode("AWS4" + secret), date);
+  const kRegion = await hmac(kDate, region);
+  const kService = await hmac(kRegion, service);
+  return await hmac(kService, "aws4_request");
+}
+
+export type AwsCreds = {
+  accessKeyId: string;
+  secretAccessKey: string;
+  sessionToken?: string | null;
+};
+
+/** Generic SigV4-signed request. */
+export async function awsSignedFetch(opts: {
+  creds: AwsCreds;
+  region: string;
+  service: string;
+  method: string;
+  host: string;
+  path?: string;
+  query?: string;
+  headers?: Record<string, string>;
+  body?: string;
+}): Promise<Response> {
+  const path = opts.path || "/";
+  const query = opts.query || "";
+  const body = opts.body ?? "";
+  const bodyHash = await sha256Hex(body);
+  const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const dateStamp = amzDate.slice(0, 8);
+
+  const headers: Record<string, string> = {
+    host: opts.host,
+    "x-amz-date": amzDate,
+    ...(opts.headers || {}),
+  };
+  if (opts.creds.sessionToken) headers["x-amz-security-token"] = opts.creds.sessionToken;
+  if (body && !headers["content-type"] && !headers["Content-Type"]) {
+    headers["content-type"] = "application/x-www-form-urlencoded; charset=utf-8";
+  }
+
+  const sortedKeys = Object.keys(headers).map((k) => k.toLowerCase()).sort();
+  const headerMap: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) headerMap[k.toLowerCase()] = v.trim();
+  const canonicalHeaders = sortedKeys.map((k) => `${k}:${headerMap[k]}\n`).join("");
+  const signedHeaders = sortedKeys.join(";");
+
+  const canonical = [
+    opts.method,
+    path,
+    query,
+    canonicalHeaders,
+    signedHeaders,
+    bodyHash,
+  ].join("\n");
+  const credentialScope = `${dateStamp}/${opts.region}/${opts.service}/aws4_request`;
+  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, credentialScope, await sha256Hex(canonical)].join("\n");
+  const kSigning = await signingKey(opts.creds.secretAccessKey, dateStamp, opts.region, opts.service);
+  const sig = [...await hmac(kSigning, stringToSign)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const authorization =
+    `AWS4-HMAC-SHA256 Credential=${opts.creds.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${sig}`;
+
+  const url = `https://${opts.host}${path}${query ? `?${query}` : ""}`;
+  return await fetch(url, {
+    method: opts.method,
+    headers: { ...headers, authorization },
+    body: opts.method === "GET" || opts.method === "HEAD" ? undefined : body,
+  });
+}
+
+function runtimeCreds(runtime: AwsRuntime): AwsCreds {
+  return {
+    accessKeyId: runtime.accessKeyId,
+    secretAccessKey: runtime.secretAccessKey,
+    sessionToken: runtime.sessionToken,
+  };
+}
+
+/** EC2 Query API helper — returns parsed XML-ish JSON via AWS's JSON? EC2 returns XML; we parse lightly. */
+async function ec2Action(
+  runtime: AwsRuntime,
+  action: string,
+  params: Record<string, string> = {},
+): Promise<{ ok: boolean; status: number; text: string; xml: string }> {
+  const region = runtime.defaultRegion;
+  const bodyParams = new URLSearchParams({ Action: action, Version: "2016-11-15", ...params });
+  const body = bodyParams.toString();
+  const resp = await awsSignedFetch({
+    creds: runtimeCreds(runtime),
+    region,
+    service: "ec2",
+    method: "POST",
+    host: `ec2.${region}.amazonaws.com`,
+    path: "/",
+    headers: { "content-type": "application/x-www-form-urlencoded; charset=utf-8" },
+    body,
+  });
+  const text = await resp.text();
+  return { ok: resp.ok, status: resp.status, text, xml: text };
+}
+
+function xmlTag(xml: string, tag: string): string | null {
+  const re = new RegExp(`<${tag}>([^<]*)</${tag}>`);
+  const m = xml.match(re);
+  return m ? m[1] : null;
+}
+
+function xmlTags(xml: string, tag: string): string[] {
+  const re = new RegExp(`<${tag}>([^<]*)</${tag}>`, "g");
+  const out: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(xml)) !== null) out.push(m[1]);
+  return out;
+}
+
+/** Validate a registry account row and turn it into a usable AWS runtime. */
 export function awsRuntimeFromAccount(account: ProviderAccount): AwsRuntime {
   const creds = (account.credentials ?? {}) as Record<string, string>;
   const cfg = (account.config ?? {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
   const runtime: AwsRuntime = {
     accountId: account.id,
@@ -89,920 +179,545 @@ export function awsRuntimeFromAccount(account: ProviderAccount): AwsRuntime {
     accessKeyId: str(creds.access_key_id),
     secretAccessKey: str(creds.secret_access_key),
     sessionToken: str(creds.session_token) || null,
-    roleArn: str(cfg.default_role_arn),
-    externalId: str(cfg.external_id) || null,
-    region: normalizeAwsRegion(cfg.default_region) || normalizeAwsRegion(account.default_region) || "us-east-1",
-    allowedRegions: Array.isArray(cfg.allowed_regions)
-      ? (cfg.allowed_regions as unknown[]).map((r) => normalizeAwsRegion(r)).filter((r): r is string => Boolean(r))
-      : [],
+    awsAccountId: str(cfg.aws_account_id) || null,
+    defaultRegion: str(account.default_region) || DEFAULT_REGION,
     vpcId: str(cfg.vpc_id),
     subnetId: str(cfg.subnet_id),
     securityGroupId: str(cfg.security_group_id),
-    gatewayCidr: str(cfg.gateway_cidr) || "0.0.0.0/0",
     keyName: str(cfg.key_name),
-    instanceProfileArn: str(cfg.instance_profile_arn),
-    defaultInstanceType: str(cfg.default_instance_type) || "t3.medium",
-    defaultAmiId: str(cfg.default_ami_id),
-    logGroup: str(cfg.cloudwatch_log_group),
-    extraTags: (cfg.resource_tags && typeof cfg.resource_tags === "object")
-      ? Object.fromEntries(
-        Object.entries(cfg.resource_tags as Record<string, unknown>).map(([k, v]) => [k, String(v)]),
-      )
-      : {},
+    adminUsername: str(cfg.vm_admin_username) || "ubuntu",
+    adminPassword: str(creds.vm_admin_password),
+    amiId: str(cfg.ami_id),
+    defaultRoleArn: str(cfg.default_role_arn),
+    externalId: str(cfg.external_id),
   };
 
   const missing: string[] = [];
   if (!runtime.accessKeyId) missing.push("AWS Access Key ID");
   if (!runtime.secretAccessKey) missing.push("AWS Secret Access Key");
   if (missing.length) {
-    throw new AwsConfigError(
+    throw new ProviderConfigError(
       `Resource provider "${account.display_name}" is incomplete: ${missing.join(", ")} missing.`,
       `Resource Providers → ${account.display_name}`,
       ADMIN_HINT,
-      missing,
     );
   }
   return runtime;
 }
 
+/** Extra requirements that only EC2 lab provisioning needs. */
+export function awsVmProvisioningGaps(runtime: AwsRuntime): { field: string; label: string }[] {
+  const gaps: { field: string; label: string }[] = [];
+  if (!runtime.subnetId) gaps.push({ field: "subnet_id", label: "Subnet ID" });
+  if (!runtime.securityGroupId) gaps.push({ field: "security_group_id", label: "Security Group ID" });
+  if (!runtime.adminPassword) gaps.push({ field: "vm_admin_password", label: "VM admin password (user-data bootstrap)" });
+  return gaps;
+}
+
+export function assertAwsVmProvisioningReady(runtime: AwsRuntime): void {
+  const missing = awsVmProvisioningGaps(runtime).map((g) => g.label);
+  if (missing.length) {
+    throw new ProviderConfigError(
+      `Resource provider "${runtime.displayName}" cannot provision lab VMs: ${missing.join(", ")} missing.`,
+      `Resource Providers → ${runtime.displayName}`,
+      ADMIN_HINT,
+    );
+  }
+}
+
 export async function resolveAwsRuntime(
-  // deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
+  // deno-lint-ignore no-explicit-any
   admin: any,
   accountId?: string | null,
 ): Promise<AwsRuntime> {
-  const account = await resolveAccount(admin, "aws", accountId);
+  const account = await resolveAccount(admin, "aws", accountId ?? null);
   if (!account) {
-    throw new AwsConfigError(
+    throw new ProviderConfigError(
       "No active AWS resource provider is registered.",
       "Resource Providers",
-      "Add an AWS account under Admin → Resource Providers and mark it as default.",
-      ["provider_account"],
+      "Add an AWS account under Admin → Resource Providers and mark it active (or set it as default).",
     );
   }
   return awsRuntimeFromAccount(account);
 }
 
-/* ------------------------------------------------- credentials + refresh */
-
-export interface AwsCredentials {
-  accessKeyId: string;
-  secretAccessKey: string;
-  sessionToken: string | null;
-  /** ISO expiry for assumed-role credentials; null for long-lived keys. */
-  expiresAt: string | null;
-  source: "assumed_role" | "static";
+export async function tryResolveAwsRuntime(
+  // deno-lint-ignore no-explicit-any
+  admin: any,
+  accountId?: string | null,
+): Promise<AwsRuntime | null> {
+  try {
+    return await resolveAwsRuntime(admin, accountId);
+  } catch {
+    return null;
+  }
 }
 
-interface CacheEntry {
-  creds: AwsCredentials;
-  expiresAtMs: number;
+/** Map Azure-style or free-text template sizes onto common EC2 instance types. */
+export function mapToAwsInstanceType(vmSize: string | null | undefined): string {
+  const raw = (vmSize || "").trim();
+  if (/^[a-z][0-9a-z]*\.[0-9a-z]+$/i.test(raw)) return raw.toLowerCase();
+  const map: Record<string, string> = {
+    Standard_B1s: "t3.micro",
+    Standard_B1ms: "t3.micro",
+    Standard_B2s: "t3.small",
+    Standard_B2ms: "t3.medium",
+    Standard_B4ms: "t3.large",
+    Standard_D2s_v3: "t3.medium",
+    Standard_D2s_v5: "t3.medium",
+    Standard_D2as_v5: "t3.medium",
+    Standard_D4s_v3: "t3.large",
+    Standard_D4s_v5: "t3.large",
+  };
+  return map[raw] || "t3.medium";
 }
 
-/** Refresh assumed-role credentials this long before they actually expire. */
-const REFRESH_MARGIN_MS = 5 * 60 * 1000;
-const ASSUME_DURATION_SECONDS = 3600;
+/** Rough vCPU count for labsFit math when template uses AWS instance types. */
+export function awsInstanceTypeVcpus(instanceType: string): number {
+  const t = instanceType.toLowerCase();
+  if (t.endsWith(".nano") || t.endsWith(".micro")) return 2;
+  if (t.endsWith(".small")) return 2;
+  if (t.endsWith(".medium")) return 2;
+  if (t.endsWith(".large")) return 2;
+  if (t.endsWith(".xlarge")) return 4;
+  if (t.endsWith(".2xlarge")) return 8;
+  return 2;
+}
 
-const credentialCache = new Map<string, CacheEntry>();
+async function ssmGetParameter(runtime: AwsRuntime, name: string): Promise<string> {
+  const region = runtime.defaultRegion;
+  const body = JSON.stringify({ Name: name, WithDecryption: false });
+  const resp = await awsSignedFetch({
+    creds: runtimeCreds(runtime),
+    region,
+    service: "ssm",
+    method: "POST",
+    host: `ssm.${region}.amazonaws.com`,
+    path: "/",
+    headers: {
+      "content-type": "application/x-amz-json-1.1",
+      "x-amz-target": "AmazonSSM.GetParameter",
+    },
+    body,
+  });
+  const text = await resp.text();
+  if (!resp.ok) throw new Error(`SSM GetParameter failed (${resp.status}): ${text.slice(0, 300)}`);
+  const json = JSON.parse(text);
+  const value = json?.Parameter?.Value;
+  if (!value) throw new Error("SSM GetParameter returned no Value");
+  return String(value);
+}
 
-export function resetAwsCredentialCache(accountId?: string) {
-  if (accountId) credentialCache.delete(accountId);
-  else credentialCache.clear();
+/** Resolve Ubuntu 22.04 AMI for the runtime region (or use pinned ami_id). */
+export async function resolveLabAmiId(runtime: AwsRuntime, osImage?: string | null): Promise<string> {
+  if (runtime.amiId) return runtime.amiId;
+  const image = (osImage || "").toLowerCase();
+  const param = image.includes("windows")
+    ? "/aws/service/ami-windows-latest/Windows_Server-2022-English-Full-Base"
+    : "/aws/service/canonical/ubuntu/server/22.04/stable/current/amd64/hvm/ebs-gp2/ami-id";
+  return await ssmGetParameter(runtime, param);
+}
+
+/** List VPCs + subnets for the admin subnet picker. */
+export async function listAwsNetworks(runtime: AwsRuntime): Promise<{
+  vpcs: {
+    id: string;
+    name: string;
+    cidr: string | null;
+    subnets: { id: string; name: string; az: string | null; cidr: string | null }[];
+  }[];
+}> {
+  const vpcRes = await ec2Action(runtime, "DescribeVpcs");
+  if (!vpcRes.ok) throw new Error(`Failed to list VPCs (${vpcRes.status}): ${vpcRes.text.slice(0, 300)}`);
+  const subnetRes = await ec2Action(runtime, "DescribeSubnets");
+  if (!subnetRes.ok) throw new Error(`Failed to list subnets (${subnetRes.status}): ${subnetRes.text.slice(0, 300)}`);
+
+  // Parse VPC blocks
+  const vpcBlocks = vpcRes.xml.split(/<item>/).slice(1);
+  const vpcs: {
+    id: string;
+    name: string;
+    cidr: string | null;
+    subnets: { id: string; name: string; az: string | null; cidr: string | null }[];
+  }[] = [];
+
+  for (const block of vpcBlocks) {
+    const id = xmlTag(block, "vpcId");
+    if (!id) continue;
+    const cidr = xmlTag(block, "cidrBlock");
+    const nameMatch = block.match(/<key>Name<\/key>\s*<value>([^<]*)<\/value>/);
+    vpcs.push({
+      id,
+      name: nameMatch?.[1] || id,
+      cidr,
+      subnets: [],
+    });
+  }
+
+  const subnetBlocks = subnetRes.xml.split(/<item>/).slice(1);
+  for (const block of subnetBlocks) {
+    const id = xmlTag(block, "subnetId");
+    const vpcId = xmlTag(block, "vpcId");
+    if (!id || !vpcId) continue;
+    const vpc = vpcs.find((v) => v.id === vpcId);
+    if (!vpc) continue;
+    const nameMatch = block.match(/<key>Name<\/key>\s*<value>([^<]*)<\/value>/);
+    vpc.subnets.push({
+      id,
+      name: nameMatch?.[1] || id,
+      az: xmlTag(block, "availabilityZone"),
+      cidr: xmlTag(block, "cidrBlock"),
+    });
+  }
+
+  return { vpcs };
 }
 
 /**
- * Return usable credentials for a runtime.
- *
- * When the provider account has a Default Role ARN, credentials come from STS
- * AssumeRole and are cached per account. They are re-minted automatically once
- * they are within 5 minutes of expiry, so a long provisioning run (or a lab
- * session that spans hours) never fails with ExpiredToken mid-flight.
+ * Ensure a usable subnet + security group for lab EC2.
+ * Reuses configured ids, otherwise discovers/creates skilllabs VPC/subnet/SG and persists.
  */
-export async function awsCredentials(runtime: AwsRuntime, opts?: { forceRefresh?: boolean }): Promise<AwsCredentials> {
-  if (!runtime.roleArn) {
-    return {
-      accessKeyId: runtime.accessKeyId,
-      secretAccessKey: runtime.secretAccessKey,
-      sessionToken: runtime.sessionToken,
-      expiresAt: null,
-      source: "static",
-    };
-  }
-
-  const cached = credentialCache.get(runtime.accountId);
-  if (!opts?.forceRefresh && cached && cached.expiresAtMs - Date.now() > REFRESH_MARGIN_MS) {
-    return cached.creds;
-  }
-
-  let sts;
-  try {
-    sts = await assumeRole({
-      accessKeyId: runtime.accessKeyId,
-      secretAccessKey: runtime.secretAccessKey,
-      sessionToken: runtime.sessionToken,
-      roleArn: runtime.roleArn,
-      roleSessionName: `skilllabs-${runtime.accountId.slice(0, 8)}-${Date.now().toString(36)}`,
-      durationSeconds: ASSUME_DURATION_SECONDS,
-      externalId: runtime.externalId,
-    });
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    // A missing/mis-trusted role must not block provisioning when the account's
-    // own access keys are already permitted. Fall back to the static keys and
-    // make the misconfiguration explicit in the logs.
-    const recoverable = /ValidationError|AccessDenied|NoSuchEntity|not authorized to perform: sts:AssumeRole/i.test(msg);
-    if (!recoverable) throw e;
-    console.warn(JSON.stringify({
-      scope: "aws-credentials",
-      account_id: runtime.accountId,
-      role_arn: runtime.roleArn,
-      fallback: "static_keys",
-      reason: msg.slice(0, 400),
-    }));
-    return {
-      accessKeyId: runtime.accessKeyId,
-      secretAccessKey: runtime.secretAccessKey,
-      sessionToken: runtime.sessionToken,
-      expiresAt: null,
-      source: "static",
-    };
-  }
-
-
-  const creds: AwsCredentials = {
-    accessKeyId: sts.AccessKeyId,
-    secretAccessKey: sts.SecretAccessKey,
-    sessionToken: sts.SessionToken,
-    expiresAt: sts.Expiration,
-    source: "assumed_role",
-  };
-  credentialCache.set(runtime.accountId, {
-    creds,
-    expiresAtMs: sts.Expiration ? new Date(sts.Expiration).getTime() : Date.now() + ASSUME_DURATION_SECONDS * 1000,
-  });
-  return creds;
-}
-
-/* --------------------------------------------------------------- SigV4 */
-
-async function sha256Hex(data: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", enc.encode(data) as BufferSource);
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-async function hmac(key: Uint8Array, data: string): Promise<Uint8Array> {
-  const k = await crypto.subtle.importKey("raw", key as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(data) as BufferSource));
-}
-
-async function signedFetch(opts: {
-  creds: AwsCredentials;
-  region: string;
-  service: string;
-  host: string;
-  body: string;
-  contentType: string;
-  target?: string;
-}): Promise<Response> {
-  const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
-  const dateStamp = amzDate.slice(0, 8);
-  const headers: Record<string, string> = {
-    "content-type": opts.contentType,
-    host: opts.host,
-    "x-amz-date": amzDate,
-  };
-  if (opts.target) headers["x-amz-target"] = opts.target;
-  if (opts.creds.sessionToken) headers["x-amz-security-token"] = opts.creds.sessionToken;
-
-  const keys = Object.keys(headers).sort();
-  const canonicalHeaders = keys.map((k) => `${k}:${headers[k].trim()}\n`).join("");
-  const signedHeaders = keys.join(";");
-  const bodyHash = await sha256Hex(opts.body);
-  const canonical = ["POST", "/", "", canonicalHeaders, signedHeaders, bodyHash].join("\n");
-  const scope = `${dateStamp}/${opts.region}/${opts.service}/aws4_request`;
-  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, await sha256Hex(canonical)].join("\n");
-
-  const kDate = await hmac(enc.encode("AWS4" + opts.creds.secretAccessKey), dateStamp);
-  const kRegion = await hmac(kDate, opts.region);
-  const kService = await hmac(kRegion, opts.service);
-  const kSigning = await hmac(kService, "aws4_request");
-  const sig = [...await hmac(kSigning, stringToSign)].map((b) => b.toString(16).padStart(2, "0")).join("");
-
-  return await fetch(`https://${opts.host}/`, {
-    method: "POST",
-    headers: {
-      ...headers,
-      authorization:
-        `AWS4-HMAC-SHA256 Credential=${opts.creds.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${sig}`,
-    },
-    body: opts.body,
-  });
-}
-
-export class AwsApiError extends Error {
-  readonly code: string;
-  readonly status: number;
-  constructor(code: string, message: string, status: number) {
-    super(message);
-    this.name = "AwsApiError";
-    this.code = code;
-    this.status = status;
-  }
-}
-
-function parseAwsError(status: number, text: string): AwsApiError {
-  let code = `Http${status}`;
-  let message = text.slice(0, 400);
-  const codeMatch = text.match(/<Code>([^<]+)<\/Code>/);
-  const msgMatch = text.match(/<Message>([^<]+)<\/Message>/);
-  if (codeMatch) code = codeMatch[1];
-  if (msgMatch) message = msgMatch[1];
-  if (!codeMatch && text.trim().startsWith("{")) {
-    try {
-      const j = JSON.parse(text);
-      code = String(j.__type ?? j.Code ?? code).split("#").pop()!;
-      message = String(j.message ?? j.Message ?? message);
-    } catch { /* keep raw */ }
-  }
-  return new AwsApiError(code, message, status);
-}
-
-/** Flatten `{ Name: 'x', Values: [..] }` filters into EC2 query-string params. */
-function applyFilters(params: URLSearchParams, filters: { Name: string; Values: string[] }[]) {
-  filters.forEach((f, i) => {
-    params.set(`Filter.${i + 1}.Name`, f.Name);
-    f.Values.forEach((v, j) => params.set(`Filter.${i + 1}.Value.${j + 1}`, v));
-  });
-}
-
-/** Call the EC2 Query API and return the parsed XML response body. */
-// deno-lint-ignore no-explicit-any -- AWS XML shapes vary per action
-export async function ec2(runtime: AwsRuntime, action: string, params: Record<string, string> = {}, region?: string): Promise<any> {
-  const rgn = region || runtime.region;
-  let creds = await awsCredentials(runtime);
-  const body = new URLSearchParams({ Action: action, Version: EC2_API_VERSION, ...params }).toString();
-
-  const send = () => signedFetch({
-    creds, region: rgn, service: "ec2", host: `ec2.${rgn}.amazonaws.com`,
-    body, contentType: "application/x-www-form-urlencoded; charset=utf-8",
-  });
-
-  let res = await send();
-  let text = await res.text();
-
-  // Expired STS token → refresh once and retry transparently.
-  if (!res.ok && /ExpiredToken|RequestExpired|InvalidClientTokenId/i.test(text)) {
-    creds = await awsCredentials(runtime, { forceRefresh: true });
-    res = await send();
-    text = await res.text();
-  }
-  if (!res.ok) throw parseAwsError(res.status, text);
-  return xml.parse(text);
-}
-
-/** Call a JSON (x-amz-target) AWS service with the same refresh behaviour. */
-// deno-lint-ignore no-explicit-any -- AWS JSON shapes vary per action
-async function jsonApi(runtime: AwsRuntime, opts: {
-  service: string; host: string; target: string; payload: unknown; region?: string; contentType?: string;
-}): Promise<any> {
-  const rgn = opts.region || runtime.region;
-  let creds = await awsCredentials(runtime);
-  const body = JSON.stringify(opts.payload);
-  const send = () => signedFetch({
-    creds, region: rgn, service: opts.service, host: opts.host, body,
-    contentType: opts.contentType ?? "application/x-amz-json-1.1", target: opts.target,
-  });
-  let res = await send();
-  let text = await res.text();
-  if (!res.ok && /ExpiredToken|RequestExpired|InvalidClientTokenId/i.test(text)) {
-    creds = await awsCredentials(runtime, { forceRefresh: true });
-    res = await send();
-    text = await res.text();
-  }
-  if (!res.ok) throw parseAwsError(res.status, text);
-  return text ? JSON.parse(text) : {};
-}
-
-/** XML `<item>` sets parse to an object when there is exactly one entry. */
-// deno-lint-ignore no-explicit-any -- normalizing AWS XML item sets
-export function items(set: any): any[] {
-  if (!set) return [];
-  const raw = set.item ?? set;
-  if (raw === undefined || raw === null) return [];
-  return Array.isArray(raw) ? raw : [raw];
-}
-
-/* -------------------------------------------------- network autoselection */
-
-export interface AwsNetwork {
+export async function ensureAwsNetwork(
+  // deno-lint-ignore no-explicit-any
+  admin: any,
+  runtime: AwsRuntime,
+): Promise<{
   vpcId: string;
   subnetId: string;
   securityGroupId: string;
-  availabilityZone: string | null;
-  assignsPublicIp: boolean;
-  /** Where each value came from: configured, default-vpc, created, discovered. */
-  source: Record<string, string>;
-  /** Human-readable notes shown in the admin UI / provisioning timeline. */
-  guidance: string[];
-}
-
-export const LAB_SECURITY_GROUP_NAME = "skilllabs-lab-sg";
-
-export async function listVpcs(runtime: AwsRuntime, region?: string) {
-  const res = await ec2(runtime, "DescribeVpcs", {}, region);
-  return items(res?.DescribeVpcsResponse?.vpcSet).map((v) => ({
-    vpc_id: String(v.vpcId),
-    cidr: String(v.cidrBlock ?? ""),
-    is_default: String(v.isDefault) === "true",
-    state: String(v.state ?? ""),
-    name: items(v.tagSet).find((t) => t.key === "Name")?.value ?? null,
-  }));
-}
-
-/**
- * Availability zones in `region` that actually offer `instanceType`.
- * Older zones (e.g. us-east-1e) do not support modern families like t3/m6i, and EC2 only
- * fails at RunInstances time — so we filter candidate subnets up front.
- */
-export async function listInstanceTypeZones(
-  runtime: AwsRuntime,
-  region: string,
-  instanceType: string,
-): Promise<string[]> {
-  const p = new URLSearchParams();
-  applyFilters(p, [{ Name: "instance-type", Values: [instanceType] }]);
-  const params: Record<string, string> = { LocationType: "availability-zone" };
-  for (const [k, v] of p) params[k] = v;
-  try {
-    const res = await ec2(runtime, "DescribeInstanceTypeOfferings", params, region);
-    return items(res?.DescribeInstanceTypeOfferingsResponse?.instanceTypeOfferingSet)
-      .map((o) => String(o.location ?? ""))
-      .filter(Boolean);
-  } catch {
-    // Missing ec2:DescribeInstanceTypeOfferings permission → skip the filter rather than block.
-    return [];
-  }
-}
-
-export async function listSubnets(runtime: AwsRuntime, vpcId?: string, region?: string) {
-  const params: Record<string, string> = {};
-  if (vpcId) {
-    const p = new URLSearchParams();
-    applyFilters(p, [{ Name: "vpc-id", Values: [vpcId] }]);
-    for (const [k, v] of p) params[k] = v;
-  }
-  const res = await ec2(runtime, "DescribeSubnets", params, region);
-  return items(res?.DescribeSubnetsResponse?.subnetSet).map((s) => ({
-    subnet_id: String(s.subnetId),
-    vpc_id: String(s.vpcId),
-    cidr: String(s.cidrBlock ?? ""),
-    availability_zone: String(s.availabilityZone ?? ""),
-    available_ips: Number(s.availableIpAddressCount ?? 0),
-    map_public_ip: String(s.mapPublicIpOnLaunch) === "true",
-    default_for_az: String(s.defaultForAz) === "true",
-    name: items(s.tagSet).find((t) => t.key === "Name")?.value ?? null,
-  }));
-}
-
-export async function listSecurityGroups(runtime: AwsRuntime, vpcId?: string, region?: string) {
-  const params: Record<string, string> = {};
-  if (vpcId) {
-    const p = new URLSearchParams();
-    applyFilters(p, [{ Name: "vpc-id", Values: [vpcId] }]);
-    for (const [k, v] of p) params[k] = v;
-  }
-  const res = await ec2(runtime, "DescribeSecurityGroups", params, region);
-  return items(res?.DescribeSecurityGroupsResponse?.securityGroupInfo).map((g) => {
-    const ports = items(g.ipPermissions).map((p) => Number(p.fromPort ?? 0)).filter(Boolean);
+  created: boolean;
+  source: "configured" | "discovered" | "created";
+}> {
+  if (runtime.subnetId && runtime.securityGroupId && runtime.vpcId) {
     return {
-      group_id: String(g.groupId),
-      group_name: String(g.groupName ?? ""),
-      vpc_id: String(g.vpcId ?? ""),
-      description: String(g.groupDescription ?? ""),
-      open_ports: ports,
-      allows_rdp: ports.includes(3389),
-      allows_ssh: ports.includes(22),
+      vpcId: runtime.vpcId,
+      subnetId: runtime.subnetId,
+      securityGroupId: runtime.securityGroupId,
+      created: false,
+      source: "configured",
     };
-  });
-}
+  }
 
-async function createLabSecurityGroup(runtime: AwsRuntime, vpcId: string, region: string, cidr: string) {
-  const created = await ec2(runtime, "CreateSecurityGroup", {
-    GroupName: `${LAB_SECURITY_GROUP_NAME}-${vpcId.slice(-8)}`,
-    GroupDescription: "SkillLabs remote lab access (RDP/SSH) via the Guacamole gateway",
-    VpcId: vpcId,
-  }, region);
-  const groupId = String(created?.CreateSecurityGroupResponse?.groupId);
+  let created = false;
+  let source: "configured" | "discovered" | "created" = "discovered";
+  let vpcId = runtime.vpcId;
+  let subnetId = runtime.subnetId;
+  let securityGroupId = runtime.securityGroupId;
 
-  const ingress: Record<string, string> = {};
-  [
-    { port: 3389, desc: "RDP from Guacamole gateway" },
-    { port: 22, desc: "SSH from Guacamole gateway" },
-  ].forEach((rule, i) => {
-    const n = i + 1;
-    ingress[`IpPermissions.${n}.IpProtocol`] = "tcp";
-    ingress[`IpPermissions.${n}.FromPort`] = String(rule.port);
-    ingress[`IpPermissions.${n}.ToPort`] = String(rule.port);
-    ingress[`IpPermissions.${n}.IpRanges.1.CidrIp`] = cidr;
-    ingress[`IpPermissions.${n}.IpRanges.1.Description`] = rule.desc;
-  });
-  await ec2(runtime, "AuthorizeSecurityGroupIngress", { GroupId: groupId, ...ingress }, region);
-  return groupId;
-}
+  // If subnet is known but VPC is not, resolve VPC from the subnet.
+  if (subnetId && !vpcId) {
+    const sub = await ec2Action(runtime, "DescribeSubnets", { "SubnetId.1": subnetId });
+    if (sub.ok) vpcId = xmlTag(sub.xml, "vpcId") || vpcId;
+  }
 
-/**
- * Pick a VPC, subnet and security group that Guacamole can actually reach.
- *
- * Order of preference: explicitly configured values → default VPC → the only
- * VPC in the region. Subnets that auto-assign a public IP win, because the
- * gateway connects over the instance's public address. When no lab security
- * group exists one is created with RDP + SSH open to the configured gateway CIDR.
- */
-export async function ensureAwsNetwork(
-  runtime: AwsRuntime,
-  region: string,
-  overrides?: { vpcId?: string; subnetId?: string; securityGroupId?: string; instanceType?: string },
-): Promise<AwsNetwork> {
-  const guidance: string[] = [];
-  const source: Record<string, string> = {};
-
-  let subnetId = overrides?.subnetId || (region === runtime.region ? runtime.subnetId : "");
-  let vpcId = overrides?.vpcId || (region === runtime.region ? runtime.vpcId : "");
-  let securityGroupId = overrides?.securityGroupId || (region === runtime.region ? runtime.securityGroupId : "");
-  let availabilityZone: string | null = null;
-  let assignsPublicIp = false;
-
-  if (subnetId) {
-    const found = (await listSubnets(runtime, undefined, region)).find((s) => s.subnet_id === subnetId);
-    if (!found) {
-      throw new AwsConfigError(
-        `Configured subnet ${subnetId} does not exist in ${region}.`,
-        `Resource Providers → ${runtime.displayName}`,
-        "Pick a subnet for this region with the subnet picker, or clear it to let the platform choose automatically.",
-        ["subnet_id"],
-      );
-    }
-    vpcId = found.vpc_id;
-    availabilityZone = found.availability_zone;
-    assignsPublicIp = found.map_public_ip;
-    source.subnet = "configured";
-    source.vpc = "from-subnet";
-    if (overrides?.instanceType) {
-      const zones = await listInstanceTypeZones(runtime, region, overrides.instanceType);
-      if (zones.length && !zones.includes(found.availability_zone)) {
-        throw new AwsConfigError(
-          `Instance type ${overrides.instanceType} is not offered in ${found.availability_zone} (subnet ${subnetId}).`,
-          `Resource Providers → ${runtime.displayName}`,
-          `Pick a subnet in one of: ${zones.slice(0, 6).join(", ")}, or change the template's instance type.`,
-          ["subnet_id"],
-        );
-      }
-    }
-  } else {
-    if (!vpcId) {
-      const vpcs = await listVpcs(runtime, region);
-      if (!vpcs.length) {
-        throw new AwsConfigError(
-          `No VPC exists in ${region}.`,
-          `Resource Providers → ${runtime.displayName}`,
-          `Create a VPC with at least one public subnet in ${region}, then re-run the network check.`,
-          ["vpc_id"],
-        );
-      }
-      const chosen = vpcs.find((v) => v.is_default) ?? vpcs[0];
-      vpcId = chosen.vpc_id;
-      source.vpc = chosen.is_default ? "default-vpc" : "discovered";
-      if (!chosen.is_default) guidance.push(`No default VPC in ${region}; using ${vpcId}.`);
-    } else {
-      source.vpc = "configured";
-    }
-
-    let subnets = (await listSubnets(runtime, vpcId, region)).filter((s) => s.available_ips > 0);
-    if (subnets.length && overrides?.instanceType) {
-      const zones = await listInstanceTypeZones(runtime, region, overrides.instanceType);
-      if (zones.length) {
-        const supported = subnets.filter((s) => zones.includes(s.availability_zone));
-        if (supported.length) {
-          if (supported.length !== subnets.length) {
-            guidance.push(
-              `Restricted subnet choice to zones offering ${overrides.instanceType}: ${zones.join(", ")}.`,
-            );
-          }
-          subnets = supported;
-        } else {
-          throw new AwsConfigError(
-            `No subnet in VPC ${vpcId} sits in an availability zone that offers ${overrides.instanceType} (${region}).`,
-            `Resource Providers → ${runtime.displayName}`,
-            `Create a subnet in one of: ${zones.slice(0, 6).join(", ")}, or choose a different instance type on the template.`,
-            ["subnet_id"],
-          );
-        }
-      }
-    }
-    if (!subnets.length) {
-      throw new AwsConfigError(
-        `VPC ${vpcId} has no subnet with free IP addresses in ${region}.`,
-        `Resource Providers → ${runtime.displayName}`,
-        "Add a subnet with available addresses (ideally one that auto-assigns public IPs) to this VPC.",
-        ["subnet_id"],
-      );
-    }
-    const preferred = subnets.filter((s) => s.map_public_ip).sort((a, b) => b.available_ips - a.available_ips);
-    const chosenSubnet = preferred[0] ?? subnets.sort((a, b) => b.available_ips - a.available_ips)[0];
-    subnetId = chosenSubnet.subnet_id;
-    availabilityZone = chosenSubnet.availability_zone;
-    assignsPublicIp = chosenSubnet.map_public_ip;
-    source.subnet = "auto-selected";
-    if (!assignsPublicIp) {
-      guidance.push(
-        `Subnet ${subnetId} does not auto-assign public IPs. A public IP is requested at launch; ` +
-        "make sure the subnet's route table has an internet gateway or Guacamole will not reach the instance.",
-      );
+  if (!vpcId || !subnetId) {
+    const networks = await listAwsNetworks(runtime);
+    const withSubnets = networks.vpcs.filter((v) => v.subnets.length > 0);
+    const preferred = withSubnets[0];
+    if (preferred) {
+      vpcId = preferred.id;
+      subnetId = preferred.subnets[0].id;
     }
   }
 
-  if (securityGroupId) {
-    const groups = await listSecurityGroups(runtime, vpcId, region);
-    const sg = groups.find((g) => g.group_id === securityGroupId);
-    if (!sg) {
-      throw new AwsConfigError(
-        `Security group ${securityGroupId} is not in VPC ${vpcId} (${region}).`,
-        `Resource Providers → ${runtime.displayName}`,
-        "Choose a security group that belongs to the selected VPC, or clear it for automatic selection.",
-        ["security_group_id"],
-      );
-    }
-    source.security_group = "configured";
-    if (!sg.allows_rdp && !sg.allows_ssh) {
-      guidance.push(
-        `Security group ${sg.group_name} allows neither RDP (3389) nor SSH (22). ` +
-        `Add an inbound rule from ${runtime.gatewayCidr} or Guacamole cannot connect.`,
-      );
-    }
-  } else {
-    const groups = await listSecurityGroups(runtime, vpcId, region);
-    const existing = groups.find((g) => g.group_name.startsWith(LAB_SECURITY_GROUP_NAME));
-    if (existing) {
-      securityGroupId = existing.group_id;
-      source.security_group = "discovered";
-    } else {
-      securityGroupId = await createLabSecurityGroup(runtime, vpcId, region, runtime.gatewayCidr);
-      source.security_group = "created";
-      guidance.push(
-        `Created security group ${securityGroupId} allowing RDP/SSH from ${runtime.gatewayCidr}.` +
-        (runtime.gatewayCidr === "0.0.0.0/0"
-          ? " Set a Gateway CIDR on the provider to restrict this to the Guacamole gateway."
-          : ""),
-      );
-    }
-  }
-
-  return { vpcId, subnetId, securityGroupId, availabilityZone, assignsPublicIp, source, guidance };
-}
-
-/* ------------------------------------------------------------------- AMI */
-
-const SSM_AMI_PARAMS: { match: RegExp; parameter: string }[] = [
-  { match: /win|rdp|2022|2019/i, parameter: "/aws/service/ami-windows-latest/Windows_Server-2022-English-Full-Base" },
-  { match: /ubuntu/i, parameter: "/aws/service/canonical/ubuntu/server/22.04/stable/current/amd64/hvm/ebs-gp2/ami-id" },
-  { match: /.*/, parameter: "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64" },
-];
-
-/** Resolve the AMI for a template: explicit ami-xxx → provider default → latest public AMI. */
-export async function resolveAwsImage(
-  runtime: AwsRuntime,
-  region: string,
-  opts: { imageRef?: string | null; osImage?: string | null },
-): Promise<{ amiId: string; source: string; parameter?: string }> {
-  const explicit = str(opts.imageRef);
-  if (/^ami-[0-9a-f]+$/i.test(explicit)) return { amiId: explicit, source: "template" };
-  if (/^ami-[0-9a-f]+$/i.test(runtime.defaultAmiId)) return { amiId: runtime.defaultAmiId, source: "provider" };
-
-  const parameter = (SSM_AMI_PARAMS.find((p) => p.match.test(opts.osImage ?? "")) ?? SSM_AMI_PARAMS[2]).parameter;
-  const res = await jsonApi(runtime, {
-    service: "ssm", host: `ssm.${region}.amazonaws.com`, target: "AmazonSSM.GetParameter",
-    payload: { Name: parameter }, region,
-  });
-  const amiId = res?.Parameter?.Value;
-  if (!amiId) throw new Error(`Could not resolve an AMI for ${region} from SSM parameter ${parameter}`);
-  return { amiId, source: "ssm-latest", parameter };
-}
-
-/* ----------------------------------------------------------- lifecycle */
-
-export interface AwsInstance {
-  instanceId: string;
-  privateIp: string | null;
-  publicIp: string | null;
-  state: string;
-  instanceType: string;
-  availabilityZone: string | null;
-  launchTime: string | null;
-  tags: Record<string, string>;
-}
-
-// deno-lint-ignore no-explicit-any -- AWS XML instance shape
-function mapInstance(inst: any): AwsInstance {
-  return {
-    instanceId: String(inst.instanceId),
-    privateIp: inst.privateIpAddress ? String(inst.privateIpAddress) : null,
-    publicIp: inst.ipAddress ? String(inst.ipAddress) : null,
-    state: String(inst.instanceState?.name ?? "unknown"),
-    instanceType: String(inst.instanceType ?? ""),
-    availabilityZone: inst.placement?.availabilityZone ? String(inst.placement.availabilityZone) : null,
-    launchTime: inst.launchTime ? String(inst.launchTime) : null,
-    tags: Object.fromEntries(items(inst.tagSet).map((t) => [String(t.key), String(t.value ?? "")])),
-  };
-}
-
-export function buildLabTags(input: {
-  labName: string;
-  templateId: string;
-  vmRecordId: string;
-  ownerEmail: string | null;
-  ownerId: string;
-  extra?: Record<string, string>;
-}): Record<string, string> {
-  return {
-    Name: input.labName.slice(0, 128),
-    "skilllabs:managed": "true",
-    "skilllabs:lab-template": input.templateId,
-    "skilllabs:vm-record": input.vmRecordId,
-    "skilllabs:owner": (input.ownerEmail || input.ownerId).slice(0, 255),
-    "skilllabs:owner-id": input.ownerId,
-    "skilllabs:launched-at": new Date().toISOString(),
-    ...(input.extra ?? {}),
-  };
-}
-
-function tagSpecParams(tags: Record<string, string>, resourceTypes = ["instance", "volume"]) {
-  const params: Record<string, string> = {};
-  resourceTypes.forEach((type, ti) => {
-    params[`TagSpecification.${ti + 1}.ResourceType`] = type;
-    Object.entries(tags).forEach(([k, v], i) => {
-      params[`TagSpecification.${ti + 1}.Tag.${i + 1}.Key`] = k;
-      params[`TagSpecification.${ti + 1}.Tag.${i + 1}.Value`] = v;
+  if (!vpcId || !subnetId) {
+    created = true;
+    source = "created";
+    const createVpc = await ec2Action(runtime, "CreateVpc", {
+      CidrBlock: DEFAULT_VPC_CIDR,
+      "TagSpecification.1.ResourceType": "vpc",
+      "TagSpecification.1.Tag.1.Key": "Name",
+      "TagSpecification.1.Tag.1.Value": "skilllabs-vpc",
+      "TagSpecification.1.Tag.2.Key": "managedBy",
+      "TagSpecification.1.Tag.2.Value": "skilllabs",
     });
-  });
-  return params;
+    if (!createVpc.ok) {
+      throw new ProviderConfigError(
+        `Resource provider "${runtime.displayName}" has no Subnet ID and automatic VPC setup failed: ${createVpc.text.slice(0, 300)}`,
+        `Resource Providers → ${runtime.displayName}`,
+        ADMIN_HINT,
+      );
+    }
+    vpcId = xmlTag(createVpc.xml, "vpcId") || "";
+    if (!vpcId) throw new ProviderConfigError("CreateVpc succeeded but returned no vpcId", `Resource Providers → ${runtime.displayName}`, ADMIN_HINT);
+
+    await ec2Action(runtime, "ModifyVpcAttribute", { VpcId: vpcId, "EnableDnsSupport.Value": "true" });
+    await ec2Action(runtime, "ModifyVpcAttribute", { VpcId: vpcId, "EnableDnsHostnames.Value": "true" });
+
+    const createSubnet = await ec2Action(runtime, "CreateSubnet", {
+      VpcId: vpcId,
+      CidrBlock: DEFAULT_SUBNET_CIDR,
+      "TagSpecification.1.ResourceType": "subnet",
+      "TagSpecification.1.Tag.1.Key": "Name",
+      "TagSpecification.1.Tag.1.Value": "skilllabs-subnet",
+      "TagSpecification.1.Tag.2.Key": "managedBy",
+      "TagSpecification.1.Tag.2.Value": "skilllabs",
+    });
+    if (!createSubnet.ok) {
+      throw new ProviderConfigError(
+        `Automatic subnet creation failed: ${createSubnet.text.slice(0, 300)}`,
+        `Resource Providers → ${runtime.displayName}`,
+        ADMIN_HINT,
+      );
+    }
+    subnetId = xmlTag(createSubnet.xml, "subnetId") || "";
+  }
+
+  if (!securityGroupId) {
+    // Prefer an existing skilllabs SG in the VPC
+    const sgList = await ec2Action(runtime, "DescribeSecurityGroups", {
+      "Filter.1.Name": "vpc-id",
+      "Filter.1.Value.1": vpcId,
+      "Filter.2.Name": "group-name",
+      "Filter.2.Value.1": "skilllabs-lab-sg",
+    });
+    const existingSg = sgList.ok ? xmlTag(sgList.xml, "groupId") : null;
+    if (existingSg) {
+      securityGroupId = existingSg;
+    } else {
+      created = true;
+      source = "created";
+      const createSg = await ec2Action(runtime, "CreateSecurityGroup", {
+        GroupName: "skilllabs-lab-sg",
+        Description: "SkillLabs lab VM access (SSH/RDP)",
+        VpcId: vpcId,
+        "TagSpecification.1.ResourceType": "security-group",
+        "TagSpecification.1.Tag.1.Key": "managedBy",
+        "TagSpecification.1.Tag.1.Value": "skilllabs",
+      });
+      if (!createSg.ok) {
+        throw new ProviderConfigError(
+          `Automatic security group creation failed: ${createSg.text.slice(0, 300)}`,
+          `Resource Providers → ${runtime.displayName}`,
+          ADMIN_HINT,
+        );
+      }
+      securityGroupId = xmlTag(createSg.xml, "groupId") || "";
+      // Ingress SSH + RDP from VPC CIDR (private lab network)
+      await ec2Action(runtime, "AuthorizeSecurityGroupIngress", {
+        GroupId: securityGroupId,
+        "IpPermissions.1.IpProtocol": "tcp",
+        "IpPermissions.1.FromPort": "22",
+        "IpPermissions.1.ToPort": "22",
+        "IpPermissions.1.IpRanges.1.CidrIp": DEFAULT_VPC_CIDR,
+        "IpPermissions.2.IpProtocol": "tcp",
+        "IpPermissions.2.FromPort": "3389",
+        "IpPermissions.2.ToPort": "3389",
+        "IpPermissions.2.IpRanges.1.CidrIp": DEFAULT_VPC_CIDR,
+      });
+    }
+  }
+
+  if (!subnetId || !securityGroupId) {
+    throw new ProviderConfigError(
+      `Resource provider "${runtime.displayName}" is missing network settings after auto-setup.`,
+      `Resource Providers → ${runtime.displayName}`,
+      ADMIN_HINT,
+    );
+  }
+
+  try {
+    const { data: row } = await admin
+      .from("cloud_provider_accounts").select("config").eq("id", runtime.accountId).maybeSingle();
+    await admin
+      .from("cloud_provider_accounts")
+      .update({
+        config: {
+          ...(row?.config ?? {}),
+          vpc_id: vpcId,
+          subnet_id: subnetId,
+          security_group_id: securityGroupId,
+        },
+      })
+      .eq("id", runtime.accountId);
+  } catch { /* non-fatal */ }
+
+  runtime.vpcId = vpcId;
+  runtime.subnetId = subnetId;
+  runtime.securityGroupId = securityGroupId;
+  return { vpcId, subnetId, securityGroupId, created, source };
 }
 
-/** Launch a lab EC2 instance. Returns as soon as AWS accepts the request. */
-export async function runLabInstance(runtime: AwsRuntime, opts: {
-  region: string;
-  amiId: string;
-  instanceType: string;
-  network: AwsNetwork;
-  tags: Record<string, string>;
-  userData?: string | null;
-}): Promise<AwsInstance> {
+function userDataScript(username: string, password: string, isWindows: boolean): string {
+  if (isWindows) {
+    const ps = `#ps1
+net user ${username} "${password}" /add
+net localgroup administrators ${username} /add
+`;
+    return btoa(ps);
+  }
+  const sh = `#!/bin/bash
+set -e
+useradd -m -s /bin/bash ${username} || true
+echo '${username}:${password}' | chpasswd
+usermod -aG sudo ${username} || true
+sed -i 's/^PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config || true
+systemctl restart ssh || systemctl restart sshd || true
+`;
+  return btoa(sh);
+}
+
+/** Launch an EC2 lab instance. Returns instance id + private IP (may be pending). */
+export async function createAwsVm(
+  runtime: AwsRuntime,
+  opts: {
+    name: string;
+    instanceType: string;
+    amiId: string;
+    osImage?: string | null;
+  },
+): Promise<{ instanceId: string; privateIp: string }> {
+  assertAwsVmProvisioningReady(runtime);
+  const isWindows = (opts.osImage || "").toLowerCase().includes("windows");
   const params: Record<string, string> = {
     ImageId: opts.amiId,
     InstanceType: opts.instanceType,
     MinCount: "1",
     MaxCount: "1",
     "NetworkInterface.1.DeviceIndex": "0",
-    "NetworkInterface.1.SubnetId": opts.network.subnetId,
-    "NetworkInterface.1.AssociatePublicIpAddress": "true",
-    "NetworkInterface.1.SecurityGroupId.1": opts.network.securityGroupId,
-    "NetworkInterface.1.DeleteOnTermination": "true",
-    "Monitoring.Enabled": "true",
-    ...tagSpecParams(opts.tags),
+    "NetworkInterface.1.SubnetId": runtime.subnetId,
+    "NetworkInterface.1.Groups.1": runtime.securityGroupId,
+    "NetworkInterface.1.AssociatePublicIpAddress": "false",
+    "TagSpecification.1.ResourceType": "instance",
+    "TagSpecification.1.Tag.1.Key": "Name",
+    "TagSpecification.1.Tag.1.Value": opts.name,
+    "TagSpecification.1.Tag.2.Key": "managedBy",
+    "TagSpecification.1.Tag.2.Value": "skilllabs",
+    "TagSpecification.1.Tag.3.Key": "purpose",
+    "TagSpecification.1.Tag.3.Value": "lab-vm",
+    UserData: userDataScript(runtime.adminUsername, runtime.adminPassword, isWindows),
   };
   if (runtime.keyName) params.KeyName = runtime.keyName;
-  if (runtime.instanceProfileArn) params["IamInstanceProfile.Arn"] = runtime.instanceProfileArn;
-  if (opts.userData) params.UserData = btoa(opts.userData);
 
-  const res = await ec2(runtime, "RunInstances", params, opts.region);
-  const inst = items(res?.RunInstancesResponse?.instancesSet)[0];
-  if (!inst) throw new Error("RunInstances returned no instance");
-  return mapInstance(inst);
+  const res = await ec2Action(runtime, "RunInstances", params);
+  if (!res.ok) throw new Error(`EC2 RunInstances failed (${res.status}): ${res.text.slice(0, 500)}`);
+  const instanceId = xmlTag(res.xml, "instanceId");
+  if (!instanceId) throw new Error("RunInstances response missing instanceId");
+  const privateIp = xmlTag(res.xml, "privateIpAddress") || "pending";
+  return { instanceId, privateIp };
 }
 
-export async function describeInstance(runtime: AwsRuntime, instanceId: string, region?: string): Promise<AwsInstance | null> {
-  try {
-    const res = await ec2(runtime, "DescribeInstances", { "InstanceId.1": instanceId }, region);
-    const reservation = items(res?.DescribeInstancesResponse?.reservationSet)[0];
-    const inst = items(reservation?.instancesSet)[0];
-    return inst ? mapInstance(inst) : null;
-  } catch (e) {
-    if (e instanceof AwsApiError && /NotFound/i.test(e.code)) return null;
-    throw e;
-  }
+export type AwsInstanceState = "pending" | "running" | "stopping" | "stopped" | "shutting-down" | "terminated" | "unknown";
+
+export async function describeAwsInstance(
+  runtime: AwsRuntime,
+  instanceId: string,
+): Promise<{ state: AwsInstanceState; privateIp: string | null }> {
+  const res = await ec2Action(runtime, "DescribeInstances", {
+    "InstanceId.1": instanceId,
+  });
+  if (!res.ok) throw new Error(`DescribeInstances failed (${res.status}): ${res.text.slice(0, 300)}`);
+  const stateMatch = res.xml.match(/<instanceState>[\s\S]*?<name>([^<]+)<\/name>/);
+  const state = (stateMatch?.[1] as AwsInstanceState | undefined) || "unknown";
+  const privateIp = xmlTag(res.xml, "privateIpAddress");
+  return { state, privateIp };
 }
 
-export type AwsOpResult = { ok: true; missing?: boolean } | { ok: false; error: string };
-
-async function lifecycleOp(runtime: AwsRuntime, action: string, instanceId: string, region?: string): Promise<AwsOpResult> {
-  try {
-    await ec2(runtime, action, { "InstanceId.1": instanceId }, region);
-    return { ok: true };
-  } catch (e) {
-    if (e instanceof AwsApiError && /NotFound/i.test(e.code)) return { ok: true, missing: true };
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
+export async function stopAwsInstance(runtime: AwsRuntime, instanceId: string): Promise<void> {
+  const res = await ec2Action(runtime, "StopInstances", { "InstanceId.1": instanceId });
+  if (!res.ok) throw new Error(`StopInstances failed (${res.status}): ${res.text.slice(0, 300)}`);
 }
 
-export const stopInstance = (r: AwsRuntime, id: string, region?: string) => lifecycleOp(r, "StopInstances", id, region);
-export const startInstance = (r: AwsRuntime, id: string, region?: string) => lifecycleOp(r, "StartInstances", id, region);
-export const terminateInstance = (r: AwsRuntime, id: string, region?: string) => lifecycleOp(r, "TerminateInstances", id, region);
-
-/** Map an EC2 instance state to the platform's vm status enum. */
-export function awsStateToVmStatus(state: string): "provisioning" | "running" | "stopped" | "deallocated" | "terminated" | "failed" {
-  switch (state) {
-    case "pending": return "provisioning";
-    case "running": return "running";
-    case "stopping":
-    case "stopped": return "stopped";
-    case "shutting-down":
-    case "terminated": return "terminated";
-    default: return "failed";
-  }
+export async function terminateAwsInstance(runtime: AwsRuntime, instanceId: string): Promise<void> {
+  const res = await ec2Action(runtime, "TerminateInstances", { "InstanceId.1": instanceId });
+  if (!res.ok) throw new Error(`TerminateInstances failed (${res.status}): ${res.text.slice(0, 300)}`);
 }
 
-/* ------------------------------------------------------- observability */
-
-export interface AwsEvent {
-  step: string;
-  status: "success" | "failed" | "running" | "info";
-  message: string;
-  at: string | null;
-  // deno-lint-ignore no-explicit-any -- passthrough detail payload
-  detail?: any;
-}
-
-/** EC2 status checks + scheduled events, translated into timeline entries. */
-export async function instanceStatusEvents(runtime: AwsRuntime, instanceId: string, region?: string): Promise<AwsEvent[]> {
-  const out: AwsEvent[] = [];
-  try {
-    const res = await ec2(runtime, "DescribeInstanceStatus", {
-      "InstanceId.1": instanceId,
-      IncludeAllInstances: "true",
-    }, region);
-    const status = items(res?.DescribeInstanceStatusResponse?.instanceStatusSet)[0];
-    if (!status) return out;
-
-    const sys = String(status.systemStatus?.status ?? "unknown");
-    const inst = String(status.instanceStatus?.status ?? "unknown");
-    out.push({
-      step: "aws-system-status",
-      status: sys === "ok" ? "success" : sys === "initializing" ? "running" : "failed",
-      message: `EC2 system status check: ${sys}`,
-      at: new Date().toISOString(),
-      detail: { system_status: sys },
-    });
-    out.push({
-      step: "aws-instance-status",
-      status: inst === "ok" ? "success" : inst === "initializing" ? "running" : "failed",
-      message: `EC2 instance reachability check: ${inst}`,
-      at: new Date().toISOString(),
-      detail: { instance_status: inst },
-    });
-    for (const ev of items(status.eventsSet)) {
-      out.push({
-        step: "aws-scheduled-event",
-        status: "info",
-        message: `${ev.code}: ${ev.description}`,
-        at: ev.notBefore ? String(ev.notBefore) : null,
-        detail: ev,
-      });
-    }
-  } catch (e) {
-    out.push({
-      step: "aws-status-checks",
-      status: "failed",
-      message: `Could not read EC2 status checks: ${e instanceof Error ? e.message : String(e)}`,
-      at: new Date().toISOString(),
-    });
-  }
-  return out;
-}
-
-/** Tail of the instance system/console log (boot output, RDP/SSH readiness). */
-export async function consoleOutputTail(
-  runtime: AwsRuntime, instanceId: string, region?: string, lines = 40,
-): Promise<{ text: string; timestamp: string | null } | null> {
-  try {
-    const res = await ec2(runtime, "GetConsoleOutput", { InstanceId: instanceId, Latest: "true" }, region);
-    const body = res?.GetConsoleOutputResponse;
-    if (!body?.output) return null;
-    const decoded = new TextDecoder().decode(Uint8Array.from(atob(String(body.output)), (c) => c.charCodeAt(0)));
-    return {
-      text: decoded.split("\n").slice(-lines).join("\n"),
-      timestamp: body.timestamp ? String(body.timestamp) : null,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** CloudWatch CPU + network metrics for the instance over the last N minutes. */
-export async function cloudWatchSnapshot(
-  runtime: AwsRuntime, instanceId: string, region?: string, minutes = 30,
-): Promise<{ metric: string; datapoints: { at: string; value: number }[] }[]> {
-  const rgn = region || runtime.region;
-  const end = new Date();
-  const start = new Date(end.getTime() - minutes * 60_000);
-  const out: { metric: string; datapoints: { at: string; value: number }[] }[] = [];
-
-  for (const metric of ["CPUUtilization", "NetworkIn", "StatusCheckFailed"]) {
-    try {
-      const params: Record<string, string> = {
-        Action: "GetMetricStatistics",
-        Version: "2010-08-01",
-        Namespace: "AWS/EC2",
-        MetricName: metric,
-        "Dimensions.member.1.Name": "InstanceId",
-        "Dimensions.member.1.Value": instanceId,
-        StartTime: start.toISOString(),
-        EndTime: end.toISOString(),
-        Period: "300",
-        "Statistics.member.1": "Average",
-      };
-      let creds = await awsCredentials(runtime);
-      const body = new URLSearchParams(params).toString();
-      const send = () => signedFetch({
-        creds, region: rgn, service: "monitoring", host: `monitoring.${rgn}.amazonaws.com`,
-        body, contentType: "application/x-www-form-urlencoded; charset=utf-8",
-      });
-      let res = await send();
-      let text = await res.text();
-      if (!res.ok && /ExpiredToken|RequestExpired/i.test(text)) {
-        creds = await awsCredentials(runtime, { forceRefresh: true });
-        res = await send();
-        text = await res.text();
-      }
-      if (!res.ok) continue;
-      const parsed = xml.parse(text);
-      const points = items(parsed?.GetMetricStatisticsResponse?.GetMetricStatisticsResult?.Datapoints)
-        .map((d) => ({ at: String(d.Timestamp), value: Number(d.Average ?? 0) }))
-        .sort((a, b) => a.at.localeCompare(b.at));
-      if (points.length) out.push({ metric, datapoints: points });
-    } catch { /* metrics are best-effort */ }
-  }
-  return out;
-}
-
-/** Optional CloudWatch Logs tail when the provider has a log group configured. */
-export async function cloudWatchLogTail(
-  runtime: AwsRuntime, instanceId: string, region?: string, minutes = 60,
-): Promise<{ at: string; message: string }[]> {
-  if (!runtime.logGroup) return [];
-  try {
-    const res = await jsonApi(runtime, {
-      service: "logs",
-      host: `logs.${region || runtime.region}.amazonaws.com`,
-      target: "Logs_20140328.FilterLogEvents",
+/** Service Quotas GetServiceQuota (JSON 1.1). */
+export async function getServiceQuota(
+  runtime: AwsRuntime,
+  region: string,
+  serviceCode: string,
+  quotaCode: string,
+): Promise<{ value: number; name: string; unit: string } | null> {
+  const body = JSON.stringify({ ServiceCode: serviceCode, QuotaCode: quotaCode });
+  const resp = await awsSignedFetch({
+    creds: runtimeCreds(runtime),
+    region,
+    service: "servicequotas",
+    method: "POST",
+    host: `servicequotas.${region}.amazonaws.com`,
+    path: "/",
+    headers: {
+      "content-type": "application/x-amz-json-1.1",
+      "x-amz-target": "ServiceQuotasV20190624.GetServiceQuota",
+    },
+    body,
+  });
+  const text = await resp.text();
+  if (!resp.ok) {
+    // Fall back to default quota when applied quota is missing
+    const defBody = JSON.stringify({ ServiceCode: serviceCode, QuotaCode: quotaCode });
+    const defResp = await awsSignedFetch({
+      creds: runtimeCreds(runtime),
       region,
-      payload: {
-        logGroupName: runtime.logGroup,
-        startTime: Date.now() - minutes * 60_000,
-        filterPattern: instanceId,
-        limit: 50,
+      service: "servicequotas",
+      method: "POST",
+      host: `servicequotas.${region}.amazonaws.com`,
+      path: "/",
+      headers: {
+        "content-type": "application/x-amz-json-1.1",
+        "x-amz-target": "ServiceQuotasV20190624.GetAWSDefaultServiceQuota",
       },
+      body: defBody,
     });
-    // deno-lint-ignore no-explicit-any -- CW Logs event shape
-    return (res?.events ?? []).map((e: any) => ({
-      at: new Date(Number(e.timestamp)).toISOString(),
-      message: String(e.message ?? "").slice(0, 500),
-    }));
-  } catch {
-    return [];
+    const defText = await defResp.text();
+    if (!defResp.ok) return null;
+    const defJson = JSON.parse(defText);
+    const q = defJson?.Quota;
+    if (!q) return null;
+    return { value: Number(q.Value) || 0, name: String(q.QuotaName || quotaCode), unit: String(q.Unit || "None") };
   }
+  const json = JSON.parse(text);
+  const q = json?.Quota;
+  if (!q) return null;
+  return { value: Number(q.Value) || 0, name: String(q.QuotaName || quotaCode), unit: String(q.Unit || "None") };
 }
 
-/* ------------------------------------------------------------- pricing */
-
-/** On-demand USD/hour for common lab instance types (us-east-1 baseline). */
-const AWS_HOURLY_USD: Record<string, number> = {
-  "t3.micro": 0.0104, "t3.small": 0.0208, "t3.medium": 0.0416, "t3.large": 0.0832, "t3.xlarge": 0.1664,
-  "t3a.medium": 0.0376, "t3a.large": 0.0752,
-  "t2.micro": 0.0116, "t2.small": 0.023, "t2.medium": 0.0464, "t2.large": 0.0928,
-  "m5.large": 0.096, "m5.xlarge": 0.192, "m5.2xlarge": 0.384,
-  "m6i.large": 0.096, "m6i.xlarge": 0.192,
-  "c5.large": 0.085, "c5.xlarge": 0.17,
-  "r5.large": 0.126, "r5.xlarge": 0.252,
-};
-
-/** Rough regional uplift vs. us-east-1 for the on-demand estimate. */
-const REGION_MULTIPLIER: Record<string, number> = {
-  "us-east-1": 1, "us-east-2": 1, "us-west-1": 1.15, "us-west-2": 1,
-  "eu-west-1": 1.08, "eu-central-1": 1.12, "eu-west-2": 1.1,
-  "ap-south-1": 1.02, "ap-southeast-1": 1.18, "ap-southeast-2": 1.2, "ap-northeast-1": 1.22,
-  "sa-east-1": 1.5, "ca-central-1": 1.05,
-};
-
-export function awsHourlyRate(instanceType: string, region: string): number {
-  const base = AWS_HOURLY_USD[instanceType] ?? 0.05;
-  return Number((base * (REGION_MULTIPLIER[region] ?? 1.1)).toFixed(4));
+/** Count running/pending On-Demand instance vCPUs in a region (usage estimate). */
+export async function countRunningVcpus(runtime: AwsRuntime, region: string): Promise<number> {
+  const temp: AwsRuntime = { ...runtime, defaultRegion: region };
+  const res = await ec2Action(temp, "DescribeInstances", {
+    "Filter.1.Name": "instance-state-name",
+    "Filter.1.Value.1": "pending",
+    "Filter.1.Value.2": "running",
+  });
+  if (!res.ok) return 0;
+  const types = xmlTags(res.xml, "instanceType");
+  let total = 0;
+  for (const t of types) total += awsInstanceTypeVcpus(t);
+  return total;
 }
 
-/** Normalize a template vm_size into a real EC2 instance type. */
-export function resolveInstanceType(vmSize: string | null | undefined, runtime: AwsRuntime): string {
-  const v = str(vmSize);
-  if (/^[a-z0-9]+\.[a-z0-9]+$/.test(v)) return v;
-  const azureMap: Record<string, string> = {
-    Standard_B1s: "t3.micro", Standard_B2s: "t3.medium", Standard_B2ms: "t3.large",
-    Standard_D2s_v3: "m5.large", Standard_D2as_v5: "m6i.large", Standard_E2s_v3: "r5.large",
-  };
-  return azureMap[v] ?? runtime.defaultInstanceType;
+/** Count Elastic IPs allocated in a region. */
+export async function countElasticIps(runtime: AwsRuntime, region: string): Promise<number> {
+  const temp: AwsRuntime = { ...runtime, defaultRegion: region };
+  const res = await ec2Action(temp, "DescribeAddresses");
+  if (!res.ok) return 0;
+  return xmlTags(res.xml, "allocationId").length;
+}
+
+/** Preflight: STS GetCallerIdentity via shared aws.ts helper. */
+export async function verifyAwsCredentials(runtime: AwsRuntime): Promise<{
+  ok: boolean;
+  message: string;
+  account?: string;
+  arn?: string;
+}> {
+  try {
+    const { stsGetCallerIdentity } = await import("./aws.ts");
+    const id = await stsGetCallerIdentity({
+      accessKeyId: runtime.accessKeyId,
+      secretAccessKey: runtime.secretAccessKey,
+      sessionToken: runtime.sessionToken,
+    });
+    return {
+      ok: true,
+      message: `Connected as ${id.Arn ?? id.Account}`,
+      account: id.Account,
+      arn: id.Arn,
+    };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "STS failed" };
+  }
 }
