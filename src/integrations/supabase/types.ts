@@ -235,6 +235,7 @@ export type Database = {
           created_by: string | null
           credit_limit: number
           description: string | null
+          desktop_lab_template_id: string | null
           guided: boolean
           id: string
           max_sessions: number | null
@@ -258,6 +259,7 @@ export type Database = {
           created_by?: string | null
           credit_limit?: number
           description?: string | null
+          desktop_lab_template_id?: string | null
           guided?: boolean
           id?: string
           max_sessions?: number | null
@@ -281,6 +283,7 @@ export type Database = {
           created_by?: string | null
           credit_limit?: number
           description?: string | null
+          desktop_lab_template_id?: string | null
           guided?: boolean
           id?: string
           max_sessions?: number | null
@@ -299,6 +302,13 @@ export type Database = {
           validity_days?: number
         }
         Relationships: [
+          {
+            foreignKeyName: "access_templates_desktop_lab_template_id_fkey"
+            columns: ["desktop_lab_template_id"]
+            isOneToOne: false
+            referencedRelation: "lab_templates"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "access_templates_org_id_fkey"
             columns: ["org_id"]
@@ -1096,6 +1106,7 @@ export type Database = {
       manual_access_grants: {
         Row: {
           active: boolean
+          approval_status: string
           asset_id: string | null
           asset_type: string | null
           certification_slug: string | null
@@ -1105,12 +1116,17 @@ export type Database = {
           id: string
           note: string | null
           plan_key: string | null
+          review_note: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          source: string
           starts_at: string
           updated_at: string
           user_id: string
         }
         Insert: {
           active?: boolean
+          approval_status?: string
           asset_id?: string | null
           asset_type?: string | null
           certification_slug?: string | null
@@ -1120,12 +1136,17 @@ export type Database = {
           id?: string
           note?: string | null
           plan_key?: string | null
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          source?: string
           starts_at?: string
           updated_at?: string
           user_id: string
         }
         Update: {
           active?: boolean
+          approval_status?: string
           asset_id?: string | null
           asset_type?: string | null
           certification_slug?: string | null
@@ -1135,6 +1156,10 @@ export type Database = {
           id?: string
           note?: string | null
           plan_key?: string | null
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          source?: string
           starts_at?: string
           updated_at?: string
           user_id?: string
@@ -1933,6 +1958,63 @@ export type Database = {
           user_id?: string | null
         }
         Relationships: []
+      }
+      skilltrack_sku_map: {
+        Row: {
+          access_template_id: string | null
+          active: boolean
+          certification_slug: string | null
+          created_at: string
+          created_by: string | null
+          id: string
+          lab_template_id: string | null
+          label: string | null
+          note: string | null
+          sku: string
+          updated_at: string
+        }
+        Insert: {
+          access_template_id?: string | null
+          active?: boolean
+          certification_slug?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          lab_template_id?: string | null
+          label?: string | null
+          note?: string | null
+          sku: string
+          updated_at?: string
+        }
+        Update: {
+          access_template_id?: string | null
+          active?: boolean
+          certification_slug?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          lab_template_id?: string | null
+          label?: string | null
+          note?: string | null
+          sku?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "skilltrack_sku_map_access_template_id_fkey"
+            columns: ["access_template_id"]
+            isOneToOne: false
+            referencedRelation: "access_templates"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "skilltrack_sku_map_lab_template_id_fkey"
+            columns: ["lab_template_id"]
+            isOneToOne: false
+            referencedRelation: "lab_templates"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       student_lab_assignment_audit: {
         Row: {

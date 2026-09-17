@@ -20,10 +20,12 @@ import {
   toCsv,
   type HandoffEvent,
 } from "@/lib/skilltrack-leads";
+import { grantStateFor, type ApprovalStatus } from "@/lib/access-grants";
+import { SkuMappingManager } from "@/components/SkuMappingManager";
 
 export default function AdminSkillTrackLeads() {
   const [events, setEvents] = useState<HandoffEvent[]>([]);
-  const [grantedUsers, setGrantedUsers] = useState<Set<string>>(new Set());
+  const [grantStates, setGrantStates] = useState<Map<string, ApprovalStatus | "none">>(new Map());
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
 
@@ -32,10 +34,16 @@ export default function AdminSkillTrackLeads() {
     try {
       const [rows, grants] = await Promise.all([
         listHandoffEvents(1000),
-        supabase.from("manual_access_grants").select("user_id, active").eq("active", true),
+        supabase.from("manual_access_grants").select("user_id, active, approval_status"),
       ]);
       setEvents(rows);
-      setGrantedUsers(new Set((grants.data ?? []).map((g) => g.user_id)));
+      const byUser = new Map<string, { active: boolean; approval_status: ApprovalStatus }[]>();
+      for (const g of grants.data ?? []) {
+        const list = byUser.get(g.user_id) ?? [];
+        list.push({ active: g.active, approval_status: g.approval_status as ApprovalStatus });
+        byUser.set(g.user_id, list);
+      }
+      setGrantStates(new Map([...byUser].map(([k, v]) => [k, grantStateFor(v)])));
     } catch (err) {
       toast({
         title: "Could not load handoffs",
@@ -81,7 +89,7 @@ export default function AdminSkillTrackLeads() {
           lead_refs: l.leads.join(" | "),
           invoices: l.invoices.join(" | "),
           signed_up: l.user_id ? "yes" : "no",
-          lab_access: l.user_id && grantedUsers.has(l.user_id) ? "granted" : "pending",
+          lab_access: l.user_id ? grantStates.get(l.user_id) ?? "none" : "not signed up",
           first_seen: l.firstSeen,
           last_seen: l.lastSeen,
           events: l.events,
@@ -155,6 +163,7 @@ export default function AdminSkillTrackLeads() {
               <TabsTrigger value="leads">Leads ({leads.length})</TabsTrigger>
               <TabsTrigger value="invoices">Invoices ({invoices.length})</TabsTrigger>
               <TabsTrigger value="certs">Certifications ({certs.length})</TabsTrigger>
+              <TabsTrigger value="skus">SKU mapping</TabsTrigger>
             </TabsList>
 
             <TabsContent value="leads" className="mt-4">
@@ -178,7 +187,7 @@ export default function AdminSkillTrackLeads() {
                       </thead>
                       <tbody>
                         {leads.map((l) => {
-                          const granted = !!l.user_id && grantedUsers.has(l.user_id);
+                          const state = l.user_id ? grantStates.get(l.user_id) ?? "none" : null;
                           return (
                             <tr key={l.key} className="border-b border-border/50 hover:bg-muted/20">
                               <td className="p-3 text-foreground">{l.email || "—"}</td>
@@ -195,10 +204,14 @@ export default function AdminSkillTrackLeads() {
                               <td className="text-center p-3">
                                 {!l.user_id ? (
                                   <Badge variant="outline" className="text-[10px]">Not signed up</Badge>
-                                ) : granted ? (
-                                  <Badge variant="outline" className="text-[10px] text-success border-success/30">Granted</Badge>
-                                ) : (
+                                ) : state === "approved" ? (
+                                  <Badge variant="outline" className="text-[10px] text-success border-success/30">Approved</Badge>
+                                ) : state === "denied" ? (
+                                  <Badge variant="outline" className="text-[10px] text-destructive border-destructive/30">Denied</Badge>
+                                ) : state === "pending" ? (
                                   <Badge variant="outline" className="text-[10px] text-warning border-warning/30">Pending</Badge>
+                                ) : (
+                                  <Badge variant="outline" className="text-[10px] text-muted-foreground">No grant</Badge>
                                 )}
                               </td>
                               <td className="p-3 text-muted-foreground">{new Date(l.lastSeen).toLocaleString()}</td>
@@ -284,6 +297,10 @@ export default function AdminSkillTrackLeads() {
                   </div>
                 </CardContent>
               </Card>
+            </TabsContent>
+
+            <TabsContent value="skus" className="mt-4">
+              <SkuMappingManager />
             </TabsContent>
           </Tabs>
         )}

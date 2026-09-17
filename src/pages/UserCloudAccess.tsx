@@ -12,6 +12,8 @@ import { EmptyState } from "@/components/EmptyState";
 import { RequestAccessDialog } from "@/components/RequestAccessDialog";
 import { CloudCredentialChecklist } from "@/components/CloudCredentialChecklist";
 import { LabGuideSection } from "@/components/LabGuideSection";
+import { CloudLabDesktopCard } from "@/components/CloudLabDesktopCard";
+
 import { loadPendingLabRequest, savePendingLabRequest, clearPendingLabRequest, type PendingLabRequest } from "@/lib/lab-session-context";
 
 import { Button } from "@/components/ui/button";
@@ -583,6 +585,16 @@ function TemplateView({ id }: { id: string }) {
                 </a>
               </Button>
             )}
+
+            {session.status === "active" && tpl.desktop_lab_template_id && (
+              <CloudLabDesktopCard
+                accessTemplateId={tpl.id}
+                labTemplateId={tpl.desktop_lab_template_id}
+                consoleUrl={session.federated_url}
+              />
+            )}
+
+
 
             {session.status === "active" && (
               <div className="rounded-lg border border-border/60 bg-background/40 p-4 space-y-2">
