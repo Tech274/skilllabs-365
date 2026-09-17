@@ -885,6 +885,33 @@ export default function LabSession() {
         )}
       </AnimatePresence>
 
+      {/* Cloud console handed over from a cloud access template */}
+      {consoleUrl && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/30 bg-primary/5 px-4 py-2 z-50">
+          <span className="text-xs text-muted-foreground">
+            This lab is linked to a live cloud session — sign in to the console inside the desktop.
+          </span>
+          <Button asChild size="sm" variant="outline" className="h-7 gap-1.5">
+            <a href={consoleUrl} target="_blank" rel="noreferrer">
+              <ExternalLink className="h-3.5 w-3.5" /> Open cloud console
+            </a>
+          </Button>
+        </div>
+      )}
+
+      {/* Step-by-step guide alongside the desktop */}
+      {(accessTemplateId || labTemplateId) && (
+        <div className="border-b border-border bg-card/60 px-4 py-2 z-40 max-h-[45vh] overflow-auto">
+          <LabGuideSection
+            accessTemplateId={accessTemplateId ?? undefined}
+            labTemplateId={labTemplateId ?? undefined}
+            defaultOpen={false}
+          />
+        </div>
+      )}
+
+
+
       {/* Top Toolbar */}
       <AnimatePresence>
         {showToolbar && (
