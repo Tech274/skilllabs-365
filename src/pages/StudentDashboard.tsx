@@ -29,10 +29,13 @@ type Session = Tables<"sessions">;
 
 type GrantRow = {
   active?: boolean;
+  approval_status?: string | null;
   certification_slug?: string | null;
   asset_id?: string | null;
   note?: string | null;
 };
+
+type SkuEntitlement = { sku: string; labName: string | null };
 
 export default function StudentDashboard() {
   const { user } = useAuth();
