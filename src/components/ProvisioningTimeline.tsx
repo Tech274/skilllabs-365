@@ -131,20 +131,15 @@ export function ProvisioningTimeline({ vmId, correlationId, className, limit = 4
       ?? (e.step === "subnet-resolve" ? (e.detail as { source?: string } | null)?.source : undefined))
     .filter(Boolean)
     .pop() as string | undefined;
-  // Full resolution detail recorded by the subnet-resolve step.
-  const subnetDetail = [...events].reverse()
-    .find((e) => e.step === "subnet-resolve" && (e.detail as { subnet_id?: string } | null)?.subnet_id)
-    ?.detail as {
-      vnet_id?: string | null; resource_group?: string; region?: string; resolved_at?: string;
-    } | undefined;
-
 
   const phases = derivePhases(events);
   const lastError = [...events].reverse().find((e) => e.status === "failed");
 
   return (
     <div className={cn("space-y-3 rounded-lg border border-border/60 bg-card/50 p-4", className)}>
-      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Provisioning activity</p>
+      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        Provisioning activity <span className="normal-case font-normal">(Ops / debug)</span>
+      </p>
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {PHASES.map((phase) => {
@@ -205,26 +200,13 @@ export function ProvisioningTimeline({ vmId, correlationId, className, limit = 4
         })}
       </ol>
       {subnetId && (
-        <div className="space-y-1 rounded-md border border-border/60 bg-muted/40 p-2">
+        <div className="rounded-md border border-border/60 bg-muted/40 p-2">
           <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
             Subnet ARM ID{subnetSource ? ` (${subnetSource})` : ""}
           </p>
           <p className="break-all font-mono text-[11px] text-foreground">{subnetId}</p>
-          {subnetDetail?.vnet_id && (
-            <p className="break-all font-mono text-[10px] text-muted-foreground">
-              vnet: {subnetDetail.vnet_id}
-            </p>
-          )}
-          <p className="text-[10px] text-muted-foreground">
-            {[
-              subnetDetail?.resource_group && `resource group ${subnetDetail.resource_group}`,
-              subnetDetail?.region && `region ${subnetDetail.region}`,
-              subnetDetail?.resolved_at && `resolved ${new Date(subnetDetail.resolved_at).toLocaleString()}`,
-            ].filter(Boolean).join(" · ")}
-          </p>
         </div>
       )}
-
       <p className="pt-1 font-mono text-[10px] text-muted-foreground">ref: {events[0].correlation_id}</p>
     </div>
   );
