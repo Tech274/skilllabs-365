@@ -298,6 +298,10 @@ export default function AdminSkillTrackLeads() {
                 </CardContent>
               </Card>
             </TabsContent>
+
+            <TabsContent value="skus" className="mt-4">
+              <SkuMappingManager />
+            </TabsContent>
           </Tabs>
         )}
       </div>
