@@ -1,7 +1,7 @@
 import { useAuth } from "@/hooks/use-auth";
 import { Navigate } from "react-router-dom";
 
-type AppRole = "admin" | "instructor" | "student";
+type AppRole = "admin" | "instructor" | "student" | "super_admin" | "content_admin";
 
 interface RoleProtectedRouteProps {
   children: React.ReactNode;
@@ -9,27 +9,32 @@ interface RoleProtectedRouteProps {
 }
 
 const RoleProtectedRoute = ({ children, allowedRoles }: RoleProtectedRouteProps) => {
-  const { session, loading, roleLoading, role } = useAuth();
+  const { session, loading, role } = useAuth();
 
-  const spinner = (
-    <div className="min-h-screen flex items-center justify-center bg-background">
-      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
-    </div>
-  );
-
-  if (loading) return spinner;
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
+      </div>
+    );
+  }
 
   if (!session) {
     return <Navigate to="/login" replace />;
   }
 
-  // Never render protected content while the role is still unresolved —
-  // otherwise an admin-only page briefly mounts for every signed-in user.
-  if (roleLoading || !role) return spinner;
+  const effectiveAllowed =
+    allowedRoles.includes("admin") && !allowedRoles.includes("super_admin")
+      ? [...allowedRoles, "super_admin" as const]
+      : allowedRoles;
 
-  if (!allowedRoles.includes(role)) {
-    // Redirect to appropriate dashboard based on role
-    const redirectPath = role === "admin" ? "/" : role === "instructor" ? "/instructor" : "/student";
+  if (role && !effectiveAllowed.includes(role)) {
+    const redirectPath =
+      role === "admin" || role === "super_admin"
+        ? "/"
+        : role === "instructor"
+          ? "/instructor"
+          : "/student";
     return <Navigate to={redirectPath} replace />;
   }
 

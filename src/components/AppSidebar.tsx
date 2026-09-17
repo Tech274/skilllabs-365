@@ -1,104 +1,57 @@
 import {
   LayoutDashboard, Server, Users, Globe, DollarSign, Activity, Shield,
-  Settings, Cloud, BookOpen, LogOut, GraduationCap, FileText,
-  Loader2, X, KeyRound, Sparkles, ChevronRight, Rocket, ClipboardList, ShieldCheck, History, Gauge, AppWindow, Unlock } from "lucide-react";
+  Settings, Cloud, BookOpen, History, LogOut, GraduationCap, FileText,
+  Loader2, X, KeyRound, Sparkles, Download, RotateCcw, MonitorPlay, ClipboardList, Unlock } from "lucide-react";
 
-import { BRAND } from "@/lib/brand";
 import { NavLink } from "@/components/NavLink";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/use-auth";
 import { useProvisioning } from "@/hooks/use-provisioning";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent,
   SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem,
-  SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem,
   SidebarHeader, SidebarFooter, useSidebar,
 } from "@/components/ui/sidebar";
 import { useEffect, useState } from "react";
-import type { LucideIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
 
-type NavLeaf = { title: string; url: string; icon: LucideIcon };
-type NavNode = NavLeaf & { children?: NavLeaf[] };
-
-const adminItems: NavNode[] = [
+const adminItems = [
   { title: "Overview", url: "/", icon: LayoutDashboard },
-  {
-    title: "Provisioning", url: "/admin/provisioning-status", icon: Rocket,
-    children: [
-      { title: "Status", url: "/admin/provisioning-status", icon: Activity },
-      { title: "Error Breakdown", url: "/admin/provisioning-errors", icon: Activity },
-      { title: "Retries", url: "/admin/provisioning-retries", icon: Activity },
-      { title: "Export", url: "/admin/provisioning-export", icon: FileText },
-      { title: "Resource Providers", url: "/admin/resource-providers", icon: Cloud },
-      { title: "Credential Validation", url: "/admin/credential-validation", icon: KeyRound },
-      { title: "Impersonation", url: "/admin/impersonation", icon: KeyRound },
+  { title: "Virtual Machines", url: "/vms", icon: Server },
+  { title: "Sessions", url: "/sessions", icon: Users },
+  { title: "Regions", url: "/regions", icon: Globe },
+  { title: "Cost Analytics", url: "/costs", icon: DollarSign },
+  { title: "Lab Management", url: "/labs", icon: BookOpen },
+  { title: "Cloud Access Catalogue", url: "/admin/access-catalogue", icon: KeyRound },
+  { title: "Lab Grants", url: "/admin/manual-grants", icon: Unlock },
+  { title: "Cloud Reports", url: "/admin/cloud-reports", icon: FileText },
+  { title: "Resource Providers", url: "/admin/resource-providers", icon: Cloud },
+  { title: "AI Status", url: "/admin/ai-status", icon: Sparkles },
+  { title: "Provisioning Export", url: "/admin/provisioning-export", icon: Download },
+  { title: "Provisioning Status", url: "/admin/provisioning-status", icon: Activity },
+  { title: "Provisioning Retries", url: "/admin/provisioning-retries", icon: RotateCcw },
+  { title: "Session Lifecycle", url: "/admin/session-lifecycle", icon: MonitorPlay },
+  { title: "Audit Log", url: "/admin/audit-log", icon: ClipboardList },
+  { title: "Audit Log", url: "/audit-log", icon: History },
+  { title: "User Management", url: "/users", icon: Users },
+  { title: "Daily Reports", url: "/reports", icon: FileText },
 
-      { title: "Regions", url: "/regions", icon: Globe },
-    ],
-  },
-  {
-    title: "VMs & Sessions", url: "/vms", icon: Server,
-    children: [
-      { title: "Virtual Machines", url: "/vms", icon: Server },
-      { title: "Sessions", url: "/sessions", icon: Users },
-      { title: "Session Lifecycle", url: "/admin/session-lifecycle", icon: Activity },
-      { title: "Lab Management", url: "/labs", icon: BookOpen },
-    ],
-  },
-  {
-    title: "Access", url: "/admin/access-catalogue", icon: KeyRound,
-    children: [
-      { title: "Cloud Access Catalogue", url: "/admin/access-catalogue", icon: KeyRound },
-      { title: "Lab Grants", url: "/admin/manual-grants", icon: Unlock },
-      { title: "Access Requests", url: "/admin/access-requests", icon: ClipboardList },
-      { title: "Cloud Workspaces", url: "/admin/applications", icon: AppWindow },
-      { title: "Workspace Launches", url: "/admin/workspace-launches", icon: AppWindow },
-      { title: "SkillTrack Handoffs", url: "/admin/skilltrack-leads", icon: ClipboardList },
-      { title: "Learner Lab Access", url: "/admin/access-grants", icon: ShieldCheck },
-      { title: "User Management", url: "/users", icon: Users },
-    ],
-  },
-  {
-    title: "Reports", url: "/reports", icon: FileText,
-    children: [
-      { title: "Daily Reports", url: "/reports", icon: FileText },
-      { title: "Cloud Reports", url: "/admin/cloud-reports", icon: FileText },
-      { title: "Cost Analytics", url: "/costs", icon: DollarSign },
-    ],
-  },
-  {
-    title: "Audit Logs", url: "/admin/audit-log", icon: ClipboardList,
-    children: [
-      { title: "Platform Audit", url: "/admin/platform-audit", icon: ClipboardList },
-      { title: "Admin Audit Log", url: "/admin/audit-log", icon: ClipboardList },
-      { title: "Session Audit Log", url: "/audit-log", icon: ClipboardList },
-      { title: "Readiness Blocks", url: "/admin/readiness-audit", icon: ClipboardList },
-      { title: "Readiness Timeline", url: "/admin/readiness-timeline", icon: History },
-      { title: "Readiness Monitor", url: "/admin/readiness-metrics", icon: Gauge },
-      { title: "Cloud Access Audit", url: "/admin/access-audit", icon: ShieldCheck },
-      { title: "Lab Assignments", url: "/admin/lab-assignment-audit", icon: ClipboardList },
-      { title: "Watchdog Queue", url: "/admin/watchdog-queue", icon: Activity },
-    ],
-  },
 ];
 
-const instructorItems: NavNode[] = [
+const instructorItems = [
   { title: "Dashboard", url: "/instructor", icon: GraduationCap },
-  { title: "Access Requests", url: "/admin/access-requests", icon: ClipboardList },
   { title: "Sessions", url: "/sessions", icon: Users },
 ];
 
-const studentItems: NavNode[] = [
+const studentItems = [
   { title: "Dashboard", url: "/student", icon: LayoutDashboard },
   { title: "Cloud Access", url: "/cloud-access", icon: KeyRound },
-  { title: "Cloud Workspaces", url: "/applications", icon: AppWindow },
 ];
 
-const systemItems: NavNode[] = [
-  { title: "AI Status", url: "/admin/ai-status", icon: Sparkles },
+
+const systemItems = [
   { title: "Health", url: "/health", icon: Activity },
   { title: "Security", url: "/security", icon: Shield },
   { title: "Settings", url: "/settings", icon: Settings },
@@ -167,97 +120,26 @@ function SidebarProvisioningIndicator({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-function NavTree({ items, collapsed }: { items: NavNode[]; collapsed: boolean }) {
-  const location = useLocation();
-  const isActive = (path: string) => location.pathname === path;
-
-  return (
-    <SidebarMenu>
-      {items.map((item) => {
-        if (!item.children?.length) {
-          return (
-            <SidebarMenuItem key={item.title}>
-              <SidebarMenuButton asChild isActive={isActive(item.url)}>
-                <NavLink to={item.url} end>
-                  <item.icon className="h-4 w-4" />
-                  {!collapsed && <span>{item.title}</span>}
-                </NavLink>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          );
-        }
-
-        const groupActive = item.children.some((c) => isActive(c.url));
-
-        if (collapsed) {
-          return (
-            <SidebarMenuItem key={item.title}>
-              <SidebarMenuButton asChild isActive={groupActive} tooltip={item.title}>
-                <NavLink to={item.children[0].url}>
-                  <item.icon className="h-4 w-4" />
-                </NavLink>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          );
-        }
-
-        return (
-          <Collapsible key={item.title} defaultOpen={groupActive} className="group/collapsible">
-            <SidebarMenuItem>
-              <CollapsibleTrigger asChild>
-                <SidebarMenuButton isActive={groupActive}>
-                  <item.icon className="h-4 w-4" />
-                  <span>{item.title}</span>
-                  <ChevronRight className="ml-auto h-4 w-4 transition-transform group-data-[state=open]/collapsible:rotate-90" />
-                </SidebarMenuButton>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <SidebarMenuSub>
-                  {item.children.map((child) => (
-                    <SidebarMenuSubItem key={child.url + child.title}>
-                      <SidebarMenuSubButton asChild isActive={isActive(child.url)}>
-                        <NavLink to={child.url} end>
-                          <span>{child.title}</span>
-                        </NavLink>
-                      </SidebarMenuSubButton>
-                    </SidebarMenuSubItem>
-                  ))}
-                </SidebarMenuSub>
-              </CollapsibleContent>
-            </SidebarMenuItem>
-          </Collapsible>
-        );
-      })}
-    </SidebarMenu>
-  );
-}
-
 export function AppSidebar() {
   const { state } = useSidebar();
   const collapsed = state === "collapsed";
-  const { isAdmin, isInstructor } = useAuth();
+  const location = useLocation();
+  const { role, isAdmin, isSuperAdmin, isInstructor } = useAuth();
+  const isActive = (path: string) => location.pathname === path;
 
   const navItems = isAdmin ? adminItems : isInstructor ? instructorItems : studentItems;
-  const roleLabel = isAdmin ? "Platform Admin" : isInstructor ? "Instructor" : "Student";
+  const roleLabel = isSuperAdmin ? "Super Admin" : isAdmin ? "Platform Admin" : isInstructor ? "Instructor" : "Student";
 
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="p-4">
         <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 glow-primary overflow-hidden">
-            <img
-              src={BRAND.logoUrl}
-              alt={`${BRAND.name} logo`}
-              className="h-7 w-7 object-contain"
-              onError={(e) => {
-                const el = e.currentTarget;
-                if (!el.src.endsWith(BRAND.logoFallbackUrl)) el.src = BRAND.logoFallbackUrl;
-              }}
-            />
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 glow-primary">
+            <Cloud className="h-4 w-4 text-primary" />
           </div>
           {!collapsed && (
             <div>
-              <h2 className="text-sm font-semibold text-foreground">{BRAND.name}</h2>
+              <h2 className="text-sm font-semibold text-foreground">CloudLab</h2>
               <p className="text-xs text-muted-foreground">{roleLabel}</p>
             </div>
           )}
@@ -267,14 +149,36 @@ export function AppSidebar() {
         <SidebarGroup>
           <SidebarGroupLabel>{isAdmin ? "Operations" : "Navigation"}</SidebarGroupLabel>
           <SidebarGroupContent>
-            <NavTree items={navItems} collapsed={collapsed} />
+            <SidebarMenu>
+              {navItems.map((item) => (
+                <SidebarMenuItem key={item.url}>
+                  <SidebarMenuButton asChild isActive={isActive(item.url)}>
+                    <NavLink to={item.url} end>
+                      <item.icon className="h-4 w-4" />
+                      {!collapsed && <span>{item.title}</span>}
+                    </NavLink>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
         {isAdmin && (
           <SidebarGroup>
             <SidebarGroupLabel>System</SidebarGroupLabel>
             <SidebarGroupContent>
-              <NavTree items={systemItems} collapsed={collapsed} />
+              <SidebarMenu>
+                {systemItems.map((item) => (
+                  <SidebarMenuItem key={item.url}>
+                    <SidebarMenuButton asChild isActive={isActive(item.url)}>
+                      <NavLink to={item.url} end>
+                        <item.icon className="h-4 w-4" />
+                        {!collapsed && <span>{item.title}</span>}
+                      </NavLink>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
         )}
