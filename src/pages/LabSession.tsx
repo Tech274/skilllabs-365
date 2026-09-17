@@ -104,6 +104,15 @@ export default function LabSession() {
     if (!isTokenizedGuacUrl(data.iframe_url)) {
       throw new Error("Secure lab desktop is not ready yet (missing connection token).");
     }
+    // Mixed content (http Guac on https Hub) blanks the iframe — fail closed
+    try {
+      const u = new URL(data.iframe_url);
+      if (typeof window !== "undefined" && window.location.protocol === "https:" && u.protocol === "http:") {
+        throw new Error("Secure lab gateway URL must be HTTPS (mixed content blocked).");
+      }
+    } catch (e) {
+      if (e instanceof Error && e.message.includes("HTTPS")) throw e;
+    }
     setGuacIframeUrl(data.iframe_url);
     if (data.session_id) setDbSessionId(data.session_id);
     setSession((prev) => ({
@@ -141,14 +150,14 @@ export default function LabSession() {
     (async () => {
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("region, private_ip, vm_size, lab_templates(name, protocol, duration_minutes)")
+        .select("name, region, private_ip, vm_size, lab_templates(name, protocol, duration_minutes)")
         .eq("id", vmId)
         .maybeSingle();
       if (cancelled || !vm) return;
       const tpl = Array.isArray(vm.lab_templates) ? vm.lab_templates[0] : vm.lab_templates;
       setSession((prev) => ({
         ...prev,
-        labName: (tpl as { name?: string } | null)?.name || prev.labName,
+        labName: (tpl as { name?: string } | null)?.name || vm.name || prev.labName,
         protocol: ((tpl as { protocol?: string } | null)?.protocol?.toUpperCase() === "SSH" ? "SSH" : "RDP"),
         vmSize: vm.vm_size || prev.vmSize,
         region: (vm.region && String(vm.region).trim()) || prev.region,
