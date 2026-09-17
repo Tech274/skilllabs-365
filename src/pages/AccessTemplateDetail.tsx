@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DesktopLabSelect } from "@/components/DesktopLabSelect";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import {
@@ -477,6 +478,11 @@ export default function AccessTemplateDetail() {
                   </SelectContent>
                 </Select>
               </div>
+              <DesktopLabSelect
+                templateId={tpl.id}
+                value={tpl.desktop_lab_template_id}
+                onChanged={(v) => setTpl({ ...tpl, desktop_lab_template_id: v })}
+              />
               <div className="rounded-lg border border-border/60 bg-muted/20 p-2 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <Label className="text-[11px] text-muted-foreground">
