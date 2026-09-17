@@ -1195,6 +1195,7 @@ export type Database = {
           guided: boolean
           id: string
           idle_timeout: number
+          is_persistent: boolean
           name: string
           os_image: string
           protocol: string
@@ -1217,6 +1218,7 @@ export type Database = {
           guided?: boolean
           id?: string
           idle_timeout?: number
+          is_persistent?: boolean
           name: string
           os_image?: string
           protocol: string
@@ -1239,6 +1241,7 @@ export type Database = {
           guided?: boolean
           id?: string
           idle_timeout?: number
+          is_persistent?: boolean
           name?: string
           os_image?: string
           protocol?: string
