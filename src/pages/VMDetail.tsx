@@ -9,9 +9,6 @@ import { motion } from "framer-motion";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { SessionCostReport } from "@/components/SessionCostReport";
-import { AzurePreflightPanel } from "@/components/AzurePreflightPanel";
-import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 
 // Mock perf data — in production this would come from Azure Monitor
 const perfData = Array.from({ length: 30 }, (_, i) => ({
@@ -38,25 +35,38 @@ export default function VMDetail() {
   const { vmId } = useParams<{ vmId: string }>();
   const [vm, setVm] = useState<VMDetailData | null>(null);
   const [loading, setLoading] = useState(true);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [events, setEvents] = useState<any[]>([]);
 
   const fetchVM = useCallback(async () => {
     if (!vmId) return;
+    setLoadError(null);
     const { data, error } = await supabase
       .from("virtual_machines")
       .select("*, lab_templates(name), profiles!virtual_machines_user_id_fkey(display_name)")
       .eq("id", vmId)
       .single();
 
-    if (!error && data) {
+    if (error) {
+      // PGRST116 = no rows; anything else is often RLS/join failure, not a missing VM
+      const isNotFound = error.code === "PGRST116";
+      setVm(null);
+      setLoadError(
+        isNotFound
+          ? null
+          : error.message ||
+              "Could not load this VM (permission or related-record lookup failed).",
+      );
+    } else if (data) {
       setVm({
         ...data,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         userName: (data as any).profiles?.display_name || "—",
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generated PostgREST/Json types don't model this shape; value is validated at use site
         labName: (data as any).lab_templates?.name || "—",
       });
+      setLoadError(null);
+    } else {
+      setVm(null);
+      setLoadError(null);
     }
     setLoading(false);
   }, [vmId]);
@@ -95,8 +105,22 @@ export default function VMDetail() {
   if (!vm) {
     return (
       <DashboardLayout>
-        <div className="text-center py-16">
-          <p className="text-muted-foreground">VM not found.</p>
+        <div className="text-center py-16 space-y-2">
+          <p className="text-muted-foreground">
+            {loadError
+              ? "Unable to load VM details."
+              : "VM not found."}
+          </p>
+          {loadError && (
+            <p className="text-sm text-destructive max-w-md mx-auto font-mono">
+              {loadError}
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground max-w-md mx-auto">
+            {loadError
+              ? "This is often a permissions (RLS) or related-record join issue — not proof the VM id is missing."
+              : "No virtual_machines row matched this id."}
+          </p>
           <Link to="/vms" className="text-primary hover:underline text-sm mt-2 inline-block">← Back to VMs</Link>
         </div>
       </DashboardLayout>
@@ -121,8 +145,7 @@ export default function VMDetail() {
               <p className="text-sm text-muted-foreground mt-0.5">{vm.labName} · {vm.userName} · {vm.region}</p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <SessionCostReport vmId={vm.id} />
+          <div className="flex gap-2">
             <Button variant="outline" size="sm">Stop VM</Button>
             <Button variant="destructive" size="sm">Delete VM</Button>
           </div>
@@ -165,12 +188,6 @@ export default function VMDetail() {
         </motion.div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <AzurePreflightPanel vmId={vm.id} />
-          <ProvisioningTimeline vmId={vm.id} />
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.1 }} className="rounded-xl border border-border bg-card p-5">
             <div className="flex items-center gap-2 mb-4">
               <Activity className="h-4 w-4 text-primary" />
