@@ -89,7 +89,7 @@ export default function AdminSkillTrackLeads() {
           lead_refs: l.leads.join(" | "),
           invoices: l.invoices.join(" | "),
           signed_up: l.user_id ? "yes" : "no",
-          lab_access: l.user_id && grantedUsers.has(l.user_id) ? "granted" : "pending",
+          lab_access: l.user_id ? grantStates.get(l.user_id) ?? "none" : "not signed up",
           first_seen: l.firstSeen,
           last_seen: l.lastSeen,
           events: l.events,
