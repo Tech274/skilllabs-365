@@ -24,6 +24,7 @@ import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { listGrants } from "@/lib/manual-grants.functions";
 import { HUB_WHATSAPP_UPSELL, readStoredHandoff } from "@/lib/skilltrack-handoff";
 import { MessageCircle } from "lucide-react";
+import { LabWorkbenchPanel } from "@/components/LabWorkbenchPanel";
 
 type LabTemplate = Tables<"lab_templates">;
 type Session = Tables<"sessions">;
@@ -257,6 +258,7 @@ export default function StudentDashboard() {
                     <Badge variant="outline" className="text-[10px] font-mono">{lab.vm_size}</Badge>
                     <Badge variant="outline" className="text-[10px]">{lab.region}</Badge>
                   </div>
+                  <LabWorkbenchPanel labTemplateId={lab.id} userId={user?.id} dense className="border-border/60 bg-muted/20" />
                   {launchErrors[lab.id] && (
                     <ProvisioningErrorPanel
                       message={launchErrors[lab.id]}

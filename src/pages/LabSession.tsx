@@ -15,11 +15,14 @@ import {
   Power,
   AlertTriangle,
   Loader2,
+  KeyRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { LabWorkbenchPanel } from "@/components/LabWorkbenchPanel";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -69,7 +72,8 @@ export default function LabSession() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const { isAdmin, isSuperAdmin } = useAuth();
+  const { isAdmin, isSuperAdmin, user } = useAuth();
+  const [labTemplateId, setLabTemplateId] = useState<string | null>(null);
   const canDebug = isAdmin || isSuperAdmin;
 
   const [connectionState, setConnectionState] = useState<ConnectionState>("connecting");
@@ -168,11 +172,12 @@ export default function LabSession() {
     (async () => {
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("region, private_ip, vm_size, lab_templates(name, protocol, duration)")
+        .select("region, private_ip, vm_size, lab_template_id, lab_templates(name, protocol, duration)")
         .eq("id", vmId)
         .maybeSingle();
       if (cancelled || !vm) return;
       const tpl = Array.isArray(vm.lab_templates) ? vm.lab_templates[0] : vm.lab_templates;
+      setLabTemplateId(vm.lab_template_id ?? null);
       setSession((prev) => ({
         ...prev,
         labName: (tpl as { name?: string } | null)?.name || prev.labName,
@@ -455,6 +460,31 @@ export default function LabSession() {
 
             {/* Right: Actions */}
             <div className="flex items-center gap-1">
+              {labTemplateId && (
+                <Sheet>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <SheetTrigger asChild>
+                        <Button variant="ghost" size="icon" className="h-8 w-8">
+                          <KeyRound className="h-3.5 w-3.5" />
+                        </Button>
+                      </SheetTrigger>
+                    </TooltipTrigger>
+                    <TooltipContent>Keys &amp; folders</TooltipContent>
+                  </Tooltip>
+                  <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-md">
+                    <SheetHeader>
+                      <SheetTitle>Keys &amp; folders</SheetTitle>
+                    </SheetHeader>
+                    <LabWorkbenchPanel
+                      labTemplateId={labTemplateId}
+                      userId={user?.id}
+                      dense
+                      className="mt-4 border-none shadow-none"
+                    />
+                  </SheetContent>
+                </Sheet>
+              )}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleClipboardSync}>

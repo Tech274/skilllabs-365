@@ -865,6 +865,44 @@ export type Database = {
           },
         ]
       }
+      lab_folder_notes: {
+        Row: {
+          created_at: string
+          id: string
+          lab_template_id: string
+          note: string | null
+          path: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          lab_template_id: string
+          note?: string | null
+          path: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          lab_template_id?: string
+          note?: string | null
+          path?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lab_folder_notes_lab_template_id_fkey"
+            columns: ["lab_template_id"]
+            isOneToOne: false
+            referencedRelation: "lab_templates"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       lab_guide_steps: {
         Row: {
           body: Json
@@ -1058,6 +1096,88 @@ export type Database = {
             columns: ["provider_account_id"]
             isOneToOne: false
             referencedRelation: "cloud_provider_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      lab_template_folders: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          description: string | null
+          id: string
+          lab_template_id: string
+          path: string
+          sort_order: number
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          id?: string
+          lab_template_id: string
+          path: string
+          sort_order?: number
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          id?: string
+          lab_template_id?: string
+          path?: string
+          sort_order?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lab_template_folders_lab_template_id_fkey"
+            columns: ["lab_template_id"]
+            isOneToOne: false
+            referencedRelation: "lab_templates"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      lab_template_secrets: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          hint: string | null
+          id: string
+          lab_template_id: string
+          label: string
+          secret_value: string
+          sort_order: number
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          hint?: string | null
+          id?: string
+          lab_template_id: string
+          label: string
+          secret_value: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          hint?: string | null
+          id?: string
+          lab_template_id?: string
+          label?: string
+          secret_value?: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lab_template_secrets_lab_template_id_fkey"
+            columns: ["lab_template_id"]
+            isOneToOne: false
+            referencedRelation: "lab_templates"
             referencedColumns: ["id"]
           },
         ]
