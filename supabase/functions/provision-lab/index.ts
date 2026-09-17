@@ -293,6 +293,43 @@ Deno.serve(async (req) => {
 
     trace.attach({ userId });
 
+    // --- Lab Grant gate (Policy v1) -----------------------------------------
+    // Any active manual Lab Grant unlocks published labs. Runs before the lab
+    // template is read and before any idempotency claim.
+    await trace.start(SOURCE, "manual-grant-check", "Checking for an active Lab Grant");
+    const { data: labGrants, error: labGrantError } = await service
+      .from("manual_access_grants")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("active", true)
+      .limit(1);
+    if (labGrantError) {
+      await trace.failed(SOURCE, "manual-grant-check", labGrantError.message);
+      return new Response(
+        JSON.stringify({
+          error: "Could not verify your lab access right now. Please try again.",
+          code: "LAB_GRANT_CHECK_FAILED",
+          correlation_id: correlationId,
+          stage: "manual-grant-check",
+        }),
+        { status: 403, headers: traceHeaders },
+      );
+    }
+    if (!labGrants || labGrants.length === 0) {
+      await trace.failed(SOURCE, "manual-grant-check", "No active Lab Grant");
+      return new Response(
+        JSON.stringify({
+          error: "Lab access denied: no active Lab Grant. After payment, Ops unlocks labs via Admin → Lab Grants.",
+          code: "NO_ACTIVE_LAB_GRANT",
+          correlation_id: correlationId,
+          stage: "manual-grant-check",
+        }),
+        { status: 403, headers: traceHeaders },
+      );
+    }
+    await trace.success(SOURCE, "manual-grant-check", "Active Lab Grant found (policy v1: any active grant unlocks published labs)");
+
+
     const body = await req.json();
     const { lab_template_id } = body;
     if (!lab_template_id) throw new Error("lab_template_id is required");

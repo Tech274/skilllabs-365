@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Server, Users, Globe, DollarSign, Activity, Shield,
   Settings, Cloud, BookOpen, LogOut, GraduationCap, FileText,
-  Loader2, X, KeyRound, Sparkles, ChevronRight, Rocket, ClipboardList, ShieldCheck, History, Gauge, AppWindow } from "lucide-react";
+  Loader2, X, KeyRound, Sparkles, ChevronRight, Rocket, ClipboardList, ShieldCheck, History, Gauge, AppWindow, Unlock } from "lucide-react";
 
 import { BRAND } from "@/lib/brand";
 import { NavLink } from "@/components/NavLink";
@@ -51,7 +51,8 @@ const adminItems: NavNode[] = [
   {
     title: "Access", url: "/admin/access-catalogue", icon: KeyRound,
     children: [
-      { title: "Cloud Access", url: "/admin/access-catalogue", icon: KeyRound },
+      { title: "Cloud Access Catalogue", url: "/admin/access-catalogue", icon: KeyRound },
+      { title: "Lab Grants", url: "/admin/manual-grants", icon: Unlock },
       { title: "Access Requests", url: "/admin/access-requests", icon: ClipboardList },
       { title: "Cloud Workspaces", url: "/admin/applications", icon: AppWindow },
       { title: "Workspace Launches", url: "/admin/workspace-launches", icon: AppWindow },
