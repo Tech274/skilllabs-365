@@ -2,7 +2,7 @@ import {
   LayoutDashboard, Server, Users, Globe, DollarSign, Activity,
   Cloud, BookOpen, LogOut, GraduationCap, FileText,
   Loader2, X, KeyRound, Sparkles, MonitorPlay, ClipboardList, Unlock, Gauge, Settings,
-  ChevronRight, Layers3,
+  ChevronRight, Layers3, AppWindow,
 } from "lucide-react";
 
 import { NavLink } from "@/components/NavLink";
@@ -24,6 +24,7 @@ const adminPrimaryItems = [
   { title: "Overview", url: "/", icon: LayoutDashboard },
   { title: "Virtual Machines", url: "/vms", icon: Server },
   { title: "Sessions", url: "/sessions", icon: Users },
+  { title: "Workspaces", url: "/admin/applications", icon: AppWindow },
   { title: "Lab Management", url: "/labs", icon: BookOpen },
   { title: "Lab Grants", url: "/admin/manual-grants", icon: Unlock },
   { title: "Cloud Access Catalogue", url: "/admin/access-catalogue", icon: KeyRound },
