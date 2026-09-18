@@ -131,6 +131,7 @@ Deno.serve(async (req) => {
         self_enroll_changed: "template.self_enroll_changed",
         status_changed: "template.status_changed",
         publish_blocked: "template.publish_blocked",
+        session_quota_changed: "template.session_quota_changed",
       };
       const auditAction = ACTIONS[event];
       if (!auditAction) return errorResponse(`Unknown event: ${event}`, 400);
