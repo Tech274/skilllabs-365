@@ -131,6 +131,7 @@ Deno.serve(async (req) => {
         self_enroll_changed: "template.self_enroll_changed",
         status_changed: "template.status_changed",
         publish_blocked: "template.publish_blocked",
+        session_quota_changed: "template.session_quota_changed",
       };
       const auditAction = ACTIONS[event];
       if (!auditAction) return errorResponse(`Unknown event: ${event}`, 400);
@@ -142,6 +143,8 @@ Deno.serve(async (req) => {
       const blockers = Array.isArray(body.blockers) ? body.blockers : [];
       const message = event === "self_enroll_changed"
         ? `Self-enroll ${body.to ? "enabled — template is visible to all signed-in users once published" : "disabled — assignment required"}`
+        : event === "session_quota_changed"
+        ? `Session quota changed from ${body.from ?? "?"} to ${body.to ?? "?"}`
         : event === "status_changed"
           ? `Template status changed from ${body.from ?? "?"} to ${body.to ?? "?"}`
           : `Publish blocked by readiness validation: ${
