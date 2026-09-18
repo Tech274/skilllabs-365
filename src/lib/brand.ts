@@ -6,7 +6,7 @@ import brandLogo from "@/assets/skilltrack-logo.png.asset.json";
  * must read the name and logo from here so branding stays consistent.
  */
 export const BRAND = {
-  name: "Skilltrack-365",
+  name: "SkillHub Labs",
   tagline: "Cloud Labs & Certification Training",
   description:
     "Hands-on cloud labs on AWS, Azure and GCP with governed access, live sessions and certification prep.",
