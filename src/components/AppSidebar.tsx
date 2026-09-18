@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Server, Users, Globe, DollarSign, Activity,
   Cloud, BookOpen, LogOut, GraduationCap, FileText,
-  Loader2, X, KeyRound, Sparkles, Download, RotateCcw, MonitorPlay, ClipboardList, Unlock, Gauge,
+  Loader2, X, KeyRound, Sparkles, MonitorPlay, ClipboardList, Unlock, Gauge, Settings,
   ChevronRight, Layers3,
 } from "lucide-react";
 
@@ -39,10 +39,10 @@ const cloudAndCostItems = [
   { title: "Daily Reports", url: "/reports", icon: FileText },
 ];
 
-const provisioningItems = [
-  { title: "Status", url: "/admin/provisioning-status", icon: Activity },
-  { title: "Retries", url: "/admin/provisioning-retries", icon: RotateCcw },
-  { title: "Export", url: "/admin/provisioning-export", icon: Download },
+const provisioningRoutes = [
+  "/admin/provisioning-status",
+  "/admin/provisioning-retries",
+  "/admin/provisioning-export",
 ];
 
 const auditItems = [
@@ -136,7 +136,7 @@ export function AppSidebar() {
   const isActive = (path: string) => location.pathname === path;
   const cloudAndCostActive = cloudAndCostItems.some((item) => isActive(item.url));
   const advancedRoutes = [
-    ...provisioningItems.map((item) => item.url),
+    ...provisioningRoutes,
     "/admin/audit-log",
     ...auditItems.map((item) => item.url),
     ...advancedItems.map((item) => item.url),
@@ -235,24 +235,12 @@ export function AppSidebar() {
                       <CollapsibleContent>
                         <SidebarMenuSub>
                           <SidebarMenuSubItem>
-                            <SidebarMenuSubButton asChild isActive={provisioningItems.some((item) => isActive(item.url))}>
+                            <SidebarMenuSubButton asChild isActive={provisioningRoutes.some(isActive)}>
                               <NavLink to="/admin/provisioning-status" end>
                                 <Activity />
                                 <span>Provisioning</span>
                               </NavLink>
                             </SidebarMenuSubButton>
-                            <SidebarMenuSub className="mx-2">
-                              {provisioningItems.map((item) => (
-                                <SidebarMenuSubItem key={item.url}>
-                                  <SidebarMenuSubButton asChild size="sm" isActive={isActive(item.url)}>
-                                    <NavLink to={item.url} end>
-                                      <item.icon />
-                                      <span>{item.title}</span>
-                                    </NavLink>
-                                  </SidebarMenuSubButton>
-                                </SidebarMenuSubItem>
-                              ))}
-                            </SidebarMenuSub>
                           </SidebarMenuSubItem>
                           <SidebarMenuSubItem>
                             <SidebarMenuSubButton asChild isActive={isActive("/admin/audit-log")}>
