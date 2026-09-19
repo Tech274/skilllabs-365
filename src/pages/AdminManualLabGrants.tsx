@@ -71,6 +71,28 @@ export default function AdminManualLabGrants() {
   const [resolvedUser, setResolvedUser] = useState<ProfileLite | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  /** Furthest end date across live persistent lab templates — grants cannot run past it. */
+  const [templateEndIso, setTemplateEndIso] = useState<string | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      const { data } = await supabase
+        .from("lab_templates")
+        .select("end_date")
+        .eq("is_persistent", true)
+        .neq("status", "archived")
+        .not("end_date", "is", null)
+        .order("end_date", { ascending: false })
+        .limit(1);
+      const row = (data ?? [])[0] as { end_date?: string | null } | undefined;
+      setTemplateEndIso(row?.end_date ?? null);
+    })();
+  }, []);
+
+  const grantWindowError = validateGrantWindow(
+    fromLocalInputValue(form.ends_at),
+    templateEndIso,
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
