@@ -58,7 +58,13 @@ const GUAC_DESKTOP_CONFIRM_TIMEOUT_MS = 20_000;
 /** Gateway says the lab port is not answering yet — calm Hub wait, then retry. */
 const MAX_PORT_WAIT_RETRIES = 6;
 const PORT_WAIT_RETRY_MS = 10_000;
-const GUAC_FAILURE_COPY = /log\s*in\s*failed|reconnecting|unreachable|username|password/i;
+/** Any native Guacamole chrome (login wall, auth failures, reconnect banners) = hard fail. */
+const GUAC_FAILURE_COPY =
+  /log\s*in\s*failed|too\s*many\s*failed\s*authentication|authentication\s*attempts|invalid\s*login|access\s*denied|reconnecting|unreachable|username|password|apache\s*guacamole/i;
+const GUAC_CHROME_SELECTOR =
+  'input[type="password"], input[name="username"], input[name="password"], form.login-form, .login-ui, .login-dialog';
+/** Watchdog interval for Guac chrome appearing AFTER the desktop was confirmed. */
+const GUAC_CHROME_WATCH_MS = 2_000;
 const isMixedContent = (url: string) => {
   try {
     return window.location.protocol === "https:" && new URL(url).protocol === "http:";
