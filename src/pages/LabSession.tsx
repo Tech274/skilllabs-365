@@ -44,6 +44,7 @@ import {
   fetchTokenizedGuacUrl,
   isTokenizedGuacUrl,
   clearGuacReady,
+  isLabPortUnreachable,
 } from "@/lib/guac-connect";
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
@@ -54,6 +55,9 @@ const MAX_GUAC_CHROME_RETRIES = 1;
 const GUAC_DESKTOP_POLL_MS = 500;
 const GUAC_DESKTOP_CLEAN_TICKS = 4;
 const GUAC_DESKTOP_CONFIRM_TIMEOUT_MS = 20_000;
+/** Gateway says the lab port is not answering yet — calm Hub wait, then retry. */
+const MAX_PORT_WAIT_RETRIES = 6;
+const PORT_WAIT_RETRY_MS = 10_000;
 const GUAC_FAILURE_COPY = /log\s*in\s*failed|reconnecting|unreachable|username|password/i;
 const isMixedContent = (url: string) => {
   try {
@@ -128,6 +132,10 @@ export default function LabSession() {
   const desktopSettleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const guacAttemptRef = useRef(0);
   const guacFailureInFlightRef = useRef(false);
+  const portWaitRetryRef = useRef(0);
+  const portWaitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** True while the gateway is still waiting for the lab's RDP/SSH port. */
+  const [waitingForLabPort, setWaitingForLabPort] = useState(false);
   const lastActivityRef = useRef<number>(Date.now());
   const idleUpdateIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const idleWarningIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -206,13 +214,44 @@ export default function LabSession() {
       resetIdempotency(`guac-session:${targetVmId}`);
       const data = await fetchTokenizedGuacUrl(targetVmId);
       applyGuacResult(data);
+      setWaitingForLabPort(false);
+      portWaitRetryRef.current = 0;
     } catch (err) {
       console.error("Failed to create Guacamole session:", err);
       resetIdempotency(`guac-session:${targetVmId}`);
-      setLastError(err instanceof Error ? err.message : "Connection failed");
+      // 503 rdp_unreachable / ssh_unreachable: the desktop was never minted.
+      // Keep the calm Hub overlay, never touch the iframe, and retry quietly.
+      if (isLabPortUnreachable(err) && portWaitRetryRef.current < MAX_PORT_WAIT_RETRIES) {
+        portWaitRetryRef.current += 1;
+        setWaitingForLabPort(true);
+        setAwaitingDesktop(true);
+        setGuacIframeUrl("");
+        setConnectionState("connecting");
+        setLastError(null);
+        if (portWaitTimerRef.current) clearTimeout(portWaitTimerRef.current);
+        portWaitTimerRef.current = setTimeout(() => {
+          void createGuacSessionRef.current?.(targetVmId);
+        }, PORT_WAIT_RETRY_MS);
+        return;
+      }
+      setWaitingForLabPort(false);
+      setAwaitingDesktop(false);
+      setLastError(
+        isLabPortUnreachable(err)
+          ? "secure_desktop_port_wait"
+          : err instanceof Error ? err.message : "Connection failed",
+      );
       setConnectionState("error");
     }
   }, [applyGuacResult]);
+
+  const createGuacSessionRef = useRef<typeof createGuacSession | null>(null);
+  useEffect(() => {
+    createGuacSessionRef.current = createGuacSession;
+    return () => {
+      if (portWaitTimerRef.current) clearTimeout(portWaitTimerRef.current);
+    };
+  }, [createGuacSession]);
 
   // Load VM facts (region must match Azure/lab — never hardcode East US)
   useEffect(() => {
