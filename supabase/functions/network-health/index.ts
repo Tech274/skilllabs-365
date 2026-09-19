@@ -87,10 +87,28 @@ async function probe(target: Target) {
   }
 }
 
+async function readTarget(req: Request): Promise<string | null> {
+  const fromQuery = new URL(req.url).searchParams.get("target");
+  if (fromQuery) return fromQuery;
+  if (req.method === "POST") {
+    try {
+      const body = await req.json();
+      const t = body?.target;
+      if (typeof t === "string" && t.trim()) return t.trim();
+    } catch {
+      // no/invalid body — probe everything
+    }
+  }
+  return null;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   try {
-    const checks = await Promise.all(TARGETS.map(probe));
+    const requested = await readTarget(req);
+    const selected = requested ? TARGETS.filter((t) => t.id === requested) : TARGETS;
+    const targets = selected.length > 0 ? selected : TARGETS;
+    const checks = await Promise.all(targets.map(probe));
     const overall: Health = checks.some((c) => c.status === "red")
       ? "red"
       : checks.some((c) => c.status === "amber")

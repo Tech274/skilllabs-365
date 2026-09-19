@@ -45,6 +45,7 @@ interface VMRow {
   status: string;
   idle_minutes: number;
   azure_vm_id: string | null;
+  provider?: string | null;
   lab_template_id: string | null;
   provider_account_id: string | null;
   created_at: string;
