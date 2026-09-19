@@ -115,6 +115,7 @@ export default function LabSession() {
 
 
   const [dbSessionId, setDbSessionId] = useState<string | null>(null);
+  const dbSessionIdRef = useRef<string | null>(null);
   const [iframeLoadFailed, setIframeLoadFailed] = useState(false);
   /** Guac shell loaded (cross-origin) but remote SSH/RDP may still be failing inside the iframe. */
   const [awaitingDesktop, setAwaitingDesktop] = useState(false);
@@ -157,7 +158,10 @@ export default function LabSession() {
       if (e instanceof Error && e.message.includes("HTTPS")) throw e;
     }
     setGuacIframeUrl(data.iframe_url);
-    if (data.session_id) setDbSessionId(data.session_id);
+    if (data.session_id) {
+      dbSessionIdRef.current = data.session_id;
+      setDbSessionId(data.session_id);
+    }
     setSession((prev) => ({
       ...prev,
       protocol: (data.protocol as SessionInfo["protocol"]) || prev.protocol,
@@ -192,6 +196,7 @@ export default function LabSession() {
       if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
       if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
       takeGuacReady(targetVmId); // consume + discard any stale stash
+      dbSessionIdRef.current = null;
       setDbSessionId(null);
       setGuacIframeUrl("");
       setAwaitingDesktop(true);
@@ -438,7 +443,8 @@ export default function LabSession() {
     iframeRef.current?.removeAttribute("src");
     setAwaitingDesktop(true);
     setConnectionState("connecting");
-    const failedSessionId = dbSessionId;
+    const failedSessionId = dbSessionIdRef.current;
+    dbSessionIdRef.current = null;
     setDbSessionId(null);
     setGuacIframeUrl("");
     if (vmId) {
@@ -451,11 +457,18 @@ export default function LabSession() {
       setLastError(null);
       if (failedSessionId) {
         try {
-          await supabase.functions.invoke("guacamole-proxy", {
+          const { data, error } = await supabase.functions.invoke("guacamole-proxy", {
             body: { action: "end-session", session_id: failedSessionId, reason: "guac_chrome_hard_fail" },
           });
+          if (error || data?.error) throw error ?? new Error(String(data.error));
         } catch (err) {
           console.error("Failed to clear unusable Guacamole session:", err);
+          guacFailureInFlightRef.current = false;
+          setAwaitingDesktop(false);
+          setIframeLoadFailed(true);
+          setConnectionState("error");
+          setLastError("secure_desktop_login_wall");
+          return;
         }
       }
       resetIdempotency(`guac-session:${vmId}`);
@@ -511,7 +524,7 @@ export default function LabSession() {
 
       let tunnelReady = false;
       try {
-        tunnelReady = dbSessionId ? await checkGuacSessionReady(dbSessionId) : false;
+        tunnelReady = dbSessionIdRef.current ? await checkGuacSessionReady(dbSessionIdRef.current) : false;
       } catch {
         tunnelReady = false;
       }
@@ -567,6 +580,7 @@ export default function LabSession() {
       resetIdempotency(`guac-session:${vmId}`);
     }
     guacChromeRetryRef.current = 0;
+    dbSessionIdRef.current = null;
     setDbSessionId(null);
     setGuacIframeUrl("");
     setAwaitingDesktop(false);
