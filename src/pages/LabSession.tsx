@@ -45,7 +45,6 @@ import {
   isTokenizedGuacUrl,
   clearGuacReady,
   isLabPortUnreachable,
-  inspectGuacDocument,
 } from "@/lib/guac-connect";
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
@@ -53,9 +52,13 @@ type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
 const MAX_LEARNER_RECONNECTS = 3;
 /** One silent fresh create-session after detected Guac chrome; then calm Hub error. */
 const MAX_GUAC_CHROME_RETRIES = 1;
-const GUAC_DESKTOP_POLL_MS = 500;
-const GUAC_DESKTOP_CLEAN_TICKS = 6;
-const GUAC_DESKTOP_CONFIRM_TIMEOUT_MS = 20_000;
+/**
+ * Readiness comes ONLY from the server (guacamole-proxy connection-health):
+ * guac.* is cross-origin, so its DOM is opaque and must never be inspected.
+ */
+const GUAC_DESKTOP_POLL_MS = 1_000;
+const GUAC_DESKTOP_CLEAN_TICKS = 3;
+const GUAC_DESKTOP_CONFIRM_TIMEOUT_MS = 30_000;
 /** Gateway says the lab port is not answering yet — calm Hub wait, then retry. */
 const MAX_PORT_WAIT_RETRIES = 6;
 const PORT_WAIT_RETRY_MS = 10_000;
