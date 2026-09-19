@@ -203,6 +203,10 @@ export default function AdminManualLabGrants() {
       toast({ title: "Look up a user first", description: "Resolve email → Hub user before granting.", variant: "destructive" });
       return;
     }
+    if (grantWindowError) {
+      toast({ title: "Grant window too long", description: grantWindowError, variant: "destructive" });
+      return;
+    }
     setSaving(true);
     try {
       await upsertGrant({
