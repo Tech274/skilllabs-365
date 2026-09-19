@@ -359,35 +359,33 @@ Deno.serve(async (req) => {
 
       timeline.attach({ labTemplateId: vm.lab_template_id });
 
-      // ---- Connection health gate (before any Guac mint) -------------------
-      // No iframe_url leaves this function until the lab's own RDP/SSH port
-      // answers. Otherwise learners get a tokenized URL into a dead tunnel.
+      // ---- Advisory connection probe (NOT a hard gate) ---------------------
+      // The Guacamole gateway security group only admits the gateway's own IP,
+      // so an edge-runtime TCP dial to the lab times out even when gateway→VM
+      // works. A failed probe is therefore inconclusive: record it as
+      // edge_skipped_or_timeout and continue. Fail-closed still holds in the
+      // SPA — never Connected, never Guac chrome, until a tokenized desktop
+      // is confirmed.
       const gateProtocol = labTemplateProtocol(vm);
       const gatePort = gateProtocol === "ssh" ? 22 : 3389;
-      const health = await probeLabPort(vmHost, gatePort);
-      if (!health.reachable) {
-        await timeline.failed(
+      const probeEnabled = (Deno.env.get("GUAC_EDGE_PORT_PROBE") ?? "on").toLowerCase() !== "off";
+      const health = probeEnabled
+        ? await probeLabPort(vmHost, gatePort, { attempts: 2, timeoutMs: 3000, gapMs: 1500 })
+        : null;
+      if (health && !health.reachable) {
+        await timeline.skipped(
           SOURCE,
           "guacamole-connect",
-          `Lab ${gateProtocol.toUpperCase()} port is not answering yet`,
+          "Lab port probe was inconclusive from the edge (gateway-only ingress) — continuing",
           { host: vmHost, port: gatePort, attempts: health.attempts, error: health.error },
-        );
-        return new Response(
-          JSON.stringify({
-            error: "Your lab machine is still finishing start-up and is not accepting connections yet. Please wait a moment and try again.",
-            code: gateProtocol === "ssh" ? "ssh_unreachable" : "rdp_unreachable",
-            vm_ip: vmHost,
-            port: gatePort,
-            correlation_id: correlationId,
-          }),
-          { status: 503, headers: traceHeaders },
         );
       }
       const healthPayload = {
-        reachable: true as const,
-        host: health.host,
-        port: health.port,
-        latency_ms: health.latency_ms,
+        probe: !health ? "edge_skipped" : health.reachable ? "edge_ok" : "edge_skipped_or_timeout",
+        reachable: health?.reachable ?? null,
+        host: vmHost,
+        port: gatePort,
+        latency_ms: health?.latency_ms ?? null,
       };
 
       const vmCloud = await resolveVmCloudProvider(supabase, vm);

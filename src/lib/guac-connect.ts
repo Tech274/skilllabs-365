@@ -83,7 +83,14 @@ export type GuacConnectResult = {
   region?: string | null;
   cloud_provider?: GuacCloudProvider;
   /** Connection health proof from the gateway probe (no secrets). */
-  health?: { reachable: boolean; host: string; port: number; latency_ms: number | null };
+  health?: {
+    /** "edge_ok" | "edge_skipped" | "edge_skipped_or_timeout" — advisory only. */
+    probe?: string;
+    reachable: boolean | null;
+    host: string;
+    port: number;
+    latency_ms: number | null;
+  };
 };
 
 /** Confirm that Guacamole has a live remote tunnel before revealing its frame. */
