@@ -495,6 +495,15 @@ export default function LabSession() {
                   ? `${session.privateIp} · ${session.region}`
                   : session.region}
               </span>
+              {/* Operator barge-in marker: tokenized admin join, no learner password wall. */}
+              {isSuperAdmin && searchParams.get("admin") === "1" && (
+                <>
+                  <div className="h-4 w-px bg-border" />
+                  <span className="rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                    Admin barge-in
+                  </span>
+                </>
+              )}
               {canDebug && (
                 <>
                   <div className="h-4 w-px bg-border" />
