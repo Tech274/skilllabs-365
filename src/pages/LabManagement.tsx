@@ -83,6 +83,12 @@ export default function LabManagement() {
   const [editingLab, setEditingLab] = useState<LabTemplate | null>(null);
   const [form, setForm] = useState<LabForm>(emptyForm);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
+  const [durationDays, setDurationDays] = useState("");
+  const windowError = validateTemplateWindow({
+    isPersistent: form.is_persistent,
+    startDate: form.start_date,
+    endDate: form.end_date,
+  });
 
   // Assignment state
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
