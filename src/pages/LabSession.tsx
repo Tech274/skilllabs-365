@@ -937,11 +937,14 @@ export default function LabSession() {
                 )}
                 <iframe
                   ref={iframeRef}
-                  src={guacamoleUrl}
+                  // Fail closed: only a tokenized Guac client deep link may ever load.
+                  src={isTokenizedGuacUrl(guacamoleUrl) ? guacamoleUrl : undefined}
                   className={cn(
                     "h-full w-full border-0 transition-opacity duration-200",
                     connectionState === "connected" && !awaitingDesktop ? "opacity-100" : "pointer-events-none opacity-0"
                   )}
+                  aria-hidden={connectionState !== "connected" || awaitingDesktop}
+                  tabIndex={connectionState === "connected" && !awaitingDesktop ? 0 : -1}
                   style={{ objectFit: "contain" }}
                   allow="clipboard-read; clipboard-write"
                   title="Lab Session"
