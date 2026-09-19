@@ -121,6 +121,7 @@ const App = () => (
                 <Route path="/admin/access-grants" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminAccessGrants /></RoleProtectedRoute>} />
                 <Route path="/admin/manual-grants" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminManualLabGrants /></RoleProtectedRoute>} />
                 <Route path="/admin/cloud-quotas" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminCloudQuotas /></RoleProtectedRoute>} />
+                <Route path="/admin/network-health" element={<RoleProtectedRoute allowedRoles={["admin"]}><AdminNetworkHealth /></RoleProtectedRoute>} />
                 <Route path="/applications" element={<ProtectedRoute><Applications /></ProtectedRoute>} />
                 <Route path="/cloud-access" element={<ProtectedRoute><UserCloudAccess /></ProtectedRoute>} />
                 <Route path="/cloud-access/:id" element={<ProtectedRoute><UserCloudAccess /></ProtectedRoute>} />
