@@ -591,6 +591,35 @@ export default function LabSession() {
     void pollDesktop();
   };
 
+  /**
+   * Even after a confirmed desktop, Guacamole can drop back to its login wall or
+   * a "too many failed authentication attempts" / reconnect banner. That is a HARD
+   * FAIL: hide the frame, drop the dead tokenized URL and remint calmly.
+   */
+  useEffect(() => {
+    if (connectionState !== "connected") return;
+    const timer = setInterval(() => {
+      const url = guacamoleUrl;
+      if (!isTokenizedGuacUrl(url) || !/#\/client\//.test(url)) {
+        void handleGuacChromeFailure();
+        return;
+      }
+      try {
+        const doc = iframeRef.current?.contentDocument;
+        if (!doc?.body) return; // cross-origin gateway — nothing observable, stay as-is
+        const chrome = doc.querySelector(GUAC_CHROME_SELECTOR);
+        const failure = GUAC_FAILURE_COPY.test(doc.body.innerText || doc.body.textContent || "");
+        if (chrome || failure) void handleGuacChromeFailure();
+      } catch {
+        // cross-origin read is expected and is not a failure signal
+      }
+    }, GUAC_CHROME_WATCH_MS);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectionState, guacamoleUrl]);
+
+
+
 
   const handleEndSession = async () => {
     // Persistence MUST be known before Leave acts. If facts have not landed yet,
