@@ -68,6 +68,17 @@ export type GuacConnectResult = {
   cloud_provider?: GuacCloudProvider;
 };
 
+/** Confirm that Guacamole has a live remote tunnel before revealing its frame. */
+export async function checkGuacSessionReady(sessionId: string): Promise<boolean> {
+  const { data, error } = await supabase.functions.invoke("guacamole-proxy", {
+    body: { action: "connection-health", session_id: sessionId },
+  });
+  if (error || data?.error) {
+    throw new Error(await readFunctionError(error, data));
+  }
+  return data?.ready === true;
+}
+
 const LEARNER_HOLD =
   "We're finishing a few last checks on your lab. Please hold — this is usually temporary.";
 
