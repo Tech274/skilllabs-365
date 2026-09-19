@@ -593,11 +593,18 @@ export default function LabSession() {
               <div className="w-px h-4 bg-border mx-1" />
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive" onClick={handleEndSession}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={isPersistentLab ? "h-8 w-8" : "h-8 w-8 text-destructive hover:text-destructive"}
+                    onClick={handleEndSession}
+                  >
                     <Power className="h-3.5 w-3.5" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>End Session</TooltipContent>
+                <TooltipContent>
+                  {isPersistentLab ? "Leave lab (machine stays allocated)" : "End Session"}
+                </TooltipContent>
               </Tooltip>
             </div>
           </motion.div>
