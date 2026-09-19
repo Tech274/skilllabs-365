@@ -13,13 +13,13 @@
     "server": {
       "name": "skilltrack-365-labs",
       "version": "0.1.0",
-      "title": "Skilltrack-365 Labs"
+      "title": "SkillHub Labs"
     },
     "tools": [
       {
         "name": "whoami",
         "title": "Who am I",
-        "description": "Return the signed-in Skilltrack-365 user: display name, email and platform roles (admin, instructor, student).",
+        "description": "Return the signed-in SkillHub Labs user: display name, email and platform roles (admin, instructor, student).",
         "annotations": {
           "readOnlyHint": true,
           "idempotentHint": true,
