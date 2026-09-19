@@ -50,7 +50,7 @@ const Login = () => {
           <CardTitle className="text-2xl font-bold text-foreground">SkillHub Labs</CardTitle>
           <CardDescription className="text-muted-foreground">
             {continueAs
-              ? `Continue as ${continueAs} — from SkillTrack`
+              ? `Continue as ${continueAs} — SkillHub Labs`
               : "Sign in to your account"}
           </CardDescription>
         </CardHeader>

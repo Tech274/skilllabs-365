@@ -53,7 +53,7 @@ const auditItems = [
 
 const advancedItems = [
   { title: "AI Status", url: "/admin/ai-status", icon: Sparkles },
-  { title: "SkillTrack leads", url: "/admin/skilltrack-leads", icon: Users },
+  { title: "Handoff leads", url: "/admin/skilltrack-leads", icon: Users },
 ];
 
 const instructorItems = [

@@ -572,7 +572,7 @@ export default function Settings() {
                   <Label>Resource Group</Label>
                   <Input value={network.resource_group}
                     onChange={(e) => setNetwork(p => ({ ...p, resource_group: e.target.value }))}
-                    placeholder="skilllabs-rg" className="font-mono" />
+                    placeholder="skillhub-labs-rg" className="font-mono" />
                   <p className="text-xs text-muted-foreground">Leave blank to use the provider account's resource group.</p>
                 </div>
                 <div className="space-y-2">

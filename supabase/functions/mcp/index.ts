@@ -68,7 +68,7 @@ var notAuthenticated = {
 var whoami_default = defineTool({
   name: "whoami",
   title: "Who am I",
-  description: "Return the signed-in Skilltrack-365 user: display name, email and platform roles (admin, instructor, student).",
+  description: "Return the signed-in SkillHub Labs user: display name, email and platform roles (admin, instructor, student).",
   inputSchema: {},
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   handler: async (_input, ctx) => {
@@ -334,9 +334,9 @@ function safeJson(text) {
 var projectRef = "ubitkkcukilxzybodwcc";
 var mcp_default = defineMcp({
   name: "skilltrack-365-labs",
-  title: "Skilltrack-365 Labs",
+  title: "SkillHub Labs",
   version: "0.1.0",
-  instructions: "Tools for Skilltrack-365 Labs, a cloud lab platform running Azure and AWS lab VMs behind a Guacamole gateway. Use `whoami` to identify the signed-in user, `list_lab_templates` to see what can be launched, `list_labs` to see their lab VMs, `get_lab_timeline` to diagnose a failed or slow launch, `list_sessions` for remote-desktop session health, `get_lab_cost` for per-lab spend, and `stop_lab` to stop or delete a lab the user owns. All tools act as the signed-in user.",
+  instructions: "Tools for SkillHub Labs, a cloud lab platform running Azure and AWS lab VMs behind a Guacamole gateway. Use `whoami` to identify the signed-in user, `list_lab_templates` to see what can be launched, `list_labs` to see their lab VMs, `get_lab_timeline` to diagnose a failed or slow launch, `list_sessions` for remote-desktop session health, `get_lab_cost` for per-lab spend, and `stop_lab` to stop or delete a lab the user owns. All tools act as the signed-in user.",
   auth: auth.oauth.issuer({
     issuer: `https://${projectRef}.supabase.co/auth/v1`,
     acceptedAudiences: "authenticated"

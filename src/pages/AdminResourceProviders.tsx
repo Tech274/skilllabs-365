@@ -46,7 +46,7 @@ type CredField = { key: string; label: string; required: boolean };
 const CONFIG_FIELDS: Record<string, { key: string; label: string; placeholder?: string }[]> = {
   azure: [
     { key: "subscription_id", label: "Subscription ID", placeholder: "00000000-0000-0000-0000-000000000000" },
-    { key: "resource_group", label: "Resource Group (optional)", placeholder: "skilllabs-rg" },
+    { key: "resource_group", label: "Resource Group (optional)", placeholder: "skillhub-labs-rg" },
     { key: "vm_admin_username", label: "VM Admin Username (optional)", placeholder: "labadmin" },
     { key: "key_vault_uri", label: "Key Vault URI (Key Vault auth mode)", placeholder: "https://my-vault.vault.azure.net" },
     { key: "key_vault_secret_name", label: "Key Vault Secret Name (optional)", placeholder: "lab-vm-admin-password" },
@@ -57,7 +57,7 @@ const CONFIG_FIELDS: Record<string, { key: string; label: string; placeholder?: 
     { key: "vpc_id", label: "VPC ID (optional — auto-filled from subnet)", placeholder: "vpc-…" },
     { key: "security_group_id", label: "Security Group ID", placeholder: "sg-…" },
     { key: "ami_id", label: "AMI ID (optional — defaults to Ubuntu 22.04 via SSM)", placeholder: "ami-…" },
-    { key: "key_name", label: "EC2 Key Pair name (optional)", placeholder: "skilllabs-lab" },
+    { key: "key_name", label: "EC2 Key Pair name (optional)", placeholder: "skillhub-labs" },
     { key: "vm_admin_username", label: "VM Admin Username (optional)", placeholder: "ubuntu" },
     { key: "default_role_arn", label: "Default Role ARN (console federation)", placeholder: "arn:aws:iam::123456789012:role/LabAccess" },
     { key: "external_id", label: "External ID (optional)" },

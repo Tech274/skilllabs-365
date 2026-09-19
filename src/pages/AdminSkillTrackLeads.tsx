@@ -79,7 +79,7 @@ export default function AdminSkillTrackLeads() {
 
   const exportLeads = () => {
     downloadCsv(
-      `skilltrack-leads-${new Date().toISOString().slice(0, 10)}.csv`,
+      `skillhub-labs-leads-${new Date().toISOString().slice(0, 10)}.csv`,
       toCsv(
         leads.map((l) => ({
           email: l.email ?? "",
@@ -113,10 +113,10 @@ export default function AdminSkillTrackLeads() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-semibold text-foreground flex items-center gap-2">
-              <Share2 className="h-5 w-5 text-primary" /> SkillTrack Handoffs
+              <Share2 className="h-5 w-5 text-primary" /> SkillHub Labs Handoffs
             </h1>
             <p className="text-sm text-muted-foreground mt-1">
-              Leads, invoices and certifications captured from SkillTrack deep links
+              Leads, invoices and certifications captured from partner deep links
             </p>
           </div>
           <div className="flex gap-2">
@@ -155,7 +155,7 @@ export default function AdminSkillTrackLeads() {
           <EmptyState
             icon={Share2}
             title="No handoffs captured yet"
-            description="Learners arriving from SkillTrack with lead, SKU or invoice details will appear here."
+            description="Learners arriving through partner links with lead, SKU or invoice details will appear here."
           />
         ) : (
           <Tabs defaultValue="leads">

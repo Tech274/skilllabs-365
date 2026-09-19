@@ -5,7 +5,7 @@ export default defineTool({
   name: "whoami",
   title: "Who am I",
   description:
-    "Return the signed-in Skilltrack-365 user: display name, email and platform roles (admin, instructor, student).",
+    "Return the signed-in SkillHub Labs user: display name, email and platform roles (admin, instructor, student).",
   inputSchema: {},
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   handler: async (_input, ctx) => {

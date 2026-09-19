@@ -48,7 +48,7 @@ export function SkillTrackHandoffPanel() {
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
         <CardTitle className="text-base flex items-center gap-2">
-          <Share2 className="h-4 w-4 text-primary" /> SkillTrack Handoffs
+          <Share2 className="h-4 w-4 text-primary" /> SkillHub Labs Handoffs
         </CardTitle>
         <Button asChild variant="ghost" size="sm" className="gap-1">
           <Link to="/admin/skilltrack-leads">
@@ -63,7 +63,7 @@ export function SkillTrackHandoffPanel() {
           </div>
         ) : !summary || summary.totalEvents === 0 ? (
           <p className="text-sm text-muted-foreground py-4">
-            No SkillTrack handoffs captured yet.
+            No partner handoffs captured yet.
           </p>
         ) : (
           <>
