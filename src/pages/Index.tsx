@@ -30,6 +30,7 @@ import {
   Bar,
 } from "recharts";
 import { Progress } from "@/components/ui/progress";
+import { NetworkHealthPanel } from "@/components/NetworkHealthPanel";
 
 
 /** Extract VM / instance name from azure_vm_id (full ARM path or bare name). */
