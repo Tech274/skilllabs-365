@@ -791,13 +791,32 @@ export default function LabSession() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-background px-4"
+              role="status"
+              aria-live="polite"
             >
-              <LearnerProvisioningPanel
-                mode="preparing"
-                startedAt={connectStartedAt}
-                vmId={vmId}
-                onBack={() => navigate("/labs")}
-              />
+              {reminting || guacChromeRetryRef.current > 0 ? (
+                <div className="mx-auto w-full max-w-md space-y-5 text-center">
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-primary/10">
+                    <Loader2 className="h-7 w-7 animate-spin text-primary" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h2 className="text-lg font-semibold text-foreground">
+                      {reminting ? "Starting your lab machine…" : "Reconnecting securely…"}
+                    </h2>
+                    <p className="text-sm text-muted-foreground">
+                      Please wait — your lab is being {reminting ? "started" : "reconnected"}.
+                    </p>
+                  </div>
+                  <Button variant="ghost" size="sm" onClick={() => navigate("/labs")}>Back to Labs</Button>
+                </div>
+              ) : (
+                <LearnerProvisioningPanel
+                  mode="preparing"
+                  startedAt={connectStartedAt}
+                  vmId={vmId}
+                  onBack={() => navigate("/labs")}
+                />
+              )}
               {canDebug && showTechnicalTrace && vmId && (
                 <ProvisioningTimeline vmId={vmId} className="mt-6 w-full max-w-lg text-left" />
               )}
