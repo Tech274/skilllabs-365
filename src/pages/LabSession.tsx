@@ -45,6 +45,7 @@ import {
   isTokenizedGuacUrl,
   clearGuacReady,
   isLabPortUnreachable,
+  inspectGuacDocument,
 } from "@/lib/guac-connect";
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
@@ -53,16 +54,11 @@ const MAX_LEARNER_RECONNECTS = 3;
 /** One silent fresh create-session after detected Guac chrome; then calm Hub error. */
 const MAX_GUAC_CHROME_RETRIES = 1;
 const GUAC_DESKTOP_POLL_MS = 500;
-const GUAC_DESKTOP_CLEAN_TICKS = 4;
+const GUAC_DESKTOP_CLEAN_TICKS = 6;
 const GUAC_DESKTOP_CONFIRM_TIMEOUT_MS = 20_000;
 /** Gateway says the lab port is not answering yet — calm Hub wait, then retry. */
 const MAX_PORT_WAIT_RETRIES = 6;
 const PORT_WAIT_RETRY_MS = 10_000;
-/** Any native Guacamole chrome (login wall, auth failures, reconnect banners) = hard fail. */
-const GUAC_FAILURE_COPY =
-  /log\s*in\s*failed|too\s*many\s*failed\s*authentication|authentication\s*attempts|invalid\s*login|access\s*denied|reconnecting|unreachable|username|password|apache\s*guacamole/i;
-const GUAC_CHROME_SELECTOR =
-  'input[type="password"], input[name="username"], input[name="password"], form.login-form, .login-ui, .login-dialog';
 /** Watchdog interval for Guac chrome appearing AFTER the desktop was confirmed. */
 const GUAC_CHROME_WATCH_MS = 2_000;
 const isMixedContent = (url: string) => {
@@ -129,6 +125,8 @@ export default function LabSession() {
   const [iframeLoadFailed, setIframeLoadFailed] = useState(false);
   /** Guac shell loaded (cross-origin) but remote SSH/RDP may still be failing inside the iframe. */
   const [awaitingDesktop, setAwaitingDesktop] = useState(false);
+  /** Independent proof bit: a tokenized URL or iframe load can never reveal the frame. */
+  const [desktopConfirmed, setDesktopConfirmed] = useState(false);
   const [idleWarningMinutes, setIdleWarningMinutes] = useState(0);
   const [reconnectAttempts, setReconnectAttempts] = useState(0);
   const reconnectAttemptsRef = useRef(0);
@@ -185,6 +183,7 @@ export default function LabSession() {
     // Do not claim "Connected" until the iframe document loads. Cross-origin Guac
     // error pages still fire onLoad — we only treat that as shell-ready, then settle.
     setConnectionState("connecting");
+    setDesktopConfirmed(false);
     setIframeLoadFailed(false);
     setAwaitingDesktop(true);
     if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
@@ -213,6 +212,7 @@ export default function LabSession() {
       dbSessionIdRef.current = null;
       setDbSessionId(null);
       setGuacIframeUrl("");
+      setDesktopConfirmed(false);
       setAwaitingDesktop(true);
       setConnectionState("connecting");
       setIframeLoadFailed(false);
@@ -487,6 +487,7 @@ export default function LabSession() {
     if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
     iframeRef.current?.removeAttribute("src");
     setAwaitingDesktop(true);
+    setDesktopConfirmed(false);
     setConnectionState("connecting");
     const failedSessionId = dbSessionIdRef.current;
     dbSessionIdRef.current = null;
@@ -556,12 +557,12 @@ export default function LabSession() {
       try {
         const doc = iframeRef.current?.contentDocument;
         if (doc?.body) {
-          const nativeGuacChrome = doc.querySelector(GUAC_CHROME_SELECTOR);
-          const nativeGuacFailure = GUAC_FAILURE_COPY.test(doc.body.innerText || doc.body.textContent || "");
-          if (nativeGuacChrome || nativeGuacFailure) {
+          const readiness = inspectGuacDocument(doc);
+          if (readiness.hardFail) {
             void handleGuacChromeFailure();
             return;
           }
+          if (readiness.positiveDesktop) cleanTicks = GUAC_DESKTOP_CLEAN_TICKS;
         }
       } catch {
         // Expected for the public cross-origin gateway. Server health below is authoritative.
@@ -577,6 +578,7 @@ export default function LabSession() {
 
       cleanTicks = tunnelReady ? cleanTicks + 1 : 0;
       if (cleanTicks >= GUAC_DESKTOP_CLEAN_TICKS) {
+        setDesktopConfirmed(true);
         setConnectionState("connected");
         setAwaitingDesktop(false);
         guacChromeRetryRef.current = 0;
@@ -598,7 +600,7 @@ export default function LabSession() {
    */
   useEffect(() => {
     if (connectionState !== "connected") return;
-    const timer = setInterval(() => {
+    const timer = setInterval(async () => {
       const url = guacamoleUrl;
       if (!isTokenizedGuacUrl(url) || !/#\/client\//.test(url)) {
         void handleGuacChromeFailure();
@@ -607,11 +609,20 @@ export default function LabSession() {
       try {
         const doc = iframeRef.current?.contentDocument;
         if (!doc?.body) return; // cross-origin gateway — nothing observable, stay as-is
-        const chrome = doc.querySelector(GUAC_CHROME_SELECTOR);
-        const failure = GUAC_FAILURE_COPY.test(doc.body.innerText || doc.body.textContent || "");
-        if (chrome || failure) void handleGuacChromeFailure();
+        if (inspectGuacDocument(doc).hardFail) {
+          void handleGuacChromeFailure();
+          return;
+        }
       } catch {
         // cross-origin read is expected and is not a failure signal
+      }
+      try {
+        const tunnelReady = dbSessionIdRef.current
+          ? await checkGuacSessionReady(dbSessionIdRef.current)
+          : false;
+        if (!tunnelReady) void handleGuacChromeFailure();
+      } catch {
+        void handleGuacChromeFailure();
       }
     }, GUAC_CHROME_WATCH_MS);
     return () => clearInterval(timer);
@@ -657,6 +668,7 @@ export default function LabSession() {
     dbSessionIdRef.current = null;
     setDbSessionId(null);
     setGuacIframeUrl("");
+    setDesktopConfirmed(false);
     setAwaitingDesktop(false);
 
 
@@ -1080,10 +1092,10 @@ export default function LabSession() {
                   src={isTokenizedGuacUrl(guacamoleUrl) ? guacamoleUrl : undefined}
                   className={cn(
                     "h-full w-full border-0 transition-opacity duration-200",
-                    connectionState === "connected" && !awaitingDesktop ? "opacity-100" : "pointer-events-none opacity-0"
+                    connectionState === "connected" && desktopConfirmed && !awaitingDesktop ? "opacity-100" : "pointer-events-none opacity-0"
                   )}
-                  aria-hidden={connectionState !== "connected" || awaitingDesktop}
-                  tabIndex={connectionState === "connected" && !awaitingDesktop ? 0 : -1}
+                  aria-hidden={connectionState !== "connected" || !desktopConfirmed || awaitingDesktop}
+                  tabIndex={connectionState === "connected" && desktopConfirmed && !awaitingDesktop ? 0 : -1}
                   style={{ objectFit: "contain" }}
                   allow="clipboard-read; clipboard-write"
                   title="Lab Session"
