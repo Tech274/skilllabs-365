@@ -907,32 +907,7 @@ export default function LabSession() {
                   style={{ objectFit: "contain" }}
                   allow="clipboard-read; clipboard-write"
                   title="Lab Session"
-                  onLoad={() => {
-                    if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
-                    // Cross-origin Guac pages (including error/reconnect UI) always throw here.
-                    // Treat onLoad as "shell ready" only — NOT proof SSH/RDP succeeded.
-                    try {
-                      const doc = iframeRef.current?.contentDocument;
-                      if (doc && (doc.body?.innerHTML === "" || doc.body?.childElementCount === 0)) {
-                        setIframeLoadFailed(true);
-                        setAwaitingDesktop(false);
-                        setConnectionState("error");
-                        setLastError("secure_desktop_blank_frame");
-                        return;
-                      }
-                      // Same-origin empty check passed — rare for Guac
-                      setIframeLoadFailed(false);
-                      setConnectionState("connected");
-                      setAwaitingDesktop(false);
-                    } catch {
-                      setIframeLoadFailed(false);
-                      setConnectionState("connected");
-                      // Keep a calm settle banner; learner can fail-closed if desktop never appears.
-                      setAwaitingDesktop(true);
-                      if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
-                      desktopSettleRef.current = setTimeout(() => setAwaitingDesktop(false), 12000);
-                    }
-                  }}
+                  onLoad={handleIframeLoad}
                   onError={() => {
                     setIframeLoadFailed(true);
                     setAwaitingDesktop(false);
