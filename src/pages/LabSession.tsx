@@ -895,17 +895,21 @@ export default function LabSession() {
               role="status"
               aria-live="polite"
             >
-              {reminting || guacChromeRetryRef.current > 0 ? (
+              {reminting || waitingForLabPort || guacChromeRetryRef.current > 0 ? (
                 <div className="mx-auto w-full max-w-md space-y-5 text-center">
                   <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-primary/10">
                     <Loader2 className="h-7 w-7 animate-spin text-primary" />
                   </div>
                   <div className="space-y-1.5">
                     <h2 className="text-lg font-semibold text-foreground">
-                      {reminting ? "Starting your lab machine…" : "Reconnecting securely…"}
+                      {reminting
+                        ? "Starting your lab machine…"
+                        : waitingForLabPort
+                          ? "Almost ready — finishing start-up…"
+                          : "Reconnecting securely…"}
                     </h2>
                     <p className="text-sm text-muted-foreground">
-                      Please wait — your lab is being {reminting ? "started" : "reconnected"}.
+                      Please wait — your lab is being {reminting ? "started" : waitingForLabPort ? "prepared" : "reconnected"}.
                     </p>
                   </div>
                   <Button variant="ghost" size="sm" onClick={() => navigate("/labs")}>Back to Labs</Button>
@@ -1026,10 +1030,10 @@ export default function LabSession() {
                       </div>
                       <div className="space-y-1.5">
                         <h2 className="text-lg font-semibold text-foreground">
-                          {reminting ? "Starting your lab machine…" : guacChromeRetryRef.current > 0 ? "Reconnecting securely…" : "Preparing your lab…"}
+                          {reminting ? "Starting your lab machine…" : waitingForLabPort ? "Almost ready — finishing start-up…" : guacChromeRetryRef.current > 0 ? "Reconnecting securely…" : "Preparing your lab…"}
                         </h2>
                         <p className="text-sm text-muted-foreground">
-                          Please wait — your lab is being {reminting ? "started" : guacChromeRetryRef.current > 0 ? "reconnected" : "provisioned"}.
+                          Please wait — your lab is being {reminting ? "started" : waitingForLabPort ? "prepared" : guacChromeRetryRef.current > 0 ? "reconnected" : "provisioned"}.
                         </p>
                       </div>
                     </div>
