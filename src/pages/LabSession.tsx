@@ -58,7 +58,13 @@ const GUAC_DESKTOP_CONFIRM_TIMEOUT_MS = 20_000;
 /** Gateway says the lab port is not answering yet — calm Hub wait, then retry. */
 const MAX_PORT_WAIT_RETRIES = 6;
 const PORT_WAIT_RETRY_MS = 10_000;
-const GUAC_FAILURE_COPY = /log\s*in\s*failed|reconnecting|unreachable|username|password/i;
+/** Any native Guacamole chrome (login wall, auth failures, reconnect banners) = hard fail. */
+const GUAC_FAILURE_COPY =
+  /log\s*in\s*failed|too\s*many\s*failed\s*authentication|authentication\s*attempts|invalid\s*login|access\s*denied|reconnecting|unreachable|username|password|apache\s*guacamole/i;
+const GUAC_CHROME_SELECTOR =
+  'input[type="password"], input[name="username"], input[name="password"], form.login-form, .login-ui, .login-dialog';
+/** Watchdog interval for Guac chrome appearing AFTER the desktop was confirmed. */
+const GUAC_CHROME_WATCH_MS = 2_000;
 const isMixedContent = (url: string) => {
   try {
     return window.location.protocol === "https:" && new URL(url).protocol === "http:";
@@ -550,7 +556,7 @@ export default function LabSession() {
       try {
         const doc = iframeRef.current?.contentDocument;
         if (doc?.body) {
-          const nativeGuacChrome = doc.querySelector('input[type="password"], input[name="username"], input[name="password"], form.login-form, .login-ui');
+          const nativeGuacChrome = doc.querySelector(GUAC_CHROME_SELECTOR);
           const nativeGuacFailure = GUAC_FAILURE_COPY.test(doc.body.innerText || doc.body.textContent || "");
           if (nativeGuacChrome || nativeGuacFailure) {
             void handleGuacChromeFailure();
@@ -584,6 +590,35 @@ export default function LabSession() {
     };
     void pollDesktop();
   };
+
+  /**
+   * Even after a confirmed desktop, Guacamole can drop back to its login wall or
+   * a "too many failed authentication attempts" / reconnect banner. That is a HARD
+   * FAIL: hide the frame, drop the dead tokenized URL and remint calmly.
+   */
+  useEffect(() => {
+    if (connectionState !== "connected") return;
+    const timer = setInterval(() => {
+      const url = guacamoleUrl;
+      if (!isTokenizedGuacUrl(url) || !/#\/client\//.test(url)) {
+        void handleGuacChromeFailure();
+        return;
+      }
+      try {
+        const doc = iframeRef.current?.contentDocument;
+        if (!doc?.body) return; // cross-origin gateway — nothing observable, stay as-is
+        const chrome = doc.querySelector(GUAC_CHROME_SELECTOR);
+        const failure = GUAC_FAILURE_COPY.test(doc.body.innerText || doc.body.textContent || "");
+        if (chrome || failure) void handleGuacChromeFailure();
+      } catch {
+        // cross-origin read is expected and is not a failure signal
+      }
+    }, GUAC_CHROME_WATCH_MS);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectionState, guacamoleUrl]);
+
+
 
 
   const handleEndSession = async () => {
