@@ -48,6 +48,9 @@ import {
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
 /** Cap learner retries so Guac error pages never spin reconnect forever. */
 const MAX_LEARNER_RECONNECTS = 3;
+const MAX_GUAC_CHROME_RETRIES = 2;
+const GUAC_DESKTOP_SETTLE_MS = 6000;
+const GUAC_FAILURE_COPY = /log\s*in\s*failed|reconnecting|username|password/i;
 const isMixedContent = (url: string) => {
   try {
     return window.location.protocol === "https:" && new URL(url).protocol === "http:";
@@ -114,8 +117,8 @@ export default function LabSession() {
   const [idleWarningMinutes, setIdleWarningMinutes] = useState(0);
   const [reconnectAttempts, setReconnectAttempts] = useState(0);
   const reconnectAttemptsRef = useRef(0);
-  /** One-shot guard: a Guacamole login form is a FAIL, retried with a fresh session once. */
-  const loginWallRetryRef = useRef(false);
+  /** Native Guacamole chrome is a FAIL; retry with a fresh tokenized session at most twice. */
+  const guacChromeRetryRef = useRef(0);
   const iframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const desktopSettleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
@@ -182,6 +185,10 @@ export default function LabSession() {
       takeGuacReady(targetVmId); // consume + discard any stale stash
       setDbSessionId(null);
       setGuacIframeUrl("");
+      setAwaitingDesktop(true);
+      setConnectionState("connecting");
+      setIframeLoadFailed(false);
+      setLastError(null);
       resetIdempotency(`guac-session:${targetVmId}`);
       const data = await fetchTokenizedGuacUrl(targetVmId);
       applyGuacResult(data);
@@ -412,17 +419,19 @@ export default function LabSession() {
     toast({ title: "Clipboard synced", description: "Clipboard content sent to remote session." });
   };
 
-  /** Apache Guacamole login form inside the frame = failure, never "Connected". */
-  const handleGuacLoginWall = () => {
-    setAwaitingDesktop(false);
-    if (!loginWallRetryRef.current && vmId) {
-      loginWallRetryRef.current = true;
+  /** Apache Guacamole login/reconnect chrome stays covered and gets a fresh session. */
+  const handleGuacChromeFailure = () => {
+    setAwaitingDesktop(true);
+    setGuacIframeUrl("");
+    if (guacChromeRetryRef.current < MAX_GUAC_CHROME_RETRIES && vmId) {
+      guacChromeRetryRef.current += 1;
       setIframeLoadFailed(false);
       setConnectionState("connecting");
       setLastError(null);
       void createGuacSession(vmId);
       return;
     }
+    setAwaitingDesktop(false);
     setIframeLoadFailed(true);
     setConnectionState("error");
     setLastError("secure_desktop_login_wall");
@@ -436,7 +445,7 @@ export default function LabSession() {
   const handleIframeLoad = () => {
     if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
     if (!/#\/client\//.test(guacamoleUrl)) {
-      handleGuacLoginWall();
+      handleGuacChromeFailure();
       return;
     }
     try {
@@ -450,24 +459,30 @@ export default function LabSession() {
           setLastError("secure_desktop_blank_frame");
           return;
         }
-        if (doc.querySelector('input[type="password"], form.login-form, .login-ui')) {
-          handleGuacLoginWall();
+        const nativeGuacChrome = doc.querySelector('input[type="password"], input[name="username"], form.login-form, .login-ui');
+        const nativeGuacFailure = GUAC_FAILURE_COPY.test(body.innerText || body.textContent || "");
+        if (nativeGuacChrome || nativeGuacFailure) {
+          handleGuacChromeFailure();
           return;
         }
-        setIframeLoadFailed(false);
-        setConnectionState("connected");
-        setAwaitingDesktop(false);
-        return;
       }
     } catch {
       // Cross-origin Guac document — expected; fall through to the settle path.
     }
+    // onLoad is only an intermediate signal. Keep the opaque Hub cover in place
+    // while the tokenized client settles, then reveal the desktop.
     setIframeLoadFailed(false);
-    setConnectionState("connected");
-    // Calm settle banner; learner can fail-closed if the desktop never appears.
     setAwaitingDesktop(true);
     if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
-    desktopSettleRef.current = setTimeout(() => setAwaitingDesktop(false), 12000);
+    desktopSettleRef.current = setTimeout(() => {
+      if (!isTokenizedGuacUrl(guacamoleUrl) || !/#\/client\//.test(guacamoleUrl)) {
+        handleGuacChromeFailure();
+        return;
+      }
+      setConnectionState("connected");
+      setAwaitingDesktop(false);
+      guacChromeRetryRef.current = 0;
+    }, GUAC_DESKTOP_SETTLE_MS);
   };
 
 
@@ -503,7 +518,7 @@ export default function LabSession() {
       takeGuacReady(vmId);
       resetIdempotency(`guac-session:${vmId}`);
     }
-    loginWallRetryRef.current = false;
+    guacChromeRetryRef.current = 0;
     setDbSessionId(null);
     setGuacIframeUrl("");
     setAwaitingDesktop(false);
@@ -776,13 +791,32 @@ export default function LabSession() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-background px-4"
+              role="status"
+              aria-live="polite"
             >
-              <LearnerProvisioningPanel
-                mode="preparing"
-                startedAt={connectStartedAt}
-                vmId={vmId}
-                onBack={() => navigate("/labs")}
-              />
+              {reminting || guacChromeRetryRef.current > 0 ? (
+                <div className="mx-auto w-full max-w-md space-y-5 text-center">
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-primary/10">
+                    <Loader2 className="h-7 w-7 animate-spin text-primary" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h2 className="text-lg font-semibold text-foreground">
+                      {reminting ? "Starting your lab machine…" : "Reconnecting securely…"}
+                    </h2>
+                    <p className="text-sm text-muted-foreground">
+                      Please wait — your lab is being {reminting ? "started" : "reconnected"}.
+                    </p>
+                  </div>
+                  <Button variant="ghost" size="sm" onClick={() => navigate("/labs")}>Back to Labs</Button>
+                </div>
+              ) : (
+                <LearnerProvisioningPanel
+                  mode="preparing"
+                  startedAt={connectStartedAt}
+                  vmId={vmId}
+                  onBack={() => navigate("/labs")}
+                />
+              )}
               {canDebug && showTechnicalTrace && vmId && (
                 <ProvisioningTimeline vmId={vmId} className="mt-6 w-full max-w-lg text-left" />
               )}
@@ -883,28 +917,30 @@ export default function LabSession() {
                     />
                   </div>
                 )}
-                {awaitingDesktop && !iframeLoadFailed && connectionState === "connected" && (
-                  <div className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-full border border-border bg-card/95 px-4 py-2 text-xs text-muted-foreground shadow-sm backdrop-blur-sm flex items-center gap-3">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-                    <span>Opening your lab desktop…</span>
-                    <button
-                      type="button"
-                      className="font-medium text-primary hover:underline"
-                      onClick={() => {
-                        setAwaitingDesktop(false);
-                        setIframeLoadFailed(true);
-                        setConnectionState("error");
-                        setLastError("secure_desktop_user_reported");
-                      }}
-                    >
-                      Not working?
-                    </button>
+                {(connectionState === "connecting" || awaitingDesktop) && !iframeLoadFailed && (
+                  <div className="absolute inset-0 z-30 flex items-center justify-center bg-background px-6" role="status" aria-live="polite">
+                    <div className="max-w-md text-center space-y-4">
+                      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-primary/30 bg-primary/10">
+                        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                      </div>
+                      <div className="space-y-1.5">
+                        <h2 className="text-lg font-semibold text-foreground">
+                          {reminting ? "Starting your lab machine…" : guacChromeRetryRef.current > 0 ? "Reconnecting securely…" : "Preparing your lab…"}
+                        </h2>
+                        <p className="text-sm text-muted-foreground">
+                          Please wait — your lab is being {reminting ? "started" : guacChromeRetryRef.current > 0 ? "reconnected" : "provisioned"}.
+                        </p>
+                      </div>
+                    </div>
                   </div>
                 )}
                 <iframe
                   ref={iframeRef}
                   src={guacamoleUrl}
-                  className="h-full w-full border-0"
+                  className={cn(
+                    "h-full w-full border-0 transition-opacity duration-200",
+                    connectionState === "connected" && !awaitingDesktop ? "opacity-100" : "pointer-events-none opacity-0"
+                  )}
                   style={{ objectFit: "contain" }}
                   allow="clipboard-read; clipboard-write"
                   title="Lab Session"
