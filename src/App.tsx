@@ -59,6 +59,7 @@ import AdminSkillTrackLeads from "./pages/AdminSkillTrackLeads";
 import AdminAccessGrants from "./pages/AdminAccessGrants";
 import AdminManualLabGrants from "./pages/AdminManualLabGrants";
 import AdminCloudQuotas from "./pages/AdminCloudQuotas";
+import AdminNetworkHealth from "./pages/AdminNetworkHealth";
 import { SkillTrackHandoffCapture } from "./components/SkillTrackHandoffCapture";
 
 
