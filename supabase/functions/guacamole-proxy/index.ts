@@ -359,6 +359,34 @@ Deno.serve(async (req) => {
 
       timeline.attach({ labTemplateId: vm.lab_template_id });
 
+      // ---- Connection health gate (before any Guac mint) -------------------
+      // No iframe_url leaves this function until the lab's own RDP/SSH port
+      // answers. Otherwise learners get a tokenized URL into a dead tunnel.
+      const gateProtocol = labTemplateProtocol(vm);
+      const gatePort = gateProtocol === "ssh" ? 22 : 3389;
+      const health = await probeLabPort(vmHost, gatePort);
+      if (!health.reachable) {
+        await timeline.failure(
+          SOURCE,
+          "guacamole-connect",
+          `Lab ${gateProtocol.toUpperCase()} port is not answering yet`,
+          { host: vmHost, port: gatePort, attempts: health.attempts, error: health.error },
+        );
+        return new Response(
+          JSON.stringify({
+            error: "Your lab machine is still finishing start-up and is not accepting connections yet. Please wait a moment and try again.",
+            code: gateProtocol === "ssh" ? "ssh_unreachable" : "rdp_unreachable",
+            vm_ip: vmHost,
+            port: gatePort,
+            correlation_id: correlationId,
+          }),
+          { status: 503, headers: traceHeaders },
+        );
+      }
+      await timeline.progress?.(SOURCE, "guacamole-connect", "Lab connection port answered", {
+        host: vmHost, port: gatePort, latency_ms: health.latency_ms,
+      });
+
       const vmCloud = await resolveVmCloudProvider(supabase, vm);
       const dataSource = await bindGuacForProvider(vmCloud);
 
