@@ -366,7 +366,7 @@ Deno.serve(async (req) => {
       const gatePort = gateProtocol === "ssh" ? 22 : 3389;
       const health = await probeLabPort(vmHost, gatePort);
       if (!health.reachable) {
-        await timeline.failure(
+        await timeline.failed(
           SOURCE,
           "guacamole-connect",
           `Lab ${gateProtocol.toUpperCase()} port is not answering yet`,
@@ -383,9 +383,12 @@ Deno.serve(async (req) => {
           { status: 503, headers: traceHeaders },
         );
       }
-      await timeline.progress?.(SOURCE, "guacamole-connect", "Lab connection port answered", {
-        host: vmHost, port: gatePort, latency_ms: health.latency_ms,
-      });
+      const healthPayload = {
+        reachable: true as const,
+        host: health.host,
+        port: health.port,
+        latency_ms: health.latency_ms,
+      };
 
       const vmCloud = await resolveVmCloudProvider(supabase, vm);
       const dataSource = await bindGuacForProvider(vmCloud);
@@ -444,6 +447,7 @@ Deno.serve(async (req) => {
             region: vm.region ?? null,
             cloud_provider: cloudProvider,
             reused_existing: true,
+            health: healthPayload,
             correlation_id: correlationId,
           };
           timeline.attach({ sessionId: liveSession.id });
@@ -600,6 +604,7 @@ Deno.serve(async (req) => {
         vm_ip: vmHost,
         region: vm.region ?? null,
         cloud_provider: cloudProvider,
+        health: healthPayload,
         correlation_id: correlationId,
       };
       timeline.attach({ sessionId: session.id });
