@@ -15,6 +15,7 @@ import { toast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { listGrants, revokeGrant, upsertGrant } from "@/lib/manual-grants.functions";
 import { cn } from "@/lib/utils";
+import { formatIstDate, validateGrantWindow } from "@/lib/lab-template-window";
 
 type GrantRow = {
   id: string;
