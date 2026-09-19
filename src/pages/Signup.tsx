@@ -60,7 +60,7 @@ const Signup = () => {
           <CardTitle className="text-2xl font-bold text-foreground">Join SkillHub Labs</CardTitle>
           <CardDescription className="text-muted-foreground">
             {continueAs
-              ? `Continue as ${continueAs} — from SkillTrack`
+              ? `Continue as ${continueAs} — SkillHub Labs`
               : "Sign up to get started with SkillHub Labs"}
           </CardDescription>
         </CardHeader>

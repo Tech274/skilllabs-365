@@ -87,7 +87,7 @@ export const BINDING_WIZARDS: Record<WizardProvider, WizardDefinition> = {
         2,
       ),
     conditions: (b) => [
-      "Principal: the Skilltrack platform AWS account (root principal of the linked resource provider).",
+      "Principal: the SkillHub Labs platform AWS account (root principal of the linked resource provider).",
       "Action: sts:AssumeRole only — no other API is trusted.",
       b.external_id
         ? `Condition sts:ExternalId equals "${b.external_id}" (confused-deputy protection).`

@@ -77,7 +77,7 @@ export default function AdminAccessGrants() {
     { label: "Approved", value: rows.filter((r) => r.approval_status === "approved" && r.active).length },
     { label: "Pending", value: rows.filter((r) => r.approval_status === "pending").length },
     { label: "Denied", value: rows.filter((r) => r.approval_status === "denied").length },
-    { label: "From SkillTrack", value: rows.filter((r) => r.source === "skilltrack").length },
+    { label: "From partner", value: rows.filter((r) => r.source === "skilltrack").length },
   ];
 
   return (
@@ -123,7 +123,7 @@ export default function AdminAccessGrants() {
           <EmptyState
             icon={ShieldCheck}
             title="No access grants yet"
-            description="Learners arriving from SkillTrack are granted access automatically and will appear here."
+            description="Learners arriving through partner links are granted access automatically and will appear here."
           />
         ) : (
           <Card>

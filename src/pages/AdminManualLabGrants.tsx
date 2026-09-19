@@ -261,7 +261,7 @@ export default function AdminManualLabGrants() {
             title={grants.length === 0 ? "No lab grants yet" : "No grants match your filter"}
             description={
               grants.length === 0
-                ? "After SkillTrack payment, Ops grants Hub VM/lab access here by learner email."
+                ? "After payment, Ops grants SkillHub Labs VM/lab access here by learner email."
                 : "Try a different search."
             }
             hint={grants.length === 0 ? 'Click "Grant by email" to unlock a learner.' : undefined}

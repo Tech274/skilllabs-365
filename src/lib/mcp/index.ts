@@ -13,10 +13,10 @@ const projectRef = import.meta.env.VITE_SUPABASE_PROJECT_ID ?? "project-ref-unse
 
 export default defineMcp({
   name: "skilltrack-365-labs",
-  title: "Skilltrack-365 Labs",
+  title: "SkillHub Labs",
   version: "0.1.0",
   instructions:
-    "Tools for Skilltrack-365 Labs, a cloud lab platform running Azure and AWS lab VMs behind a Guacamole gateway. " +
+    "Tools for SkillHub Labs, a cloud lab platform running Azure and AWS lab VMs behind a Guacamole gateway. " +
     "Use `whoami` to identify the signed-in user, `list_lab_templates` to see what can be launched, `list_labs` to see their lab VMs, " +
     "`get_lab_timeline` to diagnose a failed or slow launch, `list_sessions` for remote-desktop session health, " +
     "`get_lab_cost` for per-lab spend, and `stop_lab` to stop or delete a lab the user owns. All tools act as the signed-in user.",

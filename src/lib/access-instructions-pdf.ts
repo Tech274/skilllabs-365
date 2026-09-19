@@ -87,7 +87,7 @@ export async function downloadAccessInstructions(opts: {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `skilltrack-365-access-instructions-${session.id.slice(0, 8)}.pdf`;
+  a.download = `skillhub-labs-access-instructions-${session.id.slice(0, 8)}.pdf`;
   a.click();
   URL.revokeObjectURL(url);
 }

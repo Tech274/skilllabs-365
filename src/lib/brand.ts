@@ -1,5 +1,3 @@
-import brandLogo from "@/assets/skilltrack-logo.png.asset.json";
-
 /**
  * Single source of truth for company branding in the frontend.
  * Anything user-visible — public pages, shared links, PDFs, exports —
@@ -12,12 +10,12 @@ export const BRAND = {
     "Hands-on cloud labs on AWS, Azure and GCP with governed access, live sessions and certification prep.",
   site: "https://skillhub365.co.in",
   supportEmail: "support@skillhub365.co.in",
-  /** App-relative logo URL (CDN-backed). */
-  logoUrl: brandLogo.url as string,
+  /** App-relative product logo URL. */
+  logoUrl: "/icon-512.png",
   /** Always-available local square icon — fallback when the CDN asset can't load. */
   logoFallbackUrl: "/icon-512.png",
   /** Absolute logo URL — use in shared links, emails and printable documents. */
-  logoAbsoluteUrl: `https://skillhub365.co.in${brandLogo.url}`,
+  logoAbsoluteUrl: "https://skillhub365.co.in/icon-512.png",
 } as const;
 
 /** Footer line used on every generated document/export. */

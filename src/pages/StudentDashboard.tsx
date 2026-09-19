@@ -149,7 +149,7 @@ export default function StudentDashboard() {
                   <>
                     <p className="font-medium text-foreground">Labs unlocked</p>
                     <p className="text-muted-foreground text-xs mt-0.5">
-                      SkillTrack handoff{handoff?.cert ? ` · cert ${handoff.cert}` : ""}
+                      SkillHub Labs handoff{handoff?.cert ? ` · cert ${handoff.cert}` : ""}
                       {handoff?.sku ? ` · sku ${handoff.sku}` : ""}. Ops grant is active.
                     </p>
                   </>
