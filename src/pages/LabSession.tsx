@@ -187,6 +187,7 @@ export default function LabSession() {
       if (cancelled || !vm) return;
       const tpl = Array.isArray(vm.lab_templates) ? vm.lab_templates[0] : vm.lab_templates;
       setLabTemplateId(vm.lab_template_id ?? null);
+      setIsPersistentLab(Boolean((tpl as { is_persistent?: boolean } | null)?.is_persistent));
       setSession((prev) => ({
         ...prev,
         labName: (tpl as { name?: string } | null)?.name || prev.labName,
