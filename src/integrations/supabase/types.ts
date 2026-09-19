@@ -1189,6 +1189,7 @@ export type Database = {
           created_by: string | null
           description: string | null
           duration: number
+          end_date: string | null
           file_transfer_enabled: boolean
           gallery_image_id: string | null
           gallery_image_label: string | null
@@ -1202,6 +1203,7 @@ export type Database = {
           provider: Database["public"]["Enums"]["cloud_provider"]
           provider_account_id: string | null
           region: string
+          start_date: string | null
           status: string
           updated_at: string
           vm_size: string
@@ -1212,6 +1214,7 @@ export type Database = {
           created_by?: string | null
           description?: string | null
           duration?: number
+          end_date?: string | null
           file_transfer_enabled?: boolean
           gallery_image_id?: string | null
           gallery_image_label?: string | null
@@ -1225,6 +1228,7 @@ export type Database = {
           provider?: Database["public"]["Enums"]["cloud_provider"]
           provider_account_id?: string | null
           region?: string
+          start_date?: string | null
           status?: string
           updated_at?: string
           vm_size?: string
@@ -1235,6 +1239,7 @@ export type Database = {
           created_by?: string | null
           description?: string | null
           duration?: number
+          end_date?: string | null
           file_transfer_enabled?: boolean
           gallery_image_id?: string | null
           gallery_image_label?: string | null
@@ -1248,6 +1253,7 @@ export type Database = {
           provider?: Database["public"]["Enums"]["cloud_provider"]
           provider_account_id?: string | null
           region?: string
+          start_date?: string | null
           status?: string
           updated_at?: string
           vm_size?: string
