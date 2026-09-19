@@ -114,6 +114,8 @@ export default function LabSession() {
   const [idleWarningMinutes, setIdleWarningMinutes] = useState(0);
   const [reconnectAttempts, setReconnectAttempts] = useState(0);
   const reconnectAttemptsRef = useRef(0);
+  /** One-shot guard: a Guacamole login form is a FAIL, retried with a fresh session once. */
+  const loginWallRetryRef = useRef(false);
   const iframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const desktopSettleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
@@ -169,13 +171,18 @@ export default function LabSession() {
     }, 20000);
   }, []);
 
+  /**
+   * Always mint a FRESH tokenized session. After Leave, any stashed URL or old
+   * session_id points at a torn-down Guacamole connection, which lands the
+   * learner on the Apache Guacamole username/password wall. So: drop the stash,
+   * reset the idempotency key, and create-session with vm_id every time.
+   */
   const createGuacSession = useCallback(async (targetVmId: string) => {
     try {
-      const stashed = takeGuacReady(targetVmId);
-      if (stashed) {
-        applyGuacResult(stashed);
-        return;
-      }
+      takeGuacReady(targetVmId); // consume + discard any stale stash
+      setDbSessionId(null);
+      setGuacIframeUrl("");
+      resetIdempotency(`guac-session:${targetVmId}`);
       const data = await fetchTokenizedGuacUrl(targetVmId);
       applyGuacResult(data);
     } catch (err) {
@@ -405,6 +412,65 @@ export default function LabSession() {
     toast({ title: "Clipboard synced", description: "Clipboard content sent to remote session." });
   };
 
+  /** Apache Guacamole login form inside the frame = failure, never "Connected". */
+  const handleGuacLoginWall = () => {
+    setAwaitingDesktop(false);
+    if (!loginWallRetryRef.current && vmId) {
+      loginWallRetryRef.current = true;
+      setIframeLoadFailed(false);
+      setConnectionState("connecting");
+      setLastError(null);
+      void createGuacSession(vmId);
+      return;
+    }
+    setIframeLoadFailed(true);
+    setConnectionState("error");
+    setLastError("secure_desktop_login_wall");
+  };
+
+  /**
+   * onLoad alone is NOT proof of a desktop: Guac error pages and the native
+   * login wall fire it too. We only settle to "connected" when the frame is a
+   * real Guac client deep link and shows no login form.
+   */
+  const handleIframeLoad = () => {
+    if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
+    if (!/#\/client\//.test(guacamoleUrl)) {
+      handleGuacLoginWall();
+      return;
+    }
+    try {
+      const doc = iframeRef.current?.contentDocument;
+      if (doc) {
+        const body = doc.body;
+        if (!body || body.innerHTML === "" || body.childElementCount === 0) {
+          setIframeLoadFailed(true);
+          setAwaitingDesktop(false);
+          setConnectionState("error");
+          setLastError("secure_desktop_blank_frame");
+          return;
+        }
+        if (doc.querySelector('input[type="password"], form.login-form, .login-ui')) {
+          handleGuacLoginWall();
+          return;
+        }
+        setIframeLoadFailed(false);
+        setConnectionState("connected");
+        setAwaitingDesktop(false);
+        return;
+      }
+    } catch {
+      // Cross-origin Guac document — expected; fall through to the settle path.
+    }
+    setIframeLoadFailed(false);
+    setConnectionState("connected");
+    // Calm settle banner; learner can fail-closed if the desktop never appears.
+    setAwaitingDesktop(true);
+    if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
+    desktopSettleRef.current = setTimeout(() => setAwaitingDesktop(false), 12000);
+  };
+
+
   const handleEndSession = async () => {
     // Persistence MUST be known before Leave acts. If facts have not landed yet,
     // resolve them now — we must never manual-stop a persistent allocation.
@@ -429,6 +495,19 @@ export default function LabSession() {
         console.error("Failed to end session cleanly:", err);
       }
     }
+
+    // Leaving must leave NOTHING behind that a return could reuse: the stashed
+    // ready-URL, the old session id, the old iframe URL and the idempotency key
+    // all die here. Next Connect mints a brand new tokenized session.
+    if (vmId) {
+      takeGuacReady(vmId);
+      resetIdempotency(`guac-session:${vmId}`);
+    }
+    loginWallRetryRef.current = false;
+    setDbSessionId(null);
+    setGuacIframeUrl("");
+    setAwaitingDesktop(false);
+
 
     // Persistent labs: leaving is a DISCONNECT only. The allocation stays so the
     // learner can start/return inside the window and get the same machine back.
@@ -829,32 +908,7 @@ export default function LabSession() {
                   style={{ objectFit: "contain" }}
                   allow="clipboard-read; clipboard-write"
                   title="Lab Session"
-                  onLoad={() => {
-                    if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
-                    // Cross-origin Guac pages (including error/reconnect UI) always throw here.
-                    // Treat onLoad as "shell ready" only — NOT proof SSH/RDP succeeded.
-                    try {
-                      const doc = iframeRef.current?.contentDocument;
-                      if (doc && (doc.body?.innerHTML === "" || doc.body?.childElementCount === 0)) {
-                        setIframeLoadFailed(true);
-                        setAwaitingDesktop(false);
-                        setConnectionState("error");
-                        setLastError("secure_desktop_blank_frame");
-                        return;
-                      }
-                      // Same-origin empty check passed — rare for Guac
-                      setIframeLoadFailed(false);
-                      setConnectionState("connected");
-                      setAwaitingDesktop(false);
-                    } catch {
-                      setIframeLoadFailed(false);
-                      setConnectionState("connected");
-                      // Keep a calm settle banner; learner can fail-closed if desktop never appears.
-                      setAwaitingDesktop(true);
-                      if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
-                      desktopSettleRef.current = setTimeout(() => setAwaitingDesktop(false), 12000);
-                    }
-                  }}
+                  onLoad={handleIframeLoad}
                   onError={() => {
                     setIframeLoadFailed(true);
                     setAwaitingDesktop(false);
