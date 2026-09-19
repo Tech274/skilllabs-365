@@ -75,6 +75,8 @@ export default function LabSession() {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const { isAdmin, isSuperAdmin, user } = useAuth();
   const [labTemplateId, setLabTemplateId] = useState<string | null>(null);
+  /** Persistent labs keep their allocation: leaving disconnects, it never deallocates. */
+  const [isPersistentLab, setIsPersistentLab] = useState(false);
   const canDebug = isAdmin || isSuperAdmin;
 
   const [connectionState, setConnectionState] = useState<ConnectionState>("connecting");
@@ -181,12 +183,13 @@ export default function LabSession() {
     (async () => {
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("region, private_ip, vm_size, lab_template_id, lab_templates(name, protocol, duration)")
+        .select("region, private_ip, vm_size, lab_template_id, lab_templates(name, protocol, duration, is_persistent)")
         .eq("id", vmId)
         .maybeSingle();
       if (cancelled || !vm) return;
       const tpl = Array.isArray(vm.lab_templates) ? vm.lab_templates[0] : vm.lab_templates;
       setLabTemplateId(vm.lab_template_id ?? null);
+      setIsPersistentLab(Boolean((tpl as { is_persistent?: boolean } | null)?.is_persistent));
       setSession((prev) => ({
         ...prev,
         labName: (tpl as { name?: string } | null)?.name || prev.labName,
@@ -370,7 +373,19 @@ export default function LabSession() {
       }
     }
 
-    // Trigger VM cleanup/deallocation
+    // Persistent labs: leaving is a DISCONNECT only. The allocation stays so the
+    // learner can start/return inside the window and get the same machine back.
+    // Only soft-expiry (end_date EOD IST) or exhausted minutes deallocate + notify.
+    if (isPersistentLab) {
+      toast({
+        title: "Left the lab",
+        description: "Your lab machine is kept for you — reopen it any time inside your lab window.",
+      });
+      navigate("/labs");
+      return;
+    }
+
+    // Trigger VM cleanup/deallocation (non-persistent labs only)
     if (vmId) {
       try {
         await supabase.functions.invoke("cleanup-idle-labs", {
@@ -380,7 +395,7 @@ export default function LabSession() {
         console.error("Failed to trigger VM cleanup:", err);
       }
     }
-    toast({ title: "Session ended", description: "Your lab session has been terminated and VM is being deallocated.", variant: "destructive" });
+    toast({ title: "Session ended", description: "Your lab session has ended and the machine is being deallocated (not deleted).", variant: "destructive" });
     navigate("/labs");
   };
 
@@ -578,11 +593,18 @@ export default function LabSession() {
               <div className="w-px h-4 bg-border mx-1" />
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive" onClick={handleEndSession}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={isPersistentLab ? "h-8 w-8" : "h-8 w-8 text-destructive hover:text-destructive"}
+                    onClick={handleEndSession}
+                  >
                     <Power className="h-3.5 w-3.5" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>End Session</TooltipContent>
+                <TooltipContent>
+                  {isPersistentLab ? "Leave lab (machine stays allocated)" : "End Session"}
+                </TooltipContent>
               </Tooltip>
             </div>
           </motion.div>
