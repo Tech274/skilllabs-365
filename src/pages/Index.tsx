@@ -266,6 +266,9 @@ const Index = () => {
           )}
         </AnimatePresence>
 
+        {/* Network Health — live probes of the Guacamole gateways and the Hub */}
+        <NetworkHealthPanel />
+
         {/* Metrics */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
           <MetricCard title="Active VMs" value={totalRunning + totalIdle} icon={Server} variant="primary" to="/vms?status=active" />
