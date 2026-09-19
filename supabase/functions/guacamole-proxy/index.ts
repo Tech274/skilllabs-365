@@ -288,40 +288,88 @@ Deno.serve(async (req) => {
       return await getDataSource(guacBaseUrl, adminToken);
     };
 
+    /**
+     * connection-health — the ONLY readiness signal the SPA is allowed to trust.
+     *
+     * Ready is proven by Guacamole itself reporting an ACTIVE tunnel for this
+     * session's connection (activeConnections). Edge TCP to :3389 is never used
+     * here: the gateway security group makes that probe false-fail.
+     *
+     * Body: { action, session_id? , vm_id? } — session_id preferred; vm_id falls
+     * back to this user's most recent active session for that lab.
+     */
     if (action === "connection-health") {
-      const { session_id } = body;
-      if (!session_id) throw new Error("session_id is required");
+      const { session_id, vm_id: healthVmId } = body;
+      if (!session_id && !healthVmId) throw new Error("session_id or vm_id is required");
 
-      const { data: sess } = await supabase
+      const healthReply = (payload: Record<string, unknown>) =>
+        new Response(JSON.stringify(payload), { status: 200, headers: traceHeaders });
+
+      let sessQuery = supabase
         .from("sessions")
-        .select("user_id, status, guac_connection_id, vm_id")
-        .eq("id", session_id)
-        .maybeSingle();
-      if (!sess) throw new Error("Session not found");
+        .select("id, user_id, status, guac_connection_id, vm_id")
+        .order("created_at", { ascending: false })
+        .limit(1);
+      sessQuery = session_id
+        ? sessQuery.eq("id", session_id)
+        : sessQuery.eq("vm_id", healthVmId).eq("user_id", user.id).eq("status", "active");
+      const { data: sessRows } = await sessQuery;
+      const sess = sessRows?.[0];
+      if (!sess) {
+        return healthReply({ ready: false, reason: "No lab session found", probe: "guac_missing" });
+      }
       if (sess.user_id !== user.id && !(await isAdmin())) {
         return new Response(JSON.stringify({ error: "Forbidden" }), {
           status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
       if (sess.status !== "active" || !sess.guac_connection_id || !sess.vm_id) {
-        return new Response(JSON.stringify({ ready: false }), {
-          status: 200, headers: traceHeaders,
+        return healthReply({
+          ready: false,
+          reason: "Session is not active on the gateway",
+          probe: "guac_missing",
+          guac_connection_id: sess.guac_connection_id ?? undefined,
         });
       }
 
       const { data: healthVm } = await supabase
         .from("virtual_machines")
-        .select("provider_account_id, lab_templates(provider)")
+        .select("public_ip, private_ip, provider_account_id, lab_templates(provider)")
         .eq("id", sess.vm_id)
         .maybeSingle();
-      if (!healthVm) throw new Error("VM not found");
-      const healthProvider = await resolveVmCloudProvider(supabase, healthVm);
-      const dataSource = await bindGuacForProvider(healthProvider);
-      const activeRes = await fetch(`${guacBaseUrl}/api/session/data/${dataSource}/activeConnections?token=${adminToken}`);
+      if (!healthVm) {
+        return healthReply({ ready: false, reason: "Lab machine record missing", probe: "unknown" });
+      }
+      const healthVmIp = healthVm.public_ip || healthVm.private_ip || undefined;
+
+      let dataSource: string;
+      try {
+        const healthProvider = await resolveVmCloudProvider(supabase, healthVm);
+        dataSource = await bindGuacForProvider(healthProvider);
+      } catch (_bindErr) {
+        // Gateway admin auth failed — never report a desktop we cannot see.
+        return healthReply({
+          ready: false,
+          reason: "Gateway authentication failed",
+          probe: "auth_fail",
+          vm_ip: healthVmIp,
+          guac_connection_id: sess.guac_connection_id,
+        });
+      }
+
+      const activeRes = await fetch(
+        `${guacBaseUrl}/api/session/data/${dataSource}/activeConnections?token=${adminToken}`,
+      );
       if (!activeRes.ok) {
         await activeRes.text();
-        return new Response(JSON.stringify({ ready: false }), {
-          status: 200, headers: traceHeaders,
+        return healthReply({
+          ready: false,
+          reason: activeRes.status === 401 || activeRes.status === 403
+            ? "Gateway rejected the health check"
+            : "Gateway did not report active connections",
+          probe: activeRes.status === 401 || activeRes.status === 403 ? "auth_fail" : "unknown",
+          vm_ip: healthVmIp,
+          guac_connection_id: sess.guac_connection_id,
         });
       }
       const active = await activeRes.json();
@@ -329,8 +377,12 @@ Deno.serve(async (req) => {
         if (!entry || typeof entry !== "object") return false;
         return String((entry as { connectionIdentifier?: string }).connectionIdentifier ?? "") === String(sess.guac_connection_id);
       });
-      return new Response(JSON.stringify({ ready }), {
-        status: 200, headers: traceHeaders,
+      return healthReply({
+        ready,
+        reason: ready ? undefined : "Remote desktop tunnel is not up yet",
+        probe: ready ? "guac_active" : "guac_missing",
+        vm_ip: healthVmIp,
+        guac_connection_id: sess.guac_connection_id,
       });
     }
 
