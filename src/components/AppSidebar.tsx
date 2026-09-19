@@ -52,6 +52,7 @@ const auditItems = [
 ];
 
 const advancedItems = [
+  { title: "Network Health", url: "/admin/network-health", icon: Activity },
   { title: "AI Status", url: "/admin/ai-status", icon: Sparkles },
   { title: "Handoff leads", url: "/admin/skilltrack-leads", icon: Users },
 ];
