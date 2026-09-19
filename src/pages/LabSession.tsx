@@ -77,6 +77,10 @@ export default function LabSession() {
   const [labTemplateId, setLabTemplateId] = useState<string | null>(null);
   /** Persistent labs keep their allocation: leaving disconnects, it never deallocates. */
   const [isPersistentLab, setIsPersistentLab] = useState(false);
+  /** VM facts (persistence + power state) must be loaded before Leave/Connect act. */
+  const [vmFactsLoaded, setVmFactsLoaded] = useState(false);
+  const [vmStatus, setVmStatus] = useState<string | null>(null);
+  const [reminting, setReminting] = useState(false);
   const canDebug = isAdmin || isSuperAdmin;
 
   const [connectionState, setConnectionState] = useState<ConnectionState>("connecting");
@@ -183,13 +187,16 @@ export default function LabSession() {
     (async () => {
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("region, private_ip, vm_size, lab_template_id, lab_templates(name, protocol, duration, is_persistent)")
+        .select("status, region, private_ip, vm_size, lab_template_id, lab_templates(name, protocol, duration, is_persistent)")
         .eq("id", vmId)
         .maybeSingle();
       if (cancelled || !vm) return;
       const tpl = Array.isArray(vm.lab_templates) ? vm.lab_templates[0] : vm.lab_templates;
       setLabTemplateId(vm.lab_template_id ?? null);
       setIsPersistentLab(Boolean((tpl as { is_persistent?: boolean } | null)?.is_persistent));
+      // Persistence + power state must be known BEFORE Leave or Connect run.
+      setVmStatus(String((vm as { status?: string }).status ?? "").toLowerCase());
+      setVmFactsLoaded(true);
       setSession((prev) => ({
         ...prev,
         labName: (tpl as { name?: string } | null)?.name || prev.labName,
