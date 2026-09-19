@@ -20,7 +20,54 @@ function labTemplateProtocol(vm: any): "ssh" | "rdp" {
   return String(tpl?.protocol ?? "").toUpperCase() === "SSH" ? "ssh" : "rdp";
 }
 
+/**
+ * Connection health gate. A minted Guacamole token is worthless while the lab's
+ * RDP/SSH port is still closed — the learner just sees Guac "unreachable /
+ * Reconnecting". So we TCP-probe the lab before minting anything.
+ */
+export interface LabPortHealth {
+  reachable: boolean;
+  host: string;
+  port: number;
+  latency_ms: number | null;
+  attempts: number;
+  error?: string;
+}
 
+async function tcpReachable(host: string, port: number, timeoutMs = 4000): Promise<{ ok: boolean; latency: number; error?: string }> {
+  const started = Date.now();
+  try {
+    const conn = await Promise.race([
+      Deno.connect({ hostname: host, port, transport: "tcp" }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`No answer within ${timeoutMs}ms`)), timeoutMs)
+      ),
+    ]);
+    try { conn.close(); } catch { /* already closed */ }
+    return { ok: true, latency: Date.now() - started };
+  } catch (e) {
+    return { ok: false, latency: Date.now() - started, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Probe the lab port with short backoff (default 5 attempts across ~15-20s). */
+export async function probeLabPort(
+  host: string,
+  port: number,
+  opts: { attempts?: number; timeoutMs?: number; gapMs?: number } = {},
+): Promise<LabPortHealth> {
+  const attempts = opts.attempts ?? 5;
+  const gapMs = opts.gapMs ?? 2500;
+  let last: { ok: boolean; latency: number; error?: string } = { ok: false, latency: 0, error: "not probed" };
+  for (let i = 1; i <= attempts; i++) {
+    last = await tcpReachable(host, port, opts.timeoutMs ?? 4000);
+    if (last.ok) {
+      return { reachable: true, host, port, latency_ms: last.latency, attempts: i };
+    }
+    if (i < attempts) await new Promise((r) => setTimeout(r, gapMs));
+  }
+  return { reachable: false, host, port, latency_ms: null, attempts, error: last.error };
+}
 
 interface GuacConnection {
   name: string;
@@ -312,6 +359,37 @@ Deno.serve(async (req) => {
 
       timeline.attach({ labTemplateId: vm.lab_template_id });
 
+      // ---- Connection health gate (before any Guac mint) -------------------
+      // No iframe_url leaves this function until the lab's own RDP/SSH port
+      // answers. Otherwise learners get a tokenized URL into a dead tunnel.
+      const gateProtocol = labTemplateProtocol(vm);
+      const gatePort = gateProtocol === "ssh" ? 22 : 3389;
+      const health = await probeLabPort(vmHost, gatePort);
+      if (!health.reachable) {
+        await timeline.failed(
+          SOURCE,
+          "guacamole-connect",
+          `Lab ${gateProtocol.toUpperCase()} port is not answering yet`,
+          { host: vmHost, port: gatePort, attempts: health.attempts, error: health.error },
+        );
+        return new Response(
+          JSON.stringify({
+            error: "Your lab machine is still finishing start-up and is not accepting connections yet. Please wait a moment and try again.",
+            code: gateProtocol === "ssh" ? "ssh_unreachable" : "rdp_unreachable",
+            vm_ip: vmHost,
+            port: gatePort,
+            correlation_id: correlationId,
+          }),
+          { status: 503, headers: traceHeaders },
+        );
+      }
+      const healthPayload = {
+        reachable: true as const,
+        host: health.host,
+        port: health.port,
+        latency_ms: health.latency_ms,
+      };
+
       const vmCloud = await resolveVmCloudProvider(supabase, vm);
       const dataSource = await bindGuacForProvider(vmCloud);
 
@@ -369,6 +447,7 @@ Deno.serve(async (req) => {
             region: vm.region ?? null,
             cloud_provider: cloudProvider,
             reused_existing: true,
+            health: healthPayload,
             correlation_id: correlationId,
           };
           timeline.attach({ sessionId: liveSession.id });
@@ -525,6 +604,7 @@ Deno.serve(async (req) => {
         vm_ip: vmHost,
         region: vm.region ?? null,
         cloud_provider: cloudProvider,
+        health: healthPayload,
         correlation_id: correlationId,
       };
       timeline.attach({ sessionId: session.id });
