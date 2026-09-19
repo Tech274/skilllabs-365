@@ -28,6 +28,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  needsRemint,
+  remintAndWaitRunning,
+  REMINT_CALM_COPY,
+  REMINT_FAIL_CODE,
+} from "@/lib/lab-remint";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 import { LearnerProvisioningPanel } from "@/components/LearnerProvisioningPanel";
@@ -77,6 +83,10 @@ export default function LabSession() {
   const [labTemplateId, setLabTemplateId] = useState<string | null>(null);
   /** Persistent labs keep their allocation: leaving disconnects, it never deallocates. */
   const [isPersistentLab, setIsPersistentLab] = useState(false);
+  /** VM facts (persistence + power state) must be loaded before Leave/Connect act. */
+  const [vmFactsLoaded, setVmFactsLoaded] = useState(false);
+  const [vmStatus, setVmStatus] = useState<string | null>(null);
+  const [reminting, setReminting] = useState(false);
   const canDebug = isAdmin || isSuperAdmin;
 
   const [connectionState, setConnectionState] = useState<ConnectionState>("connecting");
@@ -183,13 +193,16 @@ export default function LabSession() {
     (async () => {
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("region, private_ip, vm_size, lab_template_id, lab_templates(name, protocol, duration, is_persistent)")
+        .select("status, region, private_ip, vm_size, lab_template_id, lab_templates(name, protocol, duration, is_persistent)")
         .eq("id", vmId)
         .maybeSingle();
       if (cancelled || !vm) return;
       const tpl = Array.isArray(vm.lab_templates) ? vm.lab_templates[0] : vm.lab_templates;
       setLabTemplateId(vm.lab_template_id ?? null);
       setIsPersistentLab(Boolean((tpl as { is_persistent?: boolean } | null)?.is_persistent));
+      // Persistence + power state must be known BEFORE Leave or Connect run.
+      setVmStatus(String((vm as { status?: string }).status ?? "").toLowerCase());
+      setVmFactsLoaded(true);
       setSession((prev) => ({
         ...prev,
         labName: (tpl as { name?: string } | null)?.name || prev.labName,
@@ -234,15 +247,45 @@ export default function LabSession() {
     };
   }, [keyboardHelper, isWindowsRdp, connectionState, guacamoleUrl]);
 
-  // Init: require vm_id + tokenized Guac; stay on calm panel until ready (no demo fake-connect)
+  // Init: remint first when the allocation is powered off, then require tokenized Guac.
+  // Never open Guacamole (or claim Connected) while deallocated/stopped/starting.
   useEffect(() => {
-    if (vmId) {
-      createGuacSession(vmId);
+    if (!vmId) {
+      setLastError("This lab session is missing a VM. Go back to Labs and launch again.");
+      setConnectionState("error");
       return;
     }
-    setLastError("This lab session is missing a VM. Go back to Labs and launch again.");
-    setConnectionState("error");
-  }, [vmId, createGuacSession]);
+    if (!vmFactsLoaded) return;
+    let cancelled = false;
+    (async () => {
+      if (needsRemint(vmStatus)) {
+        setReminting(true);
+        setConnectionState("connecting");
+        try {
+          await remintAndWaitRunning({
+            vmId,
+            labTemplateId,
+            alreadyStarting: vmStatus === "starting",
+          });
+        } catch (err) {
+          console.error("[remint] failed:", err);
+          if (cancelled) return;
+          setReminting(false);
+          setLastError(REMINT_FAIL_CODE);
+          setConnectionState("error");
+          toast({ title: "Lab is still waking up", description: REMINT_CALM_COPY });
+          return;
+        }
+        if (cancelled) return;
+        setReminting(false);
+        setVmStatus("running");
+      }
+      if (!cancelled) await createGuacSession(vmId);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [vmId, vmFactsLoaded, vmStatus, labTemplateId, createGuacSession]);
 
   // Idle activity tracking: detect mouse/keyboard near iframe and update last_activity_at
   useEffect(() => {
@@ -363,6 +406,20 @@ export default function LabSession() {
   };
 
   const handleEndSession = async () => {
+    // Persistence MUST be known before Leave acts. If facts have not landed yet,
+    // resolve them now — we must never manual-stop a persistent allocation.
+    let persistent = isPersistentLab;
+    if (!vmFactsLoaded && vmId) {
+      const { data: vm } = await supabase
+        .from("virtual_machines")
+        .select("lab_templates(is_persistent)")
+        .eq("id", vmId)
+        .maybeSingle();
+      const tpl = Array.isArray(vm?.lab_templates) ? vm?.lab_templates[0] : vm?.lab_templates;
+      persistent = Boolean((tpl as { is_persistent?: boolean } | null)?.is_persistent);
+      setIsPersistentLab(persistent);
+    }
+
     if (dbSessionId) {
       try {
         await supabase.functions.invoke("guacamole-proxy", {
@@ -376,7 +433,7 @@ export default function LabSession() {
     // Persistent labs: leaving is a DISCONNECT only. The allocation stays so the
     // learner can start/return inside the window and get the same machine back.
     // Only soft-expiry (end_date EOD IST) or exhausted minutes deallocate + notify.
-    if (isPersistentLab) {
+    if (persistent) {
       toast({
         title: "Left the lab",
         description: "Your lab machine is kept for you — reopen it any time inside your lab window.",
@@ -407,7 +464,7 @@ export default function LabSession() {
   };
 
   const connectionLabel: Record<ConnectionState, string> = {
-    connecting: "Getting ready…",
+    connecting: reminting ? "Starting your lab machine…" : "Getting ready…",
     connected: "Connected",
     disconnected: "Disconnected",
     error: "Needs attention",
