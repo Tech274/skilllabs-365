@@ -169,13 +169,18 @@ export default function LabSession() {
     }, 20000);
   }, []);
 
+  /**
+   * Always mint a FRESH tokenized session. After Leave, any stashed URL or old
+   * session_id points at a torn-down Guacamole connection, which lands the
+   * learner on the Apache Guacamole username/password wall. So: drop the stash,
+   * reset the idempotency key, and create-session with vm_id every time.
+   */
   const createGuacSession = useCallback(async (targetVmId: string) => {
     try {
-      const stashed = takeGuacReady(targetVmId);
-      if (stashed) {
-        applyGuacResult(stashed);
-        return;
-      }
+      takeGuacReady(targetVmId); // consume + discard any stale stash
+      setDbSessionId(null);
+      setGuacIframeUrl("");
+      resetIdempotency(`guac-session:${targetVmId}`);
       const data = await fetchTokenizedGuacUrl(targetVmId);
       applyGuacResult(data);
     } catch (err) {
