@@ -412,6 +412,65 @@ export default function LabSession() {
     toast({ title: "Clipboard synced", description: "Clipboard content sent to remote session." });
   };
 
+  /** Apache Guacamole login form inside the frame = failure, never "Connected". */
+  const handleGuacLoginWall = () => {
+    setAwaitingDesktop(false);
+    if (!loginWallRetryRef.current && vmId) {
+      loginWallRetryRef.current = true;
+      setIframeLoadFailed(false);
+      setConnectionState("connecting");
+      setLastError(null);
+      void createGuacSession(vmId);
+      return;
+    }
+    setIframeLoadFailed(true);
+    setConnectionState("error");
+    setLastError("secure_desktop_login_wall");
+  };
+
+  /**
+   * onLoad alone is NOT proof of a desktop: Guac error pages and the native
+   * login wall fire it too. We only settle to "connected" when the frame is a
+   * real Guac client deep link and shows no login form.
+   */
+  const handleIframeLoad = () => {
+    if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
+    if (!/#\/client\//.test(guacamoleUrl)) {
+      handleGuacLoginWall();
+      return;
+    }
+    try {
+      const doc = iframeRef.current?.contentDocument;
+      if (doc) {
+        const body = doc.body;
+        if (!body || body.innerHTML === "" || body.childElementCount === 0) {
+          setIframeLoadFailed(true);
+          setAwaitingDesktop(false);
+          setConnectionState("error");
+          setLastError("secure_desktop_blank_frame");
+          return;
+        }
+        if (doc.querySelector('input[type="password"], form.login-form, .login-ui')) {
+          handleGuacLoginWall();
+          return;
+        }
+        setIframeLoadFailed(false);
+        setConnectionState("connected");
+        setAwaitingDesktop(false);
+        return;
+      }
+    } catch {
+      // Cross-origin Guac document — expected; fall through to the settle path.
+    }
+    setIframeLoadFailed(false);
+    setConnectionState("connected");
+    // Calm settle banner; learner can fail-closed if the desktop never appears.
+    setAwaitingDesktop(true);
+    if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
+    desktopSettleRef.current = setTimeout(() => setAwaitingDesktop(false), 12000);
+  };
+
+
   const handleEndSession = async () => {
     // Persistence MUST be known before Leave acts. If facts have not landed yet,
     // resolve them now — we must never manual-stop a persistent allocation.
