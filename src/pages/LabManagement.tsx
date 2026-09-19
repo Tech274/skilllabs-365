@@ -19,6 +19,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { readFunctionError } from "@/lib/function-error";
 import type { Tables, TablesInsert } from "@/integrations/supabase/types";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
+import {
+  endDateFromDuration,
+  istDateToEndIso,
+  istDateToStartIso,
+  toIstDateInput,
+  validateTemplateWindow,
+} from "@/lib/lab-template-window";
 
 type LabTemplate = Tables<"lab_templates">;
 
@@ -36,11 +43,15 @@ interface LabForm {
   region: string;
   status: string;
   provider_account_id: string;
+  /** Persistent labs only — Asia/Kolkata calendar dates (YYYY-MM-DD). */
+  start_date: string;
+  end_date: string;
 }
 
 const emptyForm: LabForm = {
   name: '', description: '', protocol: 'RDP', vm_size: 'Standard_B2s', os_image: 'Windows Server 2022',
   duration: 120, idle_timeout: 20, is_persistent: false, clipboard_enabled: true, file_transfer_enabled: false, region: 'All Regions', status: 'draft', provider_account_id: '',
+  start_date: '', end_date: '',
 };
 
 const statusStyle: Record<string, string> = {
@@ -72,6 +83,12 @@ export default function LabManagement() {
   const [editingLab, setEditingLab] = useState<LabTemplate | null>(null);
   const [form, setForm] = useState<LabForm>(emptyForm);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
+  const [durationDays, setDurationDays] = useState("");
+  const windowError = validateTemplateWindow({
+    isPersistent: form.is_persistent,
+    startDate: form.start_date,
+    endDate: form.end_date,
+  });
 
   // Assignment state
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
@@ -109,7 +126,7 @@ export default function LabManagement() {
 
   useEffect(() => { fetchLabs(); fetchProviderAccounts(); }, []);
 
-  const openCreate = () => { setEditingLab(null); setForm(emptyForm); setDialogOpen(true); };
+  const openCreate = () => { setEditingLab(null); setForm(emptyForm); setDurationDays(""); setDialogOpen(true); };
 
   const openEdit = (lab: LabTemplate) => {
     setEditingLab(lab);
@@ -119,12 +136,19 @@ export default function LabManagement() {
       idle_timeout: lab.idle_timeout, is_persistent: lab.is_persistent, clipboard_enabled: lab.clipboard_enabled,
       file_transfer_enabled: lab.file_transfer_enabled, region: lab.region, status: lab.status,
       provider_account_id: lab.provider_account_id ?? '',
+      start_date: toIstDateInput((lab as LabTemplate & { start_date?: string | null }).start_date),
+      end_date: toIstDateInput((lab as LabTemplate & { end_date?: string | null }).end_date),
     });
+    setDurationDays("");
     setDialogOpen(true);
   };
 
   const handleSave = async () => {
     if (!form.name.trim()) return;
+    if (windowError) {
+      toast({ title: "Lab window invalid", description: windowError, variant: "destructive" });
+      return;
+    }
     if (!form.provider_account_id) {
       toast({
         title: "Resource provider required",
@@ -138,7 +162,14 @@ export default function LabManagement() {
       toast({ title: "Supported provider required", description: "Choose an active AWS or Azure account.", variant: "destructive" });
       return;
     }
-    const payload = { ...form, provider: selectedProvider as "aws" | "azure" };
+    const { start_date, end_date, ...formFields } = form;
+    const payload = {
+      ...formFields,
+      provider: selectedProvider as "aws" | "azure",
+      // Persistent labs carry an IST window; non-persistent keep total minutes only.
+      start_date: form.is_persistent ? istDateToStartIso(start_date) : null,
+      end_date: form.is_persistent ? istDateToEndIso(end_date) : null,
+    };
     if (editingLab) {
       const { error } = await supabase.from("lab_templates").update(payload).eq("id", editingLab.id);
       if (error) { toast({ title: "Error", description: error.message, variant: "destructive" }); return; }
@@ -390,11 +421,61 @@ export default function LabManagement() {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-2">
-                  <Label>Total minutes</Label>
-                  <Input type="number" value={form.duration} onChange={e => setForm({ ...form, duration: Number(e.target.value) })} disabled={form.is_persistent} />
-                </div>
+                {!form.is_persistent && (
+                  <div className="space-y-2">
+                    <Label>Total minutes</Label>
+                    <Input type="number" value={form.duration} onChange={e => setForm({ ...form, duration: Number(e.target.value) })} />
+                  </div>
+                )}
               </div>
+              {form.is_persistent && (
+                <div className="space-y-3 rounded-lg border border-border p-3">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label>Start date (IST)</Label>
+                      <Input
+                        type="date"
+                        value={form.start_date}
+                        onChange={e => setForm({ ...form, start_date: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>End date (IST)</Label>
+                      <Input
+                        type="date"
+                        value={form.end_date}
+                        min={form.start_date || undefined}
+                        onChange={e => setForm({ ...form, end_date: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label>Duration helper (days)</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        placeholder="e.g. 30"
+                        value={durationDays}
+                        onChange={e => {
+                          const v = e.target.value;
+                          setDurationDays(v);
+                          const computed = endDateFromDuration(form.start_date, Number(v));
+                          if (computed) setForm(f => ({ ...f, end_date: computed }));
+                        }}
+                      />
+                    </div>
+                  </div>
+                  {windowError ? (
+                    <p className="text-xs text-destructive">{windowError}</p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Access runs to end of day IST on the end date, then the lab is deallocated and the learner is
+                      notified — never silently terminated. A disconnect is not a deallocation.
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>Idle Timeout (minutes)</Label>
