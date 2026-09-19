@@ -19,6 +19,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { readFunctionError } from "@/lib/function-error";
 import type { Tables, TablesInsert } from "@/integrations/supabase/types";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
+import {
+  endDateFromDuration,
+  istDateToEndIso,
+  istDateToStartIso,
+  toIstDateInput,
+  validateTemplateWindow,
+} from "@/lib/lab-template-window";
 
 type LabTemplate = Tables<"lab_templates">;
 
