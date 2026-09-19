@@ -181,7 +181,7 @@ export default function LabSession() {
     (async () => {
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("region, private_ip, vm_size, lab_template_id, lab_templates(name, protocol, duration)")
+        .select("region, private_ip, vm_size, lab_template_id, lab_templates(name, protocol, duration, is_persistent)")
         .eq("id", vmId)
         .maybeSingle();
       if (cancelled || !vm) return;
