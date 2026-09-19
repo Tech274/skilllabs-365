@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   Loader2,
   KeyRound,
+  Keyboard,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -85,6 +86,14 @@ export default function LabSession() {
   const [timeRemaining, setTimeRemaining] = useState("");
   const [session, setSession] = useState<SessionInfo>(defaultSession);
   const [guacIframeUrl, setGuacIframeUrl] = useState("");
+  /**
+   * Windows/RDP keyboard helper: ON by default so learners can type the moment
+   * the desktop appears. Linux/SSH never gets it forced on. Learner can turn it off.
+   */
+  const [keyboardHelper, setKeyboardHelper] = useState(true);
+  const keyboardHelperTouchedRef = useRef(false);
+  const isWindowsRdp = session.protocol === "RDP";
+
 
   const [dbSessionId, setDbSessionId] = useState<string | null>(null);
   const [iframeLoadFailed, setIframeLoadFailed] = useState(false);
@@ -190,6 +199,37 @@ export default function LabSession() {
     })();
     return () => { cancelled = true; };
   }, [vmId]);
+
+  // Default the keyboard helper ON for Windows/RDP, OFF for Linux/SSH — unless learner chose.
+  useEffect(() => {
+    if (keyboardHelperTouchedRef.current) return;
+    setKeyboardHelper(isWindowsRdp);
+  }, [isWindowsRdp]);
+
+  // Hand keyboard focus straight to the remote desktop while the helper is on.
+  useEffect(() => {
+    if (!keyboardHelper || !isWindowsRdp) return;
+    if (connectionState !== "connected" || !guacamoleUrl) return;
+
+    const grab = () => {
+      const frame = iframeRef.current;
+      if (!frame) return;
+      try {
+        frame.focus();
+        frame.contentWindow?.focus();
+      } catch {
+        // cross-origin focus attempts can throw — safe to ignore
+      }
+    };
+
+    grab();
+    const timers = [250, 1000, 2500, 5000].map((ms) => setTimeout(grab, ms));
+    window.addEventListener("focus", grab);
+    return () => {
+      timers.forEach(clearTimeout);
+      window.removeEventListener("focus", grab);
+    };
+  }, [keyboardHelper, isWindowsRdp, connectionState, guacamoleUrl]);
 
   // Init: require vm_id + tokenized Guac; stay on calm panel until ready (no demo fake-connect)
   useEffect(() => {
@@ -460,6 +500,32 @@ export default function LabSession() {
 
             {/* Right: Actions */}
             <div className="flex items-center gap-1">
+              {isWindowsRdp && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <div className="mr-1 flex items-center gap-1.5 rounded-md border border-border/60 px-2 py-1">
+                      <Keyboard className={cn("h-3.5 w-3.5", keyboardHelper ? "text-primary" : "text-muted-foreground")} />
+                      <Switch
+                        id="lab-keyboard-helper"
+                        checked={keyboardHelper}
+                        onCheckedChange={(v) => {
+                          keyboardHelperTouchedRef.current = true;
+                          setKeyboardHelper(v);
+                        }}
+                        className="scale-75 origin-left"
+                      />
+                      <Label htmlFor="lab-keyboard-helper" className="text-[10px] text-muted-foreground cursor-pointer">
+                        Typing
+                      </Label>
+                    </div>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {keyboardHelper
+                      ? "Typing goes straight to your Windows desktop (on by default)"
+                      : "Turn on to type straight into your Windows desktop"}
+                  </TooltipContent>
+                </Tooltip>
+              )}
               {labTemplateId && (
                 <Sheet>
                   <Tooltip>
