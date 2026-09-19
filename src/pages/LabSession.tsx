@@ -48,7 +48,8 @@ import {
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
 /** Cap learner retries so Guac error pages never spin reconnect forever. */
 const MAX_LEARNER_RECONNECTS = 3;
-const MAX_GUAC_CHROME_RETRIES = 2;
+/** One silent fresh create-session after detected Guac chrome; then calm Hub error. */
+const MAX_GUAC_CHROME_RETRIES = 1;
 const GUAC_DESKTOP_SETTLE_MS = 6000;
 const GUAC_FAILURE_COPY = /log\s*in\s*failed|reconnecting|username|password/i;
 const isMixedContent = (url: string) => {
@@ -936,11 +937,14 @@ export default function LabSession() {
                 )}
                 <iframe
                   ref={iframeRef}
-                  src={guacamoleUrl}
+                  // Fail closed: only a tokenized Guac client deep link may ever load.
+                  src={isTokenizedGuacUrl(guacamoleUrl) ? guacamoleUrl : undefined}
                   className={cn(
                     "h-full w-full border-0 transition-opacity duration-200",
                     connectionState === "connected" && !awaitingDesktop ? "opacity-100" : "pointer-events-none opacity-0"
                   )}
+                  aria-hidden={connectionState !== "connected" || awaitingDesktop}
+                  tabIndex={connectionState === "connected" && !awaitingDesktop ? 0 : -1}
                   style={{ objectFit: "contain" }}
                   allow="clipboard-read; clipboard-write"
                   title="Lab Session"
