@@ -40,6 +40,7 @@ import { LearnerProvisioningPanel } from "@/components/LearnerProvisioningPanel"
 import { useAuth } from "@/hooks/use-auth";
 import { HUB_WHATSAPP_UPSELL } from "@/lib/skilltrack-handoff";
 import {
+  checkGuacSessionReady,
   fetchTokenizedGuacUrl,
   isTokenizedGuacUrl,
   takeGuacReady,
@@ -50,8 +51,10 @@ type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
 const MAX_LEARNER_RECONNECTS = 3;
 /** One silent fresh create-session after detected Guac chrome; then calm Hub error. */
 const MAX_GUAC_CHROME_RETRIES = 1;
-const GUAC_DESKTOP_SETTLE_MS = 6000;
-const GUAC_FAILURE_COPY = /log\s*in\s*failed|reconnecting|username|password/i;
+const GUAC_DESKTOP_POLL_MS = 500;
+const GUAC_DESKTOP_CLEAN_TICKS = 4;
+const GUAC_DESKTOP_CONFIRM_TIMEOUT_MS = 20_000;
+const GUAC_FAILURE_COPY = /log\s*in\s*failed|reconnecting|unreachable|username|password/i;
 const isMixedContent = (url: string) => {
   try {
     return window.location.protocol === "https:" && new URL(url).protocol === "http:";
@@ -122,6 +125,7 @@ export default function LabSession() {
   const guacChromeRetryRef = useRef(0);
   const iframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const desktopSettleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const guacAttemptRef = useRef(0);
   const lastActivityRef = useRef<number>(Date.now());
   const idleUpdateIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const idleWarningIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -183,6 +187,9 @@ export default function LabSession() {
    */
   const createGuacSession = useCallback(async (targetVmId: string) => {
     try {
+      guacAttemptRef.current += 1;
+      if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
+      if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
       takeGuacReady(targetVmId); // consume + discard any stale stash
       setDbSessionId(null);
       setGuacIframeUrl("");
@@ -422,8 +429,16 @@ export default function LabSession() {
 
   /** Apache Guacamole login/reconnect chrome stays covered and gets a fresh session. */
   const handleGuacChromeFailure = () => {
+    guacAttemptRef.current += 1;
+    if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
+    if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
     setAwaitingDesktop(true);
+    setDbSessionId(null);
     setGuacIframeUrl("");
+    if (vmId) {
+      takeGuacReady(vmId);
+      resetIdempotency(`guac-session:${vmId}`);
+    }
     if (guacChromeRetryRef.current < MAX_GUAC_CHROME_RETRIES && vmId) {
       guacChromeRetryRef.current += 1;
       setIframeLoadFailed(false);
@@ -445,45 +460,60 @@ export default function LabSession() {
    */
   const handleIframeLoad = () => {
     if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
-    if (!/#\/client\//.test(guacamoleUrl)) {
+    if (!isTokenizedGuacUrl(guacamoleUrl) || !/#\/client\//.test(guacamoleUrl)) {
       handleGuacChromeFailure();
       return;
     }
-    try {
-      const doc = iframeRef.current?.contentDocument;
-      if (doc) {
-        const body = doc.body;
-        if (!body || body.innerHTML === "" || body.childElementCount === 0) {
-          setIframeLoadFailed(true);
-          setAwaitingDesktop(false);
-          setConnectionState("error");
-          setLastError("secure_desktop_blank_frame");
-          return;
-        }
-        const nativeGuacChrome = doc.querySelector('input[type="password"], input[name="username"], form.login-form, .login-ui');
-        const nativeGuacFailure = GUAC_FAILURE_COPY.test(body.innerText || body.textContent || "");
-        if (nativeGuacChrome || nativeGuacFailure) {
-          handleGuacChromeFailure();
-          return;
-        }
-      }
-    } catch {
-      // Cross-origin Guac document — expected; fall through to the settle path.
-    }
-    // onLoad is only an intermediate signal. Keep the opaque Hub cover in place
-    // while the tokenized client settles, then reveal the desktop.
     setIframeLoadFailed(false);
     setAwaitingDesktop(true);
     if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
-    desktopSettleRef.current = setTimeout(() => {
+    const attempt = guacAttemptRef.current;
+    const startedAt = Date.now();
+    let cleanTicks = 0;
+
+    const pollDesktop = async () => {
+      if (attempt !== guacAttemptRef.current) return;
       if (!isTokenizedGuacUrl(guacamoleUrl) || !/#\/client\//.test(guacamoleUrl)) {
         handleGuacChromeFailure();
         return;
       }
-      setConnectionState("connected");
-      setAwaitingDesktop(false);
-      guacChromeRetryRef.current = 0;
-    }, GUAC_DESKTOP_SETTLE_MS);
+
+      try {
+        const doc = iframeRef.current?.contentDocument;
+        if (doc?.body) {
+          const nativeGuacChrome = doc.querySelector('input[type="password"], input[name="username"], input[name="password"], form.login-form, .login-ui');
+          const nativeGuacFailure = GUAC_FAILURE_COPY.test(doc.body.innerText || doc.body.textContent || "");
+          if (nativeGuacChrome || nativeGuacFailure) {
+            handleGuacChromeFailure();
+            return;
+          }
+        }
+      } catch {
+        // Expected for the public cross-origin gateway. Server health below is authoritative.
+      }
+
+      let tunnelReady = false;
+      try {
+        tunnelReady = dbSessionId ? await checkGuacSessionReady(dbSessionId) : false;
+      } catch {
+        tunnelReady = false;
+      }
+      if (attempt !== guacAttemptRef.current) return;
+
+      cleanTicks = tunnelReady ? cleanTicks + 1 : 0;
+      if (cleanTicks >= GUAC_DESKTOP_CLEAN_TICKS) {
+        setConnectionState("connected");
+        setAwaitingDesktop(false);
+        guacChromeRetryRef.current = 0;
+        return;
+      }
+      if (Date.now() - startedAt >= GUAC_DESKTOP_CONFIRM_TIMEOUT_MS) {
+        handleGuacChromeFailure();
+        return;
+      }
+      desktopSettleRef.current = setTimeout(() => { void pollDesktop(); }, GUAC_DESKTOP_POLL_MS);
+    };
+    void pollDesktop();
   };
 
 

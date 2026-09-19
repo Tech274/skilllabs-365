@@ -241,6 +241,52 @@ Deno.serve(async (req) => {
       return await getDataSource(guacBaseUrl, adminToken);
     };
 
+    if (action === "connection-health") {
+      const { session_id } = body;
+      if (!session_id) throw new Error("session_id is required");
+
+      const { data: sess } = await supabase
+        .from("sessions")
+        .select("user_id, status, guac_connection_id, vm_id")
+        .eq("id", session_id)
+        .maybeSingle();
+      if (!sess) throw new Error("Session not found");
+      if (sess.user_id !== user.id && !(await isAdmin())) {
+        return new Response(JSON.stringify({ error: "Forbidden" }), {
+          status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      if (sess.status !== "active" || !sess.guac_connection_id || !sess.vm_id) {
+        return new Response(JSON.stringify({ ready: false }), {
+          status: 200, headers: traceHeaders,
+        });
+      }
+
+      const { data: healthVm } = await supabase
+        .from("virtual_machines")
+        .select("provider_account_id, lab_templates(provider)")
+        .eq("id", sess.vm_id)
+        .maybeSingle();
+      if (!healthVm) throw new Error("VM not found");
+      const healthProvider = await resolveVmCloudProvider(supabase, healthVm);
+      const dataSource = await bindGuacForProvider(healthProvider);
+      const activeRes = await fetch(`${guacBaseUrl}/api/session/data/${dataSource}/activeConnections?token=${adminToken}`);
+      if (!activeRes.ok) {
+        await activeRes.text();
+        return new Response(JSON.stringify({ ready: false }), {
+          status: 200, headers: traceHeaders,
+        });
+      }
+      const active = await activeRes.json();
+      const ready = Object.values(active || {}).some((entry: unknown) => {
+        if (!entry || typeof entry !== "object") return false;
+        return String((entry as { connectionIdentifier?: string }).connectionIdentifier ?? "") === String(sess.guac_connection_id);
+      });
+      return new Response(JSON.stringify({ ready }), {
+        status: 200, headers: traceHeaders,
+      });
+    }
+
     if (action === "create-session") {
       const { vm_id } = body;
       if (!vm_id) throw new Error("vm_id is required");
