@@ -25,6 +25,7 @@ const adminPrimaryItems = [
   { title: "Virtual Machines", url: "/vms", icon: Server },
   { title: "Sessions", url: "/sessions", icon: Users },
   { title: "Workspaces", url: "/admin/workspace-launches", icon: AppWindow },
+  { title: "Applications", url: "/admin/applications", icon: Layers3 },
   { title: "Lab Management", url: "/labs", icon: BookOpen },
   { title: "Lab Grants", url: "/admin/manual-grants", icon: Unlock },
   { title: "Cloud Access Catalogue", url: "/admin/access-catalogue", icon: KeyRound },
@@ -37,7 +38,6 @@ const cloudAndCostItems = [
   { title: "Cloud Quotas", url: "/admin/cloud-quotas", icon: Gauge },
   { title: "Cloud Reports", url: "/admin/cloud-reports", icon: FileText },
   { title: "Resource Providers", url: "/admin/resource-providers", icon: Cloud },
-  { title: "Applications", url: "/admin/applications", icon: AppWindow },
   { title: "Daily Reports", url: "/reports", icon: FileText },
 ];
 
