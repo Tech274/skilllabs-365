@@ -145,7 +145,6 @@ export default function AdminReadinessMetrics() {
                 <SelectItem value="all">All providers</SelectItem>
                 <SelectItem value="aws">AWS</SelectItem>
                 <SelectItem value="azure">Azure</SelectItem>
-                <SelectItem value="gcp">GCP</SelectItem>
               </SelectContent>
             </Select>
             <Select value={hours} onValueChange={setHours}>

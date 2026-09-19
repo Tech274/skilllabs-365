@@ -524,7 +524,7 @@ export default function Settings() {
                     <div className="space-y-2">
                       <Label>Monthly caps per cloud (USD)</Label>
                       <div className="grid gap-4 sm:grid-cols-3">
-                        {(["aws", "azure", "gcp"] as CloudProviderKey[]).map((provider) => (
+                        {(["aws", "azure"] as CloudProviderKey[]).map((provider) => (
                           <div key={provider} className="space-y-1.5">
                             <span className="text-xs font-medium uppercase text-muted-foreground">{provider}</span>
                             <Input

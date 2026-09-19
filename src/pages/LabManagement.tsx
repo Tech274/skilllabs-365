@@ -92,7 +92,9 @@ export default function LabManagement() {
     const { data } = await supabase.functions.invoke<{ accounts: ProviderAccount[] }>("cloud-provider-accounts", {
       body: { action: "list" },
     });
-    setProviderAccounts((data?.accounts ?? []).filter(a => a.provider === "azure" && a.status === "active"));
+    setProviderAccounts((data?.accounts ?? []).filter(a =>
+      (a.provider === "aws" || a.provider === "azure") && a.status === "active",
+    ));
   };
 
   const fetchLabs = async () => {
@@ -126,12 +128,17 @@ export default function LabManagement() {
     if (!form.provider_account_id) {
       toast({
         title: "Resource provider required",
-        description: "Pick the Azure account this lab provisions into (Admin → Resource Providers).",
+        description: "Pick the AWS or Azure account this lab provisions into (Admin → Resource Providers).",
         variant: "destructive",
       });
       return;
     }
-    const payload = { ...form, provider: "azure" as const };
+    const selectedProvider = providerAccounts.find((account) => account.id === form.provider_account_id)?.provider;
+    if (selectedProvider !== "aws" && selectedProvider !== "azure") {
+      toast({ title: "Supported provider required", description: "Choose an active AWS or Azure account.", variant: "destructive" });
+      return;
+    }
+    const payload = { ...form, provider: selectedProvider };
     if (editingLab) {
       const { error } = await supabase.from("lab_templates").update(payload).eq("id", editingLab.id);
       if (error) { toast({ title: "Error", description: error.message, variant: "destructive" }); return; }
@@ -331,7 +338,7 @@ export default function LabManagement() {
                 <Textarea value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} placeholder="Lab description..." rows={2} />
               </div>
               <div className="space-y-2">
-                <Label>Resource Provider (Azure account)</Label>
+                <Label>Resource Provider</Label>
                 <Select value={form.provider_account_id} onValueChange={v => setForm({ ...form, provider_account_id: v })}>
                   <SelectTrigger><SelectValue placeholder="Select a resource provider account" /></SelectTrigger>
                   <SelectContent>
@@ -344,7 +351,7 @@ export default function LabManagement() {
                 </Select>
                 {providerAccounts.length === 0 && (
                   <p className="text-xs text-muted-foreground">
-                    No active Azure accounts yet — add one under Admin → Resource Providers.
+                    No active AWS or Azure accounts yet — add one under Admin → Resource Providers.
                   </p>
                 )}
               </div>

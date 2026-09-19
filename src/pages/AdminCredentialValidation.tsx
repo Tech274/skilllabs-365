@@ -95,8 +95,9 @@ export default function AdminCredentialValidation() {
     for (const a of visible) await validate(a);
   };
 
-  const visible = accounts.filter((a) => provider === "all" || a.provider === provider);
-  const providers = [...new Set(accounts.map((a) => a.provider))];
+  const activeAccounts = accounts.filter((a) => a.provider === "aws" || a.provider === "azure");
+  const visible = activeAccounts.filter((a) => provider === "all" || a.provider === provider);
+  const providers = [...new Set(activeAccounts.map((a) => a.provider))];
 
   return (
     <DashboardLayout>
