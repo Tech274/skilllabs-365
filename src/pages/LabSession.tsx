@@ -28,6 +28,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  needsRemint,
+  remintAndWaitRunning,
+  REMINT_CALM_COPY,
+  REMINT_FAIL_CODE,
+} from "@/lib/lab-remint";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 import { LearnerProvisioningPanel } from "@/components/LearnerProvisioningPanel";
@@ -241,15 +247,45 @@ export default function LabSession() {
     };
   }, [keyboardHelper, isWindowsRdp, connectionState, guacamoleUrl]);
 
-  // Init: require vm_id + tokenized Guac; stay on calm panel until ready (no demo fake-connect)
+  // Init: remint first when the allocation is powered off, then require tokenized Guac.
+  // Never open Guacamole (or claim Connected) while deallocated/stopped/starting.
   useEffect(() => {
-    if (vmId) {
-      createGuacSession(vmId);
+    if (!vmId) {
+      setLastError("This lab session is missing a VM. Go back to Labs and launch again.");
+      setConnectionState("error");
       return;
     }
-    setLastError("This lab session is missing a VM. Go back to Labs and launch again.");
-    setConnectionState("error");
-  }, [vmId, createGuacSession]);
+    if (!vmFactsLoaded) return;
+    let cancelled = false;
+    (async () => {
+      if (needsRemint(vmStatus)) {
+        setReminting(true);
+        setConnectionState("connecting");
+        try {
+          await remintAndWaitRunning({
+            vmId,
+            labTemplateId,
+            alreadyStarting: vmStatus === "starting",
+          });
+        } catch (err) {
+          console.error("[remint] failed:", err);
+          if (cancelled) return;
+          setReminting(false);
+          setLastError(REMINT_FAIL_CODE);
+          setConnectionState("error");
+          toast({ title: "Lab is still waking up", description: REMINT_CALM_COPY });
+          return;
+        }
+        if (cancelled) return;
+        setReminting(false);
+        setVmStatus("running");
+      }
+      if (!cancelled) await createGuacSession(vmId);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [vmId, vmFactsLoaded, vmStatus, labTemplateId, createGuacSession]);
 
   // Idle activity tracking: detect mouse/keyboard near iframe and update last_activity_at
   useEffect(() => {
