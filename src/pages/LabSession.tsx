@@ -114,6 +114,8 @@ export default function LabSession() {
   const [idleWarningMinutes, setIdleWarningMinutes] = useState(0);
   const [reconnectAttempts, setReconnectAttempts] = useState(0);
   const reconnectAttemptsRef = useRef(0);
+  /** One-shot guard: a Guacamole login form is a FAIL, retried with a fresh session once. */
+  const loginWallRetryRef = useRef(false);
   const iframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const desktopSettleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
