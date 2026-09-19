@@ -86,6 +86,14 @@ export default function LabSession() {
   const [timeRemaining, setTimeRemaining] = useState("");
   const [session, setSession] = useState<SessionInfo>(defaultSession);
   const [guacIframeUrl, setGuacIframeUrl] = useState("");
+  /**
+   * Windows/RDP keyboard helper: ON by default so learners can type the moment
+   * the desktop appears. Linux/SSH never gets it forced on. Learner can turn it off.
+   */
+  const [keyboardHelper, setKeyboardHelper] = useState(true);
+  const keyboardHelperTouchedRef = useRef(false);
+  const isWindowsRdp = session.protocol === "RDP";
+
 
   const [dbSessionId, setDbSessionId] = useState<string | null>(null);
   const [iframeLoadFailed, setIframeLoadFailed] = useState(false);
