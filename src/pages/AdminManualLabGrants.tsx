@@ -403,13 +403,20 @@ export default function AdminManualLabGrants() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="grant-ends">Ends at (optional)</Label>
+              <Label htmlFor="grant-ends">Ends at{templateEndIso ? "" : " (optional)"}</Label>
               <Input
                 id="grant-ends"
                 type="datetime-local"
                 value={form.ends_at}
                 onChange={(e) => setForm((f) => ({ ...f, ends_at: e.target.value }))}
               />
+              {grantWindowError ? (
+                <p className="text-xs text-destructive">{grantWindowError}</p>
+              ) : templateEndIso ? (
+                <p className="text-xs text-muted-foreground">
+                  Lab access ends {formatIstDate(templateEndIso)} — a grant cannot run past the lab template end date.
+                </p>
+              ) : null}
             </div>
             <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
               <div>
