@@ -406,6 +406,20 @@ export default function LabSession() {
   };
 
   const handleEndSession = async () => {
+    // Persistence MUST be known before Leave acts. If facts have not landed yet,
+    // resolve them now — we must never manual-stop a persistent allocation.
+    let persistent = isPersistentLab;
+    if (!vmFactsLoaded && vmId) {
+      const { data: vm } = await supabase
+        .from("virtual_machines")
+        .select("lab_templates(is_persistent)")
+        .eq("id", vmId)
+        .maybeSingle();
+      const tpl = Array.isArray(vm?.lab_templates) ? vm?.lab_templates[0] : vm?.lab_templates;
+      persistent = Boolean((tpl as { is_persistent?: boolean } | null)?.is_persistent);
+      setIsPersistentLab(persistent);
+    }
+
     if (dbSessionId) {
       try {
         await supabase.functions.invoke("guacamole-proxy", {
@@ -419,7 +433,7 @@ export default function LabSession() {
     // Persistent labs: leaving is a DISCONNECT only. The allocation stays so the
     // learner can start/return inside the window and get the same machine back.
     // Only soft-expiry (end_date EOD IST) or exhausted minutes deallocate + notify.
-    if (isPersistentLab) {
+    if (persistent) {
       toast({
         title: "Left the lab",
         description: "Your lab machine is kept for you — reopen it any time inside your lab window.",
