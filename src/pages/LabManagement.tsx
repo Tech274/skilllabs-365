@@ -162,7 +162,14 @@ export default function LabManagement() {
       toast({ title: "Supported provider required", description: "Choose an active AWS or Azure account.", variant: "destructive" });
       return;
     }
-    const payload = { ...form, provider: selectedProvider as "aws" | "azure" };
+    const { start_date, end_date, ...formFields } = form;
+    const payload = {
+      ...formFields,
+      provider: selectedProvider as "aws" | "azure",
+      // Persistent labs carry an IST window; non-persistent keep total minutes only.
+      start_date: form.is_persistent ? istDateToStartIso(start_date) : null,
+      end_date: form.is_persistent ? istDateToEndIso(end_date) : null,
+    };
     if (editingLab) {
       const { error } = await supabase.from("lab_templates").update(payload).eq("id", editingLab.id);
       if (error) { toast({ title: "Error", description: error.message, variant: "destructive" }); return; }
