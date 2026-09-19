@@ -113,7 +113,7 @@ export default function LabManagement() {
 
   useEffect(() => { fetchLabs(); fetchProviderAccounts(); }, []);
 
-  const openCreate = () => { setEditingLab(null); setForm(emptyForm); setDialogOpen(true); };
+  const openCreate = () => { setEditingLab(null); setForm(emptyForm); setDurationDays(""); setDialogOpen(true); };
 
   const openEdit = (lab: LabTemplate) => {
     setEditingLab(lab);
@@ -123,12 +123,19 @@ export default function LabManagement() {
       idle_timeout: lab.idle_timeout, is_persistent: lab.is_persistent, clipboard_enabled: lab.clipboard_enabled,
       file_transfer_enabled: lab.file_transfer_enabled, region: lab.region, status: lab.status,
       provider_account_id: lab.provider_account_id ?? '',
+      start_date: toIstDateInput((lab as LabTemplate & { start_date?: string | null }).start_date),
+      end_date: toIstDateInput((lab as LabTemplate & { end_date?: string | null }).end_date),
     });
+    setDurationDays("");
     setDialogOpen(true);
   };
 
   const handleSave = async () => {
     if (!form.name.trim()) return;
+    if (windowError) {
+      toast({ title: "Lab window invalid", description: windowError, variant: "destructive" });
+      return;
+    }
     if (!form.provider_account_id) {
       toast({
         title: "Resource provider required",
