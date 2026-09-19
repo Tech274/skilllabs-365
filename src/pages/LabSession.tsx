@@ -534,8 +534,10 @@ export default function LabSession() {
 
   /**
    * onLoad alone is NOT proof of a desktop: Guac error pages and the native
-   * login wall fire it too. We only settle to "connected" when the frame is a
-   * real Guac client deep link and shows no login form.
+   * login wall fire it too. The gateway frame is cross-origin, so its DOM is
+   * never read. The ONLY ready signal is the server tunnel check
+   * (guacamole-proxy connection-health), which reports ready:true only while a
+   * live remote connection exists for this session.
    */
   const handleIframeLoad = () => {
     if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
@@ -557,20 +559,6 @@ export default function LabSession() {
         return;
       }
 
-      try {
-        const doc = iframeRef.current?.contentDocument;
-        if (doc?.body) {
-          const readiness = inspectGuacDocument(doc);
-          if (readiness.hardFail) {
-            void handleGuacChromeFailure();
-            return;
-          }
-          if (readiness.positiveDesktop) cleanTicks = GUAC_DESKTOP_CLEAN_TICKS;
-        }
-      } catch {
-        // Expected for the public cross-origin gateway. Server health below is authoritative.
-      }
-
       let tunnelReady = false;
       try {
         tunnelReady = dbSessionIdRef.current ? await checkGuacSessionReady(dbSessionIdRef.current) : false;
@@ -587,6 +575,7 @@ export default function LabSession() {
         guacChromeRetryRef.current = 0;
         return;
       }
+      // Never ready within the window == login wall / dead tunnel: remint calmly.
       if (Date.now() - startedAt >= GUAC_DESKTOP_CONFIRM_TIMEOUT_MS) {
         void handleGuacChromeFailure();
         return;
@@ -597,9 +586,9 @@ export default function LabSession() {
   };
 
   /**
-   * Even after a confirmed desktop, Guacamole can drop back to its login wall or
-   * a "too many failed authentication attempts" / reconnect banner. That is a HARD
-   * FAIL: hide the frame, drop the dead tokenized URL and remint calmly.
+   * Even after a confirmed desktop the gateway tunnel can drop (session revoked,
+   * auth failure, reconnect loop). The server check is authoritative: ready:false
+   * is a HARD FAIL — hide the frame, drop the dead tokenized URL, remint calmly.
    */
   useEffect(() => {
     if (connectionState !== "connected") return;
@@ -608,16 +597,6 @@ export default function LabSession() {
       if (!isTokenizedGuacUrl(url) || !/#\/client\//.test(url)) {
         void handleGuacChromeFailure();
         return;
-      }
-      try {
-        const doc = iframeRef.current?.contentDocument;
-        if (!doc?.body) return; // cross-origin gateway — nothing observable, stay as-is
-        if (inspectGuacDocument(doc).hardFail) {
-          void handleGuacChromeFailure();
-          return;
-        }
-      } catch {
-        // cross-origin read is expected and is not a failure signal
       }
       try {
         const tunnelReady = dbSessionIdRef.current
