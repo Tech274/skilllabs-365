@@ -200,6 +200,37 @@ export default function LabSession() {
     return () => { cancelled = true; };
   }, [vmId]);
 
+  // Default the keyboard helper ON for Windows/RDP, OFF for Linux/SSH — unless learner chose.
+  useEffect(() => {
+    if (keyboardHelperTouchedRef.current) return;
+    setKeyboardHelper(isWindowsRdp);
+  }, [isWindowsRdp]);
+
+  // Hand keyboard focus straight to the remote desktop while the helper is on.
+  useEffect(() => {
+    if (!keyboardHelper || !isWindowsRdp) return;
+    if (connectionState !== "connected" || !guacamoleUrl) return;
+
+    const grab = () => {
+      const frame = iframeRef.current;
+      if (!frame) return;
+      try {
+        frame.focus();
+        frame.contentWindow?.focus();
+      } catch {
+        // cross-origin focus attempts can throw — safe to ignore
+      }
+    };
+
+    grab();
+    const timers = [250, 1000, 2500, 5000].map((ms) => setTimeout(grab, ms));
+    window.addEventListener("focus", grab);
+    return () => {
+      timers.forEach(clearTimeout);
+      window.removeEventListener("focus", grab);
+    };
+  }, [keyboardHelper, isWindowsRdp, connectionState, guacamoleUrl]);
+
   // Init: require vm_id + tokenized Guac; stay on calm panel until ready (no demo fake-connect)
   useEffect(() => {
     if (vmId) {
