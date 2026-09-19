@@ -138,7 +138,7 @@ export default function LabManagement() {
       toast({ title: "Supported provider required", description: "Choose an active AWS or Azure account.", variant: "destructive" });
       return;
     }
-    const payload = { ...form, provider: selectedProvider };
+    const payload = { ...form, provider: selectedProvider as "aws" | "azure" };
     if (editingLab) {
       const { error } = await supabase.from("lab_templates").update(payload).eq("id", editingLab.id);
       if (error) { toast({ title: "Error", description: error.message, variant: "destructive" }); return; }
