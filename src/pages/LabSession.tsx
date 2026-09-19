@@ -556,7 +556,7 @@ export default function LabSession() {
       try {
         const doc = iframeRef.current?.contentDocument;
         if (doc?.body) {
-          const nativeGuacChrome = doc.querySelector('input[type="password"], input[name="username"], input[name="password"], form.login-form, .login-ui');
+          const nativeGuacChrome = doc.querySelector(GUAC_CHROME_SELECTOR);
           const nativeGuacFailure = GUAC_FAILURE_COPY.test(doc.body.innerText || doc.body.textContent || "");
           if (nativeGuacChrome || nativeGuacFailure) {
             void handleGuacChromeFailure();
