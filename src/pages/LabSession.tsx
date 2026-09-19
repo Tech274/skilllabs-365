@@ -435,6 +435,18 @@ export default function LabSession() {
       }
     }
 
+    // Leaving must leave NOTHING behind that a return could reuse: the stashed
+    // ready-URL, the old session id, the old iframe URL and the idempotency key
+    // all die here. Next Connect mints a brand new tokenized session.
+    if (vmId) {
+      takeGuacReady(vmId);
+      resetIdempotency(`guac-session:${vmId}`);
+    }
+    setDbSessionId(null);
+    setGuacIframeUrl("");
+    setAwaitingDesktop(false);
+
+
     // Persistent labs: leaving is a DISCONNECT only. The allocation stays so the
     // learner can start/return inside the window and get the same machine back.
     // Only soft-expiry (end_date EOD IST) or exhausted minutes deallocate + notify.
