@@ -11,7 +11,7 @@
 
 import { supabase } from "@/integrations/supabase/client";
 import { idempotencyHeaders } from "@/lib/idempotency";
-import { readFunctionError } from "@/lib/function-error";
+import { readFunctionError, readFunctionErrorPayload, formatFunctionError } from "@/lib/function-error";
 import {
   KNOWN_GUAC_PUBLIC_HOSTS,
   normalizeGuacCloudProvider,
@@ -59,6 +59,22 @@ export function isTokenizedGuacUrl(url: string | null | undefined): boolean {
   return /[?&#]token=[^&]+/.test(trimmed) && /#\/client\//.test(trimmed);
 }
 
+/** Gateway refused to mint a desktop because the lab port is not answering yet. */
+export const LAB_PORT_UNREACHABLE_CODES = ["rdp_unreachable", "ssh_unreachable"] as const;
+
+export class LabPortUnreachableError extends Error {
+  code: string;
+  constructor(message: string, code: string) {
+    super(message);
+    this.name = "LabPortUnreachableError";
+    this.code = code;
+  }
+}
+
+export function isLabPortUnreachable(err: unknown): err is LabPortUnreachableError {
+  return err instanceof LabPortUnreachableError;
+}
+
 export type GuacConnectResult = {
   iframe_url: string;
   session_id?: string;
@@ -66,6 +82,8 @@ export type GuacConnectResult = {
   vm_ip?: string;
   region?: string | null;
   cloud_provider?: GuacCloudProvider;
+  /** Connection health proof from the gateway probe (no secrets). */
+  health?: { reachable: boolean; host: string; port: number; latency_ms: number | null };
 };
 
 /** Confirm that Guacamole has a live remote tunnel before revealing its frame. */
@@ -113,7 +131,16 @@ export async function fetchTokenizedGuacUrl(
   });
 
   if (error || data?.error) {
-    throw new Error(await readFunctionError(error, data));
+    const payload = await readFunctionErrorPayload(error, data);
+    const code = String(payload?.code ?? "");
+    if ((LAB_PORT_UNREACHABLE_CODES as readonly string[]).includes(code)) {
+      throw new LabPortUnreachableError(
+        payload?.error ??
+          "Your lab machine is still finishing start-up. Please hold — we will keep trying.",
+        code,
+      );
+    }
+    throw new Error(formatFunctionError(payload, error));
   }
 
   const cloudProvider = data?.cloud_provider
@@ -136,6 +163,7 @@ export async function fetchTokenizedGuacUrl(
     vm_ip: data.vm_ip,
     region: data.region ?? null,
     cloud_provider: cloudProvider,
+    health: data.health ?? undefined,
   };
 }
 
