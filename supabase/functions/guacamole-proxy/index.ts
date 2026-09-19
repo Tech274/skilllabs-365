@@ -20,7 +20,54 @@ function labTemplateProtocol(vm: any): "ssh" | "rdp" {
   return String(tpl?.protocol ?? "").toUpperCase() === "SSH" ? "ssh" : "rdp";
 }
 
+/**
+ * Connection health gate. A minted Guacamole token is worthless while the lab's
+ * RDP/SSH port is still closed — the learner just sees Guac "unreachable /
+ * Reconnecting". So we TCP-probe the lab before minting anything.
+ */
+export interface LabPortHealth {
+  reachable: boolean;
+  host: string;
+  port: number;
+  latency_ms: number | null;
+  attempts: number;
+  error?: string;
+}
 
+async function tcpReachable(host: string, port: number, timeoutMs = 4000): Promise<{ ok: boolean; latency: number; error?: string }> {
+  const started = Date.now();
+  try {
+    const conn = await Promise.race([
+      Deno.connect({ hostname: host, port, transport: "tcp" }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`No answer within ${timeoutMs}ms`)), timeoutMs)
+      ),
+    ]);
+    try { conn.close(); } catch { /* already closed */ }
+    return { ok: true, latency: Date.now() - started };
+  } catch (e) {
+    return { ok: false, latency: Date.now() - started, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Probe the lab port with short backoff (default 5 attempts across ~15-20s). */
+export async function probeLabPort(
+  host: string,
+  port: number,
+  opts: { attempts?: number; timeoutMs?: number; gapMs?: number } = {},
+): Promise<LabPortHealth> {
+  const attempts = opts.attempts ?? 5;
+  const gapMs = opts.gapMs ?? 2500;
+  let last: { ok: boolean; latency: number; error?: string } = { ok: false, latency: 0, error: "not probed" };
+  for (let i = 1; i <= attempts; i++) {
+    last = await tcpReachable(host, port, opts.timeoutMs ?? 4000);
+    if (last.ok) {
+      return { reachable: true, host, port, latency_ms: last.latency, attempts: i };
+    }
+    if (i < attempts) await new Promise((r) => setTimeout(r, gapMs));
+  }
+  return { reachable: false, host, port, latency_ms: null, attempts, error: last.error };
+}
 
 interface GuacConnection {
   name: string;
