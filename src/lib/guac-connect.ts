@@ -59,6 +59,45 @@ export function isTokenizedGuacUrl(url: string | null | undefined): boolean {
   return /[?&#]token=[^&]+/.test(trimmed) && /#\/client\//.test(trimmed);
 }
 
+/** Native Guacamole chrome is never a confirmed learner desktop. */
+export const GUAC_HARD_FAIL_COPY =
+  /log\s*in\s*failed|too\s*many\s*failed\s*authentication|authentication\s*attempts|invalid\s*login|access\s*denied|reconnecting|unreachable|username|password|apache\s*guacamole/i;
+
+export const GUAC_LOGIN_CHROME_SELECTOR = [
+  'input[type="password"]',
+  'input[name="username"]',
+  'input[name="password"]',
+  'form.login-form',
+  '.login-ui',
+  '.login-dialog',
+].join(",");
+
+export type GuacDocumentReadiness = {
+  hardFail: boolean;
+  positiveDesktop: boolean;
+};
+
+/**
+ * Inspect a same-origin Guacamole document when browser policy permits it.
+ * Cross-origin callers catch the access error and use the server tunnel gate.
+ */
+export function inspectGuacDocument(doc: Document): GuacDocumentReadiness {
+  const body = doc.body;
+  if (!body) return { hardFail: false, positiveDesktop: false };
+  const text = body.innerText || body.textContent || "";
+  const loginControl = body.querySelector(GUAC_LOGIN_CHROME_SELECTOR);
+  const loneLoginButton = Array.from(body.querySelectorAll("button, input[type='submit']")).some((node) => {
+    const label = node instanceof HTMLInputElement ? node.value : node.textContent;
+    return /^\s*log\s*in\s*$/i.test(label || "");
+  });
+  const canvas = body.querySelector("canvas");
+  const display = body.querySelector(".display, .client-view, .remote-desktop, .guac-display");
+  return {
+    hardFail: Boolean(loginControl || loneLoginButton || GUAC_HARD_FAIL_COPY.test(text)),
+    positiveDesktop: Boolean(canvas || display),
+  };
+}
+
 /** Gateway refused to mint a desktop because the lab port is not answering yet. */
 export const LAB_PORT_UNREACHABLE_CODES = ["rdp_unreachable", "ssh_unreachable"] as const;
 
