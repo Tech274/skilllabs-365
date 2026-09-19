@@ -84,6 +84,7 @@ function formatDateTime(iso: string | null | undefined): string {
 
 export default function VirtualMachines() {
   const navigate = useNavigate();
+  const { isSuperAdmin } = useAuth();
   const [searchParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
