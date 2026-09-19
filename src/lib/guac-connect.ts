@@ -208,6 +208,19 @@ export function stashGuacReady(vmId: string, payload: GuacConnectResult): void {
   }
 }
 
+/**
+ * Drop any stashed ready-URL for this VM without returning it.
+ * Used on Leave and on hard-fail: a stashed URL points at a torn-down
+ * Guacamole connection, which would land the learner on the login wall.
+ */
+export function clearGuacReady(vmId: string): void {
+  try {
+    sessionStorage.removeItem(`${STASH_PREFIX}${vmId}`);
+  } catch {
+    // sessionStorage may be unavailable
+  }
+}
+
 export function takeGuacReady(vmId: string): GuacConnectResult | null {
   try {
     const raw = sessionStorage.getItem(`${STASH_PREFIX}${vmId}`);

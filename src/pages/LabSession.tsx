@@ -43,7 +43,7 @@ import {
   checkGuacSessionReady,
   fetchTokenizedGuacUrl,
   isTokenizedGuacUrl,
-  takeGuacReady,
+  clearGuacReady,
 } from "@/lib/guac-connect";
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
@@ -195,7 +195,7 @@ export default function LabSession() {
       guacAttemptRef.current += 1;
       if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
       if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
-      takeGuacReady(targetVmId); // consume + discard any stale stash
+      clearGuacReady(targetVmId); // never reuse a stashed URL on return Connect
       dbSessionIdRef.current = null;
       setDbSessionId(null);
       setGuacIframeUrl("");
@@ -448,7 +448,7 @@ export default function LabSession() {
     setDbSessionId(null);
     setGuacIframeUrl("");
     if (vmId) {
-      takeGuacReady(vmId);
+      clearGuacReady(vmId);
       resetIdempotency(`guac-session:${vmId}`);
     }
     if (guacChromeRetryRef.current < MAX_GUAC_CHROME_RETRIES && vmId) {
@@ -576,7 +576,7 @@ export default function LabSession() {
     // ready-URL, the old session id, the old iframe URL and the idempotency key
     // all die here. Next Connect mints a brand new tokenized session.
     if (vmId) {
-      takeGuacReady(vmId);
+      clearGuacReady(vmId);
       resetIdempotency(`guac-session:${vmId}`);
     }
     guacChromeRetryRef.current = 0;
