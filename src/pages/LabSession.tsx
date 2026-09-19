@@ -126,6 +126,7 @@ export default function LabSession() {
   const iframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const desktopSettleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const guacAttemptRef = useRef(0);
+  const guacFailureInFlightRef = useRef(false);
   const lastActivityRef = useRef<number>(Date.now());
   const idleUpdateIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const idleWarningIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -428,11 +429,16 @@ export default function LabSession() {
   };
 
   /** Apache Guacamole login/reconnect chrome stays covered and gets a fresh session. */
-  const handleGuacChromeFailure = () => {
+  const handleGuacChromeFailure = async () => {
+    if (guacFailureInFlightRef.current) return;
+    guacFailureInFlightRef.current = true;
     guacAttemptRef.current += 1;
     if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
     if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
+    iframeRef.current?.removeAttribute("src");
     setAwaitingDesktop(true);
+    setConnectionState("connecting");
+    const failedSessionId = dbSessionId;
     setDbSessionId(null);
     setGuacIframeUrl("");
     if (vmId) {
@@ -442,11 +448,22 @@ export default function LabSession() {
     if (guacChromeRetryRef.current < MAX_GUAC_CHROME_RETRIES && vmId) {
       guacChromeRetryRef.current += 1;
       setIframeLoadFailed(false);
-      setConnectionState("connecting");
       setLastError(null);
-      void createGuacSession(vmId);
+      if (failedSessionId) {
+        try {
+          await supabase.functions.invoke("guacamole-proxy", {
+            body: { action: "end-session", session_id: failedSessionId, reason: "guac_chrome_hard_fail" },
+          });
+        } catch (err) {
+          console.error("Failed to clear unusable Guacamole session:", err);
+        }
+      }
+      resetIdempotency(`guac-session:${vmId}`);
+      guacFailureInFlightRef.current = false;
+      await createGuacSession(vmId);
       return;
     }
+    guacFailureInFlightRef.current = false;
     setAwaitingDesktop(false);
     setIframeLoadFailed(true);
     setConnectionState("error");
@@ -461,7 +478,7 @@ export default function LabSession() {
   const handleIframeLoad = () => {
     if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
     if (!isTokenizedGuacUrl(guacamoleUrl) || !/#\/client\//.test(guacamoleUrl)) {
-      handleGuacChromeFailure();
+      void handleGuacChromeFailure();
       return;
     }
     setIframeLoadFailed(false);
@@ -474,7 +491,7 @@ export default function LabSession() {
     const pollDesktop = async () => {
       if (attempt !== guacAttemptRef.current) return;
       if (!isTokenizedGuacUrl(guacamoleUrl) || !/#\/client\//.test(guacamoleUrl)) {
-        handleGuacChromeFailure();
+        void handleGuacChromeFailure();
         return;
       }
 
@@ -484,7 +501,7 @@ export default function LabSession() {
           const nativeGuacChrome = doc.querySelector('input[type="password"], input[name="username"], input[name="password"], form.login-form, .login-ui');
           const nativeGuacFailure = GUAC_FAILURE_COPY.test(doc.body.innerText || doc.body.textContent || "");
           if (nativeGuacChrome || nativeGuacFailure) {
-            handleGuacChromeFailure();
+            void handleGuacChromeFailure();
             return;
           }
         }
@@ -508,7 +525,7 @@ export default function LabSession() {
         return;
       }
       if (Date.now() - startedAt >= GUAC_DESKTOP_CONFIRM_TIMEOUT_MS) {
-        handleGuacChromeFailure();
+        void handleGuacChromeFailure();
         return;
       }
       desktopSettleRef.current = setTimeout(() => { void pollDesktop(); }, GUAC_DESKTOP_POLL_MS);
