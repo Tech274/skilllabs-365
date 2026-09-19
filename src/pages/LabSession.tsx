@@ -500,6 +500,32 @@ export default function LabSession() {
 
             {/* Right: Actions */}
             <div className="flex items-center gap-1">
+              {isWindowsRdp && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <div className="mr-1 flex items-center gap-1.5 rounded-md border border-border/60 px-2 py-1">
+                      <Keyboard className={cn("h-3.5 w-3.5", keyboardHelper ? "text-primary" : "text-muted-foreground")} />
+                      <Switch
+                        id="lab-keyboard-helper"
+                        checked={keyboardHelper}
+                        onCheckedChange={(v) => {
+                          keyboardHelperTouchedRef.current = true;
+                          setKeyboardHelper(v);
+                        }}
+                        className="scale-75 origin-left"
+                      />
+                      <Label htmlFor="lab-keyboard-helper" className="text-[10px] text-muted-foreground cursor-pointer">
+                        Typing
+                      </Label>
+                    </div>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {keyboardHelper
+                      ? "Typing goes straight to your Windows desktop (on by default)"
+                      : "Turn on to type straight into your Windows desktop"}
+                  </TooltipContent>
+                </Tooltip>
+              )}
               {labTemplateId && (
                 <Sheet>
                   <Tooltip>
