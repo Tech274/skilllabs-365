@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
-import { PROVIDER_META, type CloudProvider } from "@/lib/cloud-access";
+import { ACTIVE_CLOUD_PROVIDERS, PROVIDER_META, isActiveCloudProvider, type CloudProvider } from "@/lib/cloud-access";
 
 interface ProviderAccount {
   id: string;
@@ -115,7 +115,7 @@ export default function AdminResourceProviders() {
   useEffect(() => { load(); }, []);
 
   const grouped = useMemo(() => {
-    return accounts.reduce<Record<string, ProviderAccount[]>>((acc, a) => {
+    return accounts.filter((a) => isActiveCloudProvider(a.provider)).reduce<Record<string, ProviderAccount[]>>((acc, a) => {
       (acc[a.provider] ||= []).push(a);
       return acc;
     }, {});
@@ -314,11 +314,11 @@ export default function AdminResourceProviders() {
           <div className="flex items-center justify-center py-24 text-muted-foreground">
             <Loader2 className="h-6 w-6 animate-spin" />
           </div>
-        ) : accounts.length === 0 ? (
+        ) : Object.keys(grouped).length === 0 ? (
           <EmptyState
             icon={Cloud}
             title="No cloud accounts yet"
-            description="Add an Azure subscription, AWS account, or another cloud provider to start issuing lab access."
+            description="Add an AWS account or Azure subscription to start issuing lab access."
             hint="Use the Add provider account button above."
           />
         ) : (
@@ -458,7 +458,7 @@ export default function AdminResourceProviders() {
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {(Object.keys(PROVIDER_META) as CloudProvider[]).map((p) => (
+                    {ACTIVE_CLOUD_PROVIDERS.map((p) => (
                       <SelectItem key={p} value={p}>{PROVIDER_META[p].label}</SelectItem>
                     ))}
                   </SelectContent>

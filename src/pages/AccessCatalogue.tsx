@@ -15,7 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import {
-  PROVIDER_META, TEMPLATE_STATUS_STYLE, formatDuration, formatCredit, bindingFieldsFor,
+  ACTIVE_CLOUD_PROVIDERS, PROVIDER_META, TEMPLATE_STATUS_STYLE, formatDuration, formatCredit, bindingFieldsFor,
   type AccessTemplate, type CloudProvider,
 } from "@/lib/cloud-access";
 
@@ -103,6 +103,7 @@ export default function AccessCatalogue() {
   useEffect(() => { fetchTemplates(); }, []);
 
   const filtered = templates.filter((t) => {
+    if (!ACTIVE_CLOUD_PROVIDERS.some((provider) => provider === t.provider)) return false;
     if (providerFilter !== "all" && t.provider !== providerFilter) return false;
     if (statusFilter !== "all" && t.status !== statusFilter) return false;
     if (search && !t.name.toLowerCase().includes(search.toLowerCase())) return false;
@@ -167,7 +168,6 @@ export default function AccessCatalogue() {
               <SelectItem value="all">All Providers</SelectItem>
               <SelectItem value="aws">AWS</SelectItem>
               <SelectItem value="azure">Azure</SelectItem>
-              <SelectItem value="gcp">GCP</SelectItem>
             </SelectContent>
           </Select>
           <Select value={statusFilter} onValueChange={setStatusFilter}>
@@ -192,7 +192,7 @@ export default function AccessCatalogue() {
             icon={Cloud}
             title={templates.length === 0 ? "No templates yet" : "No templates match your filters"}
             description={templates.length === 0
-              ? "Create your first cloud access template to publish session-based access to AWS, Azure, or GCP consoles."
+              ? "Create your first cloud access template to publish session-based access to AWS or Azure consoles."
               : "Try adjusting search or filter to see more templates."}
             hint={templates.length === 0 ? 'Click "New Template" to start.' : undefined}
           />
@@ -298,7 +298,6 @@ export default function AccessCatalogue() {
                     <SelectContent>
                       <SelectItem value="aws">AWS</SelectItem>
                       <SelectItem value="azure">Azure</SelectItem>
-                      <SelectItem value="gcp">GCP</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>

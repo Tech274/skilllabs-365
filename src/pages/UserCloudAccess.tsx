@@ -21,7 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import {
-  PROVIDER_META, SESSION_STATUS_STYLE, formatDuration, formatCredit,
+  ACTIVE_CLOUD_PROVIDERS, PROVIDER_META, SESSION_STATUS_STYLE, formatDuration, formatCredit,
   type AccessTemplate, type AccessSession, type CloudProvider,
   gcpReadinessFromCreateError,
 } from "@/lib/cloud-access";
@@ -51,7 +51,9 @@ function CatalogueView() {
         .select("*")
         .eq("status", "published")
         .order("created_at", { ascending: false });
-      setTemplates(data || []);
+      setTemplates((data || []).filter((template) =>
+        ACTIVE_CLOUD_PROVIDERS.some((provider) => provider === template.provider),
+      ));
       setLoading(false);
     })();
   }, []);
