@@ -156,7 +156,9 @@ export async function waitForRunningAndTokenizedGuac(
     });
     const status = String(statusData?.status ?? "").toLowerCase();
 
-    if (status === "failed" || status === "terminated" || status === "deallocated") {
+    // deallocated/stopped/starting are NOT fatal: callers remint (start the same
+    // allocation) first and then wait here for `running`.
+    if (status === "failed" || status === "terminated") {
       throw new Error(`Lab entered ${status} state before connect was ready.`);
     }
 
