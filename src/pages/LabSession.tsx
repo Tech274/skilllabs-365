@@ -373,7 +373,19 @@ export default function LabSession() {
       }
     }
 
-    // Trigger VM cleanup/deallocation
+    // Persistent labs: leaving is a DISCONNECT only. The allocation stays so the
+    // learner can start/return inside the window and get the same machine back.
+    // Only soft-expiry (end_date EOD IST) or exhausted minutes deallocate + notify.
+    if (isPersistentLab) {
+      toast({
+        title: "Left the lab",
+        description: "Your lab machine is kept for you — reopen it any time inside your lab window.",
+      });
+      navigate("/labs");
+      return;
+    }
+
+    // Trigger VM cleanup/deallocation (non-persistent labs only)
     if (vmId) {
       try {
         await supabase.functions.invoke("cleanup-idle-labs", {
@@ -383,7 +395,7 @@ export default function LabSession() {
         console.error("Failed to trigger VM cleanup:", err);
       }
     }
-    toast({ title: "Session ended", description: "Your lab session has been terminated and VM is being deallocated.", variant: "destructive" });
+    toast({ title: "Session ended", description: "Your lab session has ended and the machine is being deallocated (not deleted).", variant: "destructive" });
     navigate("/labs");
   };
 
