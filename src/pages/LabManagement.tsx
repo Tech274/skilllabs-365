@@ -36,11 +36,15 @@ interface LabForm {
   region: string;
   status: string;
   provider_account_id: string;
+  /** Persistent labs only — Asia/Kolkata calendar dates (YYYY-MM-DD). */
+  start_date: string;
+  end_date: string;
 }
 
 const emptyForm: LabForm = {
   name: '', description: '', protocol: 'RDP', vm_size: 'Standard_B2s', os_image: 'Windows Server 2022',
   duration: 120, idle_timeout: 20, is_persistent: false, clipboard_enabled: true, file_transfer_enabled: false, region: 'All Regions', status: 'draft', provider_account_id: '',
+  start_date: '', end_date: '',
 };
 
 const statusStyle: Record<string, string> = {
