@@ -464,7 +464,7 @@ export default function LabSession() {
   };
 
   const connectionLabel: Record<ConnectionState, string> = {
-    connecting: "Getting ready…",
+    connecting: reminting ? "Starting your lab machine…" : "Getting ready…",
     connected: "Connected",
     disconnected: "Disconnected",
     error: "Needs attention",
