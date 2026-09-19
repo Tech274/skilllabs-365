@@ -75,6 +75,8 @@ export default function LabSession() {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const { isAdmin, isSuperAdmin, user } = useAuth();
   const [labTemplateId, setLabTemplateId] = useState<string | null>(null);
+  /** Persistent labs keep their allocation: leaving disconnects, it never deallocates. */
+  const [isPersistentLab, setIsPersistentLab] = useState(false);
   const canDebug = isAdmin || isSuperAdmin;
 
   const [connectionState, setConnectionState] = useState<ConnectionState>("connecting");
