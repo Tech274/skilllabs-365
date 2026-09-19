@@ -503,6 +503,7 @@ export default function LabSession() {
       takeGuacReady(vmId);
       resetIdempotency(`guac-session:${vmId}`);
     }
+    loginWallRetryRef.current = false;
     setDbSessionId(null);
     setGuacIframeUrl("");
     setAwaitingDesktop(false);
