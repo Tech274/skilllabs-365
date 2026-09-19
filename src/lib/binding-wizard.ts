@@ -52,11 +52,11 @@ export const BINDING_WIZARDS: Record<WizardProvider, WizardDefinition> = {
       {
         key: "role_arn",
         label: "Role ARN",
-        placeholder: "arn:aws:iam::123456789012:role/SkilltrackLabRole",
+        placeholder: "arn:aws:iam::123456789012:role/SkillHubLabsRole",
         hint: "Must exist in the AWS account linked to this template's resource provider.",
         required: true,
       },
-      { key: "external_id", label: "External ID (recommended)", placeholder: "skilltrack-lab-2026" },
+      { key: "external_id", label: "External ID (recommended)", placeholder: "skillhub-labs-2026" },
       {
         key: "session_policy",
         label: "Inline session policy JSON (optional)",
@@ -113,7 +113,7 @@ export const BINDING_WIZARDS: Record<WizardProvider, WizardDefinition> = {
       {
         key: "resource_group",
         label: "Resource group (recommended)",
-        placeholder: "rg-skilltrack-labs",
+        placeholder: "rg-skillhub-labs",
         hint: "Narrows the assignment from the whole subscription to one resource group.",
       },
       {
@@ -165,7 +165,7 @@ export const BINDING_WIZARDS: Record<WizardProvider, WizardDefinition> = {
       {
         key: "project_id",
         label: "Project ID",
-        placeholder: "skilltrack-labs-prod",
+        placeholder: "skillhub-labs-prod",
         hint: "6–30 lowercase letters, digits or hyphens.",
         required: true,
       },
