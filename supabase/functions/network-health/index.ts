@@ -16,9 +16,9 @@ interface Target {
 }
 
 const TARGETS: Target[] = [
-  { id: "guac_aws", label: "AWS Guacamole", url: "https://guac.skillhub365.co.in/guacamole/" },
-  { id: "guac_azure", label: "Azure Guacamole", url: "https://guac-azure.skillhub365.co.in/guacamole/" },
-  { id: "hub", label: "SkillHub Labs", url: "https://skillhub365.co.in/" },
+  { id: "hub", label: "Hub", url: "https://skillhub365.co.in/" },
+  { id: "guac_aws", label: "Guac AWS", url: "https://guac.skillhub365.co.in/guacamole/" },
+  { id: "guac_azure", label: "Guac Azure", url: "https://guac-azure.skillhub365.co.in/guacamole/" },
 ];
 
 function classifyError(message: string): { status: Health; reason: string } {
