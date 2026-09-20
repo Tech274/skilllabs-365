@@ -18,6 +18,7 @@ import {
 import { loadAzureNetworkDefaults } from "../_shared/azure-network-settings.ts";
 import { checkConnectivity } from "../_shared/connectivity-check.ts";
 import { findResumableVm, RESUMABLE_VM_STATUSES, startCloudVm } from "../_shared/cloud-providers/vm-resume.ts";
+import { buildWalletSnapshot, walletBlockMessage } from "../_shared/lab-wallet.ts";
 
 const SOURCE = "provision-lab";
 
