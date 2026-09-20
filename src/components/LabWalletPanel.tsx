@@ -55,10 +55,12 @@ export function LabWalletPanel({ wallet, className }: { wallet: LabWallet; class
         </p>
       )}
 
+      <p className="font-mono text-[10px] text-muted-foreground">{walletEquation(wallet)} min</p>
+
       {(wallet.exhausted || wallet.windowEnded) && (
         <p className="flex items-center gap-1.5 text-[11px] text-destructive">
           <Clock className="h-3 w-3" />
-          {wallet.exhausted ? "Minutes used up" : "Lab window ended"} — the machine is deallocated and you are notified. Nothing is deleted.
+          {wallet.exhausted ? "Minutes used up" : "Lab window ended"} — Start is blocked. Machine is held (not deleted).
         </p>
       )}
     </div>
