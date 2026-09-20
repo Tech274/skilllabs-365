@@ -28,6 +28,8 @@ export type ResumableVm = {
   private_ip: string | null;
   provider_account_id: string | null;
   expires_at: string | null;
+  /** Cloud region the allocation lives in — AWS StartInstances must target it. */
+  region?: string | null;
 };
 
 /** Newest reusable VM this learner already holds for this template, if any. */

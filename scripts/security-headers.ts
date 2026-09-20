@@ -22,8 +22,11 @@ const LOVABLE = ["https://*.lovable.app", "https://*.lovableproject.com"];
 const GOOGLE_FONTS_CSS = ["https://fonts.googleapis.com"];
 const GOOGLE_FONTS_FILES = ["https://fonts.gstatic.com"];
 
-/** Guacamole gateway (embedded in an iframe on the lab session page). */
-const GUACAMOLE = ["https://guac.skillhub365.co.in"];
+/** Guacamole gateways (AWS + Azure) embedded in an iframe on the lab session page. */
+const GUACAMOLE = [
+  "https://guac.skillhub365.co.in",
+  "https://guac-azure.skillhub365.co.in",
+];
 
 /** Cloud consoles opened from a generated access link. */
 const CLOUD_CONSOLES = [
