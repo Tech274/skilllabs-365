@@ -238,7 +238,10 @@ export default function StudentDashboard() {
             </Card>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {labs.map((lab, i) => (
+              {labs.map((lab, i) => {
+                const wallet = buildLabWallet(lab, sessions);
+                const blocked = isStartBlocked(wallet);
+                return (
                 <motion.div
                   key={lab.id}
                   initial={{ opacity: 0, y: 12 }}
