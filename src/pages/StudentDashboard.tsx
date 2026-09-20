@@ -284,8 +284,13 @@ export default function StudentDashboard() {
                       cancelling={provisioning.cancelling}
                     />
                   )}
-                  <Button size="sm" className="w-full gap-2" disabled={launchingId === lab.id || (provisioning.isProvisioning && provisioning.labId === lab.id)} onClick={() => handleLaunchLab(lab)}>
-                    {(launchingId === lab.id || (provisioning.isProvisioning && provisioning.labId === lab.id)) ? (
+                  {blocked && (
+                    <p className="text-[11px] text-destructive">{startBlockedMessage(wallet)}</p>
+                  )}
+                  <Button size="sm" className="w-full gap-2" disabled={blocked || launchingId === lab.id || (provisioning.isProvisioning && provisioning.labId === lab.id)} onClick={() => handleLaunchLab(lab)}>
+                    {blocked ? (
+                      <><AlertCircle className="h-3.5 w-3.5" /> {wallet.windowEnded ? "Window ended" : "Minutes used up"}</>
+                    ) : (launchingId === lab.id || (provisioning.isProvisioning && provisioning.labId === lab.id)) ? (
                       <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Provisioning...</>
                     ) : launchErrors[lab.id] ? (
                       <><AlertCircle className="h-3.5 w-3.5" /> Retry Launch</>
@@ -294,7 +299,8 @@ export default function StudentDashboard() {
                     )}
                   </Button>
                 </motion.div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
