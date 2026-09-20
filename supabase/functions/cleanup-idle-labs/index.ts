@@ -563,8 +563,25 @@ Deno.serve(async (req) => {
           expires_at: vm.expires_at ?? null,
           region: vm.region ?? null,
         });
-        if (!started) {
-          return new Response(JSON.stringify({ error: "Cloud start rejected", vm_id: targetVmId }), {
+        if (!started.ok) {
+          console.error(JSON.stringify({
+            event: "vm_start_failed",
+            vm_id: targetVmId,
+            provider,
+            region: vm.region ?? null,
+            aws_state: started.awsState ?? null,
+            detail: started.detail ?? null,
+          }));
+          return new Response(JSON.stringify({
+            error: started.detail
+              ? `Cloud start rejected: ${started.detail}`
+              : "Cloud start rejected",
+            detail: started.detail ?? null,
+            aws_state: started.awsState ?? null,
+            provider,
+            region: vm.region ?? null,
+            vm_id: targetVmId,
+          }), {
             status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" },
           });
         }
