@@ -7,9 +7,14 @@
  *
  * Soft-expiry (end_date EOD IST, or minutes exhausted) also deallocates + notifies.
  * Exhausted wallet blocks Start; the VM is held, never silently terminated.
+ *
+ * AWS: Start must be describe-first. Leave can report cloud_stop_ok:false while
+ * EC2 is still `running`/`stopping`; calling StartInstances then fails with
+ * IncorrectInstanceState. We describe, treat running/pending as success, wait
+ * out `stopping`, and surface the real AWS Code/Message on failure.
  */
 
-import { ec2Action, resolveAwsRuntime } from "./aws-runtime.ts";
+import { describeAwsInstance, ec2Action, resolveAwsRuntime } from "./aws-runtime.ts";
 import { resolveAzureRuntime } from "./azure-runtime.ts";
 
 type SupabaseLike = {
@@ -30,6 +35,13 @@ export type ResumableVm = {
   expires_at: string | null;
   /** Prefer this region for AWS StartInstances (same allocation). */
   region?: string | null;
+};
+
+/** Outcome of a cloud Start — never a bare boolean, Ops needs the detail. */
+export type StartCloudVmResult = {
+  ok: boolean;
+  detail?: string;
+  awsState?: string;
 };
 
 /** Newest reusable VM this learner already holds for this template, if any. */
@@ -69,26 +81,84 @@ async function azureToken(rt: { tenantId: string; clientId: string; clientSecret
   return (await res.json()).access_token as string;
 }
 
+/** Pull `<Code>…</Code><Message>…</Message>` out of an EC2 error response. */
+export function parseAwsEc2ErrorXml(xml: string): string {
+  const code = xml.match(/<Code>([^<]+)<\/Code>/)?.[1]?.trim();
+  const message = xml.match(/<Message>([^<]+)<\/Message>/)?.[1]?.trim();
+  if (code && message) return `${code}: ${message}`;
+  if (code) return code;
+  if (message) return message;
+  return xml.trim().slice(0, 300);
+}
+
+const STOPPING_POLL_MS = 6_000;
+const STOPPING_TIMEOUT_MS = 90_000;
+
 /**
- * Power the existing allocation back on. Returns true when the cloud accepted the
- * start; the VM row is never deleted or recreated here.
+ * Power the existing allocation back on. The VM row is never deleted or
+ * recreated here.
  */
 export async function startCloudVm(
   supabase: SupabaseLike,
   provider: string,
   vm: ResumableVm,
-): Promise<boolean> {
-  if (!vm.azure_vm_id) return false;
+): Promise<StartCloudVmResult> {
+  if (!vm.azure_vm_id) return { ok: false, detail: "VM has no cloud instance id" };
 
   if (provider === "aws") {
     const rt = await resolveAwsRuntime(supabase, vm.provider_account_id);
     if (vm.region) rt.defaultRegion = String(vm.region);
+
+    let state: string;
+    try {
+      state = (await describeAwsInstance(rt, vm.azure_vm_id)).state;
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      console.error("startCloudVm describe failed", detail);
+      return { ok: false, detail };
+    }
+
+    if (state === "running" || state === "pending") {
+      // Already live (Leave's Stop never landed) — idempotent success.
+      return { ok: true, awsState: state };
+    }
+    if (state === "terminated" || state === "shutting-down") {
+      return {
+        ok: false,
+        awsState: state,
+        detail: `Instance is ${state} and cannot be started. The allocation is gone on the cloud side.`,
+      };
+    }
+    if (state === "stopping") {
+      const deadline = Date.now() + STOPPING_TIMEOUT_MS;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, STOPPING_POLL_MS));
+        try {
+          state = (await describeAwsInstance(rt, vm.azure_vm_id)).state;
+        } catch (e) {
+          const detail = e instanceof Error ? e.message : String(e);
+          console.error("startCloudVm describe (stopping poll) failed", detail);
+          return { ok: false, awsState: "stopping", detail };
+        }
+        if (state !== "stopping") break;
+      }
+      if (state === "running" || state === "pending") return { ok: true, awsState: state };
+      if (state === "stopping") {
+        return {
+          ok: false,
+          awsState: "stopping",
+          detail: "Instance is still stopping after 90s — try Start again in a moment.",
+        };
+      }
+    }
+
     const res = await ec2Action(rt, "StartInstances", { "InstanceId.1": vm.azure_vm_id });
     if (!res.ok) {
-      console.error(`StartInstances failed (${res.status}): ${res.text.slice(0, 300)}`);
-      return false;
+      const detail = parseAwsEc2ErrorXml(res.text);
+      console.error(`StartInstances failed (${res.status}): ${detail}`);
+      return { ok: false, awsState: state, detail };
     }
-    return true;
+    return { ok: true, awsState: state };
   }
 
   const rt = await resolveAzureRuntime(supabase, vm.provider_account_id);
@@ -100,8 +170,9 @@ export async function startCloudVm(
     { method: "POST", headers: { Authorization: `Bearer ${token}` } },
   );
   if (!res.ok) {
-    console.error(`Azure start failed for ${name} (${res.status}): ${(await res.text()).slice(0, 300)}`);
-    return false;
+    const detail = (await res.text()).slice(0, 300);
+    console.error(`Azure start failed for ${name} (${res.status}): ${detail}`);
+    return { ok: false, detail: `Azure start failed (${res.status}): ${detail}` };
   }
-  return true;
+  return { ok: true };
 }
