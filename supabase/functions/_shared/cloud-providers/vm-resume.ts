@@ -28,7 +28,7 @@ export type ResumableVm = {
   private_ip: string | null;
   provider_account_id: string | null;
   expires_at: string | null;
-  /** Cloud region the allocation lives in — AWS StartInstances must target it. */
+  /** Prefer this region for AWS StartInstances (same allocation). */
   region?: string | null;
 };
 
@@ -82,7 +82,6 @@ export async function startCloudVm(
 
   if (provider === "aws") {
     const rt = await resolveAwsRuntime(supabase, vm.provider_account_id);
-    // Start in the region the allocation actually lives in.
     if (vm.region) rt.defaultRegion = String(vm.region);
     const res = await ec2Action(rt, "StartInstances", { "InstanceId.1": vm.azure_vm_id });
     if (!res.ok) {
