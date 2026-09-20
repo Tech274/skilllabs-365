@@ -26,6 +26,7 @@ import { HUB_WHATSAPP_UPSELL, readStoredHandoff } from "@/lib/skilltrack-handoff
 import { MessageCircle } from "lucide-react";
 import { LabWalletPanel } from "@/components/LabWalletPanel";
 import { buildLabWallet, isStartBlocked, startBlockedMessage } from "@/lib/lab-wallet";
+import { isResumableStatus, remintAndWaitRunning } from "@/lib/lab-remint";
 
 type LabTemplate = Tables<"lab_templates">;
 type Session = Tables<"sessions">;
@@ -48,18 +49,33 @@ export default function StudentDashboard() {
   const [launchErrors, setLaunchErrors] = useState<Record<string, string>>({});
   const [launchErrorPayloads, setLaunchErrorPayloads] = useState<Record<string, { missing_fields?: string[]; setting?: string; suggestion?: string } | null>>({});
   const [hasLabGrant, setHasLabGrant] = useState<boolean | null>(null);
+  /** Own allocations keyed by lab_template_id — Start resumes same vm_id when deallocated. */
+  const [ownedVmsByLab, setOwnedVmsByLab] = useState<Record<string, { id: string; status: string }>>({});
   const handoff = readStoredHandoff();
 
   useEffect(() => {
     if (!user) return;
     const load = async () => {
-      const [labRes, sessionRes, grants] = await Promise.all([
+      const [labRes, sessionRes, grants, vmRes] = await Promise.all([
         supabase.from("lab_templates").select("*").eq("status", "published").order("name"),
         supabase.from("sessions").select("*").eq("user_id", user.id).order("started_at", { ascending: false }),
         listGrants({ userId: user.id }).catch(() => []),
+        supabase
+          .from("virtual_machines")
+          .select("id, status, lab_template_id, created_at")
+          .eq("user_id", user.id)
+          .in("status", ["deallocated", "stopped", "provisioning", "starting", "running", "idle"])
+          .order("created_at", { ascending: false }),
       ]);
       setLabs(labRes.data ?? []);
       setSessions(sessionRes.data ?? []);
+      const byLab: Record<string, { id: string; status: string }> = {};
+      for (const row of vmRes.data ?? []) {
+        const tid = row.lab_template_id as string | null;
+        if (!tid || byLab[tid]) continue; // newest first
+        byLab[tid] = { id: row.id as string, status: String(row.status) };
+      }
+      setOwnedVmsByLab(byLab);
       const active = (grants || []).filter((g: GrantRow) => g.active !== false);
       const cert = (handoff?.cert || "").toLowerCase();
       if (!cert) {
@@ -86,24 +102,57 @@ export default function StudentDashboard() {
     }
     const wallet = buildLabWallet(lab, sessions);
     if (isStartBlocked(wallet)) {
-      const blocked = startBlockedMessage(wallet);
-      setLaunchErrors((prev) => ({ ...prev, [lab.id]: blocked }));
-      toast({ title: "Start blocked", description: blocked, variant: "destructive" });
+      const message = startBlockedMessage(wallet);
+      setLaunchErrors((prev) => ({ ...prev, [lab.id]: message }));
+      toast({ title: wallet.exhausted ? "Lab minutes used up" : "Lab window ended", description: message, variant: "destructive" });
       return;
     }
     setLaunchingId(lab.id);
     setLaunchErrors((prev) => ({ ...prev, [lab.id]: "" }));
     try {
+      const existing = ownedVmsByLab[lab.id];
+      // Start-from-deallocated: resume SAME vm_id via start-vm.
+      // Do NOT call provision-lab for remint — non-persistent would spin a NEW VM (Lex refused).
+      if (existing && isResumableStatus(existing.status)) {
+        toast({ title: "Starting lab", description: "Resuming your existing machine…" });
+        provisioning.startProvisioning(lab.id, lab.name, existing.id);
+        await remintAndWaitRunning({
+          vmId: existing.id,
+          labTemplateId: lab.id,
+        });
+        setOwnedVmsByLab((prev) => ({
+          ...prev,
+          [lab.id]: { id: existing.id, status: "running" },
+        }));
+        toast({ title: "Almost ready", description: "Finishing secure desktop setup…" });
+        return;
+      }
+
+      // Live allocation already exists — hand the same vm_id into the provisioner poll.
+      if (existing && ["provisioning", "starting", "running", "idle"].includes(existing.status.toLowerCase())) {
+        provisioning.startProvisioning(lab.id, lab.name, existing.id);
+        toast({ title: "Lab starting", description: "Your lab is getting ready…" });
+        return;
+      }
+
       const { data, error } = await supabase.functions.invoke("provision-lab", {
         body: { lab_template_id: lab.id },
         headers: idempotencyHeaders(`provision:${lab.id}`),
       });
       if (error || data?.error) {
-        if (data?.code === "LAB_MINUTES_EXHAUSTED" || data?.code === "LAB_WINDOW_ENDED") {
-          throw new Error(data.error);
-        }
         if (data?.error) setLaunchErrorPayloads((prev) => ({ ...prev, [lab.id]: data }));
+        const code = String(data?.code ?? "");
+        if (code === "LAB_MINUTES_EXHAUSTED" || code === "LAB_WINDOW_ENDED") {
+          throw new Error(String(data.error));
+        }
         throw new Error(await readFunctionError(error, data));
+      }
+
+      if (data?.vm_id) {
+        setOwnedVmsByLab((prev) => ({
+          ...prev,
+          [lab.id]: { id: data.vm_id, status: String(data.status ?? "provisioning") },
+        }));
       }
 
       if (data.status === "running") {
@@ -238,10 +287,7 @@ export default function StudentDashboard() {
             </Card>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {labs.map((lab, i) => {
-                const wallet = buildLabWallet(lab, sessions);
-                const blocked = isStartBlocked(wallet);
-                return (
+              {labs.map((lab, i) => (
                 <motion.div
                   key={lab.id}
                   initial={{ opacity: 0, y: 12 }}
@@ -254,7 +300,7 @@ export default function StudentDashboard() {
                     <h3 className="text-sm font-semibold text-foreground">{lab.name}</h3>
                   </div>
                   <p className="text-xs text-muted-foreground line-clamp-2">{lab.description}</p>
-                  <LabWalletPanel wallet={wallet} />
+                  <LabWalletPanel wallet={buildLabWallet(lab, sessions)} />
                   <div className="grid grid-cols-2 gap-2 text-center">
                     <div className="rounded-lg bg-muted/50 p-2">
                       <p className="text-sm font-mono font-semibold text-foreground">{lab.protocol}</p>
@@ -269,38 +315,64 @@ export default function StudentDashboard() {
                     <Badge variant="outline" className="text-[10px] font-mono">{lab.vm_size}</Badge>
                     <Badge variant="outline" className="text-[10px]">{lab.region}</Badge>
                   </div>
-                  {launchErrors[lab.id] && (
-                    <ProvisioningErrorPanel
-                      message={launchErrors[lab.id]}
-                      payload={launchErrorPayloads[lab.id]}
-                      learnerFacing
-                    />
-                  )}
-                  {provisioning.isProvisioning && provisioning.labId === lab.id && (
-                    <ProvisioningProgress
-                      startedAt={provisioning.startedAt!}
-                      vmId={provisioning.vmId}
-                      onCancel={provisioning.cancelProvisioning}
-                      cancelling={provisioning.cancelling}
-                    />
-                  )}
-                  {blocked && (
-                    <p className="text-[11px] text-destructive">{startBlockedMessage(wallet)}</p>
-                  )}
-                  <Button size="sm" className="w-full gap-2" disabled={blocked || launchingId === lab.id || (provisioning.isProvisioning && provisioning.labId === lab.id)} onClick={() => handleLaunchLab(lab)}>
-                    {blocked ? (
-                      <><AlertCircle className="h-3.5 w-3.5" /> {wallet.windowEnded ? "Window ended" : "Minutes used up"}</>
-                    ) : (launchingId === lab.id || (provisioning.isProvisioning && provisioning.labId === lab.id)) ? (
-                      <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Provisioning...</>
-                    ) : launchErrors[lab.id] ? (
-                      <><AlertCircle className="h-3.5 w-3.5" /> Retry Launch</>
-                    ) : (
-                      <><Play className="h-3.5 w-3.5" /> Launch Lab</>
-                    )}
-                  </Button>
+                  {(() => {
+                    const wallet = buildLabWallet(lab, sessions);
+                    const blocked = isStartBlocked(wallet);
+                    return (
+                      <>
+                        {blocked && (
+                          <p className="text-[11px] text-destructive leading-snug">
+                            {startBlockedMessage(wallet)}
+                          </p>
+                        )}
+                        {launchErrors[lab.id] && !blocked && (
+                          <ProvisioningErrorPanel
+                            message={launchErrors[lab.id]}
+                            payload={launchErrorPayloads[lab.id]}
+                            learnerFacing
+                          />
+                        )}
+                        {provisioning.isProvisioning && provisioning.labId === lab.id && (
+                          <ProvisioningProgress
+                            startedAt={provisioning.startedAt!}
+                            vmId={provisioning.vmId}
+                            onCancel={provisioning.cancelProvisioning}
+                            cancelling={provisioning.cancelling}
+                          />
+                        )}
+                        <Button
+                          size="sm"
+                          className="w-full gap-2"
+                          disabled={
+                            blocked ||
+                            launchingId === lab.id ||
+                            (provisioning.isProvisioning && provisioning.labId === lab.id)
+                          }
+                          onClick={() => handleLaunchLab(lab)}
+                        >
+                          {(() => {
+                            const owned = ownedVmsByLab[lab.id];
+                            const canResume = owned && isResumableStatus(owned.status);
+                            if (launchingId === lab.id || (provisioning.isProvisioning && provisioning.labId === lab.id)) {
+                              return <><Loader2 className="h-3.5 w-3.5 animate-spin" /> {canResume ? "Starting…" : "Provisioning..."}</>;
+                            }
+                            if (blocked) {
+                              return <><AlertCircle className="h-3.5 w-3.5" /> {wallet.exhausted ? "Minutes used up" : "Window ended"}</>;
+                            }
+                            if (launchErrors[lab.id]) {
+                              return <><AlertCircle className="h-3.5 w-3.5" /> {canResume ? "Retry Start" : "Retry Launch"}</>;
+                            }
+                            if (canResume) {
+                              return <><Play className="h-3.5 w-3.5" /> Start</>;
+                            }
+                            return <><Play className="h-3.5 w-3.5" /> Launch Lab</>;
+                          })()}
+                        </Button>
+                      </>
+                    );
+                  })()}
                 </motion.div>
-                );
-              })}
+              ))}
             </div>
           )}
         </div>
