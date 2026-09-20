@@ -887,7 +887,7 @@ export default function LabSession() {
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>
-                  {isPersistentLab ? "Leave lab (machine stays allocated)" : "End Session"}
+                  Leave lab (soft-stop — Start resumes same VM)
                 </TooltipContent>
               </Tooltip>
             </div>
