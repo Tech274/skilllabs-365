@@ -654,29 +654,24 @@ export default function LabSession() {
     setAwaitingDesktop(false);
 
 
-    // Persistent labs: leaving is a DISCONNECT only. The allocation stays so the
-    // learner can start/return inside the window and get the same machine back.
-    // Only soft-expiry (end_date EOD IST) or exhausted minutes deallocate + notify.
-    if (persistent) {
-      toast({
-        title: "Left the lab",
-        description: "Your lab machine is kept for you — reopen it any time inside your lab window.",
-      });
-      navigate("/labs");
-      return;
-    }
-
-    // Trigger VM cleanup/deallocation (non-persistent labs only)
+    // Leave = soft-stop. Billable minutes are deducted from the wallet and the
+    // SAME VM is deallocated (never deleted) — Start resumes that allocation.
+    let walletCopy =
+      "Your lab machine was soft-stopped (not deleted) — Start resumes the same machine.";
     if (vmId) {
       try {
-        await supabase.functions.invoke("cleanup-idle-labs", {
-          body: { action: "manual-stop" },
+        const { data } = await supabase.functions.invoke("cleanup-idle-labs", {
+          body: { action: "learner-leave", vm_id: vmId, reason: "learner_leave" },
         });
+        const w = data?.wallet;
+        if (w && typeof w.allocated_minutes === "number") {
+          walletCopy = `${w.allocated_minutes} − ${w.used_minutes} = ${w.remaining_minutes} min remaining. Machine soft-stopped (not deleted) — Start resumes the same machine.`;
+        }
       } catch (err) {
-        console.error("Failed to trigger VM cleanup:", err);
+        console.error("Failed to soft-stop lab on leave:", err);
       }
     }
-    toast({ title: "Session ended", description: "Your lab session has ended and the machine is being deallocated (not deleted).", variant: "destructive" });
+    toast({ title: "Left the lab", description: walletCopy });
     navigate("/labs");
   };
 
