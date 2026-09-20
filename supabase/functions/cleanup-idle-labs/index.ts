@@ -327,6 +327,68 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Learner Leave: end the session (minutes deducted), soft-stop the SAME VM.
+    // NEVER delete — Start resumes this allocation.
+    if (action === "learner-leave") {
+      if (!targetVmId) return errorResponse("vm_id required", 400);
+
+      const { data: vm } = await supabase
+        .from("virtual_machines")
+        .select("id, azure_vm_id, status, user_id, lab_template_id, provider_account_id, region")
+        .eq("id", targetVmId)
+        .maybeSingle();
+      if (!vm) return errorResponse("VM not found", 404);
+
+      const forbidden = await requireOwnerOrAdmin(auth, vm.user_id);
+      if (forbidden) return forbidden;
+
+      const leftAt = new Date().toISOString();
+      await supabase
+        .from("sessions")
+        .update({ ended_at: leftAt, status: "completed", disconnect_reason: "learner_leave" })
+        .eq("vm_id", targetVmId)
+        .eq("status", "active");
+
+      let deallocated = false;
+      if (vm.azure_vm_id && !["terminated", "deallocated", "failed"].includes(String(vm.status || ""))) {
+        try {
+          deallocated = await stopCloudVm(supabase, azureFor, vm);
+        } catch (e) {
+          console.error("learner-leave: soft-stop failed", e);
+        }
+      }
+      if (deallocated || String(vm.status || "") !== "terminated") {
+        await markVmEnded(supabase, targetVmId, {
+          status: "deallocated",
+          ended_by: auth.userId,
+          ended_reason: actionReason || "learner_leave",
+          ended_at: leftAt,
+        });
+      }
+
+      // Wallet snapshot after deduction (allocated − used = remaining).
+      const { data: template } = await supabase
+        .from("lab_templates")
+        .select("duration, is_persistent, start_date, end_date")
+        .eq("id", vm.lab_template_id)
+        .maybeSingle();
+      const { data: usedSessions } = await supabase
+        .from("sessions")
+        .select("started_at, ended_at")
+        .eq("user_id", vm.user_id)
+        .eq("lab_template_id", vm.lab_template_id);
+      const wallet = buildWalletSnapshot(template ?? {}, usedSessions ?? []);
+
+      return jsonResponse({
+        success: true,
+        action: "learner-leave",
+        vm_id: targetVmId,
+        deleted: false,
+        wallet,
+        correlation_id: correlationId,
+      });
+    }
+
     // Handle targeted stop/delete actions
     if ((action === "stop-vm" || action === "delete-vm" || action === "start-vm") && targetVmId) {
       const { data: vm } = await supabase
