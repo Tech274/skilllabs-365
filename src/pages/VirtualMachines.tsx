@@ -15,7 +15,7 @@ import {
   Server,
   Info,
   Monitor,
-  PlayCircle,
+  Play,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VMStatus } from "@/lib/types";
@@ -112,7 +112,8 @@ export default function VirtualMachines() {
   const provisioningIdsKey = useMemo(
     () =>
       vms
-        .filter((vm) => vm.status === "provisioning")
+        // Poll Start-from-deallocated ("starting") as well as fresh provision.
+        .filter((vm) => vm.status === "provisioning" || vm.status === "starting")
         .map((vm) => vm.id)
         .sort()
         .join(","),
@@ -200,6 +201,7 @@ export default function VirtualMachines() {
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
       toast({ title: "VM Stopped", description: `Machine ${vmId.slice(0, 8)}… is being deallocated.` });
+      setVms((prev) => prev.map((vm) => (vm.id === vmId ? { ...vm, status: "deallocated" } : vm)));
     } catch (err: unknown) {
       toast({
         title: "Failed to stop VM",
@@ -211,16 +213,20 @@ export default function VirtualMachines() {
     }
   };
 
-  /** Admin Start — resumes the SAME allocation; never provisions a new machine. */
-  const handleStartVM = async (vmId: string) => {
-    setActionLoading(vmId);
+  /** Admin Start: resume the SAME Stopped/Deallocated allocation (never provision new). */
+  const handleStartVM = async (vm: VMRow) => {
+    setActionLoading(vm.id);
     try {
       const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
-        body: { action: "start-vm", vm_id: vmId, reason: "admin_start" },
+        body: { action: "start-vm", vm_id: vm.id, reason: "admin_start" },
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
-      toast({ title: "VM Starting", description: `Machine ${vmId.slice(0, 8)}… is powering back on.` });
+      toast({
+        title: "VM Starting",
+        description: `Machine ${vm.instanceName || vm.id.slice(0, 8)}… is powering on (same allocation).`,
+      });
+      setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "starting" } : row)));
     } catch (err: unknown) {
       toast({
         title: "Failed to start VM",
@@ -356,7 +362,7 @@ export default function VirtualMachines() {
   }, [fetchVMs]);
 
   // Admin Allocation does not use learner use-provisioning — poll check-vm-status
-  // for rows still in provisioning so Azure Running flips Hub status to running.
+  // for rows still in provisioning/starting so cloud Running flips Hub to running.
   // Throttled: at most one wave every 15s, sequential invokes, max 8 per wave.
   useEffect(() => {
     if (!provisioningIdsKey) return;
@@ -375,7 +381,7 @@ export default function VirtualMachines() {
               body: { vm_id: vmId },
             });
             const nextStatus = data?.status as string | undefined;
-            if (!nextStatus || nextStatus === "provisioning") continue;
+            if (!nextStatus || nextStatus === "provisioning" || nextStatus === "starting") continue;
             setVms((prev) =>
               prev.map((vm) =>
                 vm.id === vmId
@@ -432,6 +438,7 @@ export default function VirtualMachines() {
     "failed",
   ];
   const isActiveStatus = (s: string) => ["running", "idle", "provisioning", "starting"].includes(s);
+  const isResumableStatus = (s: string) => ["stopped", "deallocated"].includes(s);
   const hasSelection = selectedIds.size > 0;
 
   return (
@@ -468,9 +475,10 @@ export default function VirtualMachines() {
               <code className="text-[10px]">virtual_machines</code> yet.
             </p>
             <p>
-              Actions: <span className="font-medium text-foreground">Connect / Stop / Delete</span> via{" "}
-              <code className="text-[10px]">cleanup-idle-labs</code>. Start / Reset / Heartbeat are not
-              shown (no backend support).
+              Actions: <span className="font-medium text-foreground">Connect / Start / Stop / Delete</span>{" "}
+              via <code className="text-[10px]">cleanup-idle-labs</code>. Start resumes the same
+              Stopped/Deallocated allocation (never provisions a new machine). Soft Stop deallocates
+              only — it never purges.
             </p>
           </div>
         </div>
@@ -673,8 +681,26 @@ export default function VirtualMachines() {
                       </td>
                       <td className="px-5 py-3">
                         <div className="flex gap-1">
-                          {/* Super Admin barge-in: Connect is ALWAYS visible, whoever owns the
-                              VM and whatever its status. Other roles keep the live-only Connect.
+                          {isResumableStatus(vm.status) && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button
+                                  className="p-1.5 rounded hover:bg-success/10 text-success transition-colors disabled:opacity-40"
+                                  title="Start (resume same VM)"
+                                  disabled={actionLoading === vm.id || !vm.azure_vm_id}
+                                  onClick={() => handleStartVM(vm)}
+                                >
+                                  {actionLoading === vm.id ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <Play className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent>Start — resume same allocation (no new VM)</TooltipContent>
+                            </Tooltip>
+                          )}
+                          {/* Admin Connect barge on Running/Idle; Super Admin always visible.
                               Learner Connect UX is untouched. */}
                           {(isSuperAdmin || ["running", "idle"].includes(vm.status)) && (
                             <Tooltip>
@@ -699,26 +725,6 @@ export default function VirtualMachines() {
                                     : "Admin Connect (barge-in) — machine is not live; start it first"
                                   : "Connect (admin)"}
                               </TooltipContent>
-                            </Tooltip>
-                          )}
-                          {/* Admin Start — resumes the same allocation (stopped/deallocated). */}
-                          {["stopped", "deallocated"].includes(vm.status) && (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <button
-                                  className="p-1.5 rounded hover:bg-success/10 text-success transition-colors disabled:opacity-40"
-                                  title="Start"
-                                  disabled={actionLoading === vm.id}
-                                  onClick={() => handleStartVM(vm.id)}
-                                >
-                                  {actionLoading === vm.id ? (
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                  ) : (
-                                    <PlayCircle className="h-3.5 w-3.5" />
-                                  )}
-                                </button>
-                              </TooltipTrigger>
-                              <TooltipContent>Start — resumes this same machine</TooltipContent>
                             </Tooltip>
                           )}
                           <Tooltip>
