@@ -84,6 +84,13 @@ export default function StudentDashboard() {
       toast({ title: "Lab access pending", description: "Ops must grant Hub access after payment.", variant: "destructive" });
       return;
     }
+    const wallet = buildLabWallet(lab, sessions);
+    if (isStartBlocked(wallet)) {
+      const blocked = startBlockedMessage(wallet);
+      setLaunchErrors((prev) => ({ ...prev, [lab.id]: blocked }));
+      toast({ title: "Start blocked", description: blocked, variant: "destructive" });
+      return;
+    }
     setLaunchingId(lab.id);
     setLaunchErrors((prev) => ({ ...prev, [lab.id]: "" }));
     try {
