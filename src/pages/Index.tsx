@@ -2,7 +2,7 @@ import { DashboardLayout } from "@/components/DashboardLayout";
 import { MetricCard } from "@/components/MetricCard";
 import { StatusBadge } from "@/components/StatusBadge";
 import type { VMStatus } from "@/lib/types";
-import { Server, Activity, Clock, Globe, Loader2, AlertTriangle, Cpu, Trash2 } from "lucide-react";
+import { Server, Activity, Clock, Globe, Loader2, AlertTriangle, Cpu, Trash2, Monitor } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -74,6 +74,7 @@ interface VMRow {
   idle_minutes: number;
   created_at?: string;
   azure_vm_id?: string | null;
+  lab_template_id?: string | null;
   userName?: string;
   labName?: string;
   instanceName?: string | null;
