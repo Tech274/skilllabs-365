@@ -15,6 +15,7 @@ import {
   Server,
   Info,
   Monitor,
+  PlayCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VMStatus } from "@/lib/types";
@@ -698,6 +699,26 @@ export default function VirtualMachines() {
                                     : "Admin Connect (barge-in) — machine is not live; start it first"
                                   : "Connect (admin)"}
                               </TooltipContent>
+                            </Tooltip>
+                          )}
+                          {/* Admin Start — resumes the same allocation (stopped/deallocated). */}
+                          {["stopped", "deallocated"].includes(vm.status) && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button
+                                  className="p-1.5 rounded hover:bg-success/10 text-success transition-colors disabled:opacity-40"
+                                  title="Start"
+                                  disabled={actionLoading === vm.id}
+                                  onClick={() => handleStartVM(vm.id)}
+                                >
+                                  {actionLoading === vm.id ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <PlayCircle className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent>Start — resumes this same machine</TooltipContent>
                             </Tooltip>
                           )}
                           <Tooltip>
