@@ -1071,6 +1071,10 @@ export default function LabSession() {
                 <iframe
                   ref={iframeRef}
                   // Fail closed: only a tokenized Guac client deep link may ever load.
+                  // Chicken-and-egg: the frame MUST load (hidden, opacity-0, under the
+                  // Hub cover) so Guac JS can open the tunnel that connection-health
+                  // then observes. Never `display:none` / unmounted — that kills the
+                  // tunnel and ready:true could never happen.
                   src={isTokenizedGuacUrl(guacamoleUrl) ? guacamoleUrl : undefined}
                   className={cn(
                     "h-full w-full border-0 transition-opacity duration-200",
