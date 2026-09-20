@@ -254,7 +254,7 @@ export default function StudentDashboard() {
                     <h3 className="text-sm font-semibold text-foreground">{lab.name}</h3>
                   </div>
                   <p className="text-xs text-muted-foreground line-clamp-2">{lab.description}</p>
-                  <LabWalletPanel wallet={buildLabWallet(lab, sessions)} />
+                  <LabWalletPanel wallet={wallet} />
                   <div className="grid grid-cols-2 gap-2 text-center">
                     <div className="rounded-lg bg-muted/50 p-2">
                       <p className="text-sm font-mono font-semibold text-foreground">{lab.protocol}</p>
