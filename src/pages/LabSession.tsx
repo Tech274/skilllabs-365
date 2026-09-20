@@ -615,9 +615,8 @@ export default function LabSession() {
 
 
   const handleEndSession = async () => {
-    // Persistence MUST be known before Leave acts. If facts have not landed yet,
-    // resolve them now — we must never manual-stop a persistent allocation.
-    let persistent = isPersistentLab;
+    // Persistence facts are informational for Leave copy — Leave is always a
+    // soft-stop of the SAME allocation, never a delete.
     if (!vmFactsLoaded && vmId) {
       const { data: vm } = await supabase
         .from("virtual_machines")
@@ -625,9 +624,9 @@ export default function LabSession() {
         .eq("id", vmId)
         .maybeSingle();
       const tpl = Array.isArray(vm?.lab_templates) ? vm?.lab_templates[0] : vm?.lab_templates;
-      persistent = Boolean((tpl as { is_persistent?: boolean } | null)?.is_persistent);
-      setIsPersistentLab(persistent);
+      setIsPersistentLab(Boolean((tpl as { is_persistent?: boolean } | null)?.is_persistent));
     }
+
 
     if (dbSessionId) {
       try {
