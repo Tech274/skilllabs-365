@@ -228,9 +228,10 @@ Deno.serve(async (req) => {
     } catch { /* no body = scheduled run */ }
     const correlationId = correlationIdFrom(req);
 
-    // `cancel-provisioning` is the only student-callable action: it is scoped to
-    // the caller's own VM. Everything else stays admin / service-role only.
-    const auth = action === "cancel-provisioning"
+    // `cancel-provisioning` and `learner-leave` are the student-callable actions:
+    // both are scoped to the caller's own VM. Everything else stays admin /
+    // service-role only.
+    const auth = (action === "cancel-provisioning" || action === "learner-leave")
       ? await requireUser(req)
       : await requireAdmin(req);
     if (auth instanceof Response) return auth;
