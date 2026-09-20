@@ -25,7 +25,7 @@ import { listGrants } from "@/lib/manual-grants.functions";
 import { HUB_WHATSAPP_UPSELL, readStoredHandoff } from "@/lib/skilltrack-handoff";
 import { MessageCircle } from "lucide-react";
 import { LabWalletPanel } from "@/components/LabWalletPanel";
-import { buildLabWallet } from "@/lib/lab-wallet";
+import { buildLabWallet, isStartBlocked, startBlockedMessage } from "@/lib/lab-wallet";
 
 type LabTemplate = Tables<"lab_templates">;
 type Session = Tables<"sessions">;
