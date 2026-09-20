@@ -325,6 +325,57 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Admin Start: resume the SAME allocation. Never provisions a new VM and
+    // never ends sessions — disconnect is not deallocate.
+    if (action === "start-vm" && targetVmId) {
+      const { data: vm } = await supabase
+        .from("virtual_machines")
+        .select("id, status, azure_vm_id, private_ip, provider_account_id, expires_at, region")
+        .eq("id", targetVmId)
+        .maybeSingle();
+
+      if (!vm) {
+        return new Response(JSON.stringify({ error: "VM not found" }), {
+          status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      let provider = "azure";
+      if (vm.provider_account_id) {
+        const { data: acct } = await supabase
+          .from("cloud_provider_accounts")
+          .select("provider")
+          .eq("id", vm.provider_account_id)
+          .maybeSingle();
+        if (acct?.provider) provider = String(acct.provider);
+      }
+
+      const started = await startCloudVm(supabase, provider, vm);
+      if (!started) {
+        return new Response(JSON.stringify({
+          error: "Could not start this machine right now. The allocation was not changed.",
+          code: "START_FAILED",
+          vm_id: targetVmId,
+        }), { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      }
+
+      await supabase
+        .from("virtual_machines")
+        .update({ status: "starting" })
+        .eq("id", targetVmId);
+
+      console.log(JSON.stringify({
+        event: "vm_start",
+        vm_id: targetVmId,
+        actor: auth.userId,
+        reason: actionReason || "admin_start",
+      }));
+
+      return new Response(JSON.stringify({ success: true, action: "starting", vm_id: targetVmId }), {
+        status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     // Handle targeted stop/delete actions
     if ((action === "stop-vm" || action === "delete-vm") && targetVmId) {
       const { data: vm } = await supabase
