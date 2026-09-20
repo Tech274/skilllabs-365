@@ -11,6 +11,7 @@ import {
   resolveAwsRuntime, stopAwsInstance, terminateAwsInstance, describeAwsInstance,
 } from "../_shared/cloud-providers/aws-runtime.ts";
 import { startCloudVm, RESUMABLE_VM_STATUSES } from "../_shared/cloud-providers/vm-resume.ts";
+import { buildWalletSnapshot } from "../_shared/lab-wallet.ts";
 
 /**
  * Azure credentials always come from the Resource Providers registry — one VM
