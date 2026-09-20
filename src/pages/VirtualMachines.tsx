@@ -210,6 +210,27 @@ export default function VirtualMachines() {
     }
   };
 
+  /** Admin Start — resumes the SAME allocation; never provisions a new machine. */
+  const handleStartVM = async (vmId: string) => {
+    setActionLoading(vmId);
+    try {
+      const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
+        body: { action: "start-vm", vm_id: vmId, reason: "admin_start" },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      toast({ title: "VM Starting", description: `Machine ${vmId.slice(0, 8)}… is powering back on.` });
+    } catch (err: unknown) {
+      toast({
+        title: "Failed to start VM",
+        description: err instanceof Error ? err.message : "Unknown error",
+        variant: "destructive",
+      });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   const handleDeleteVM = async (vmId: string, reason = "admin_delete") => {
     setActionLoading(vmId);
     setDeleteConfirmVmId(null);

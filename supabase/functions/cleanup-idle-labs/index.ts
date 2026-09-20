@@ -10,6 +10,7 @@ import {
 import {
   resolveAwsRuntime, stopAwsInstance, terminateAwsInstance, describeAwsInstance,
 } from "../_shared/cloud-providers/aws-runtime.ts";
+import { startCloudVm } from "../_shared/cloud-providers/vm-resume.ts";
 
 /**
  * Azure credentials always come from the Resource Providers registry — one VM
