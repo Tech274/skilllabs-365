@@ -373,14 +373,44 @@ Deno.serve(async (req) => {
         });
       }
       const active = await activeRes.json();
-      const ready = Object.values(active || {}).some((entry: unknown) => {
-        if (!entry || typeof entry !== "object") return false;
-        return String((entry as { connectionIdentifier?: string }).connectionIdentifier ?? "") === String(sess.guac_connection_id);
-      });
+      const actives = Object.values(active || {}).filter(
+        (e): e is Record<string, unknown> => !!e && typeof e === "object",
+      );
+      // Guacamole versions differ on the field carrying the connection id.
+      const wanted = String(sess.guac_connection_id).trim();
+      const idFieldsOf = (entry: Record<string, unknown>) =>
+        [
+          entry.connectionIdentifier,
+          entry.identifier,
+          entry.connectionID,
+          entry.connectionId,
+          entry.connection_id,
+          (entry.connection as Record<string, unknown> | undefined)?.identifier,
+        ]
+          .filter((v) => v !== undefined && v !== null)
+          .map((v) => String(v).trim());
+      const ready = actives.some((entry) => idFieldsOf(entry).includes(wanted));
+
+      if (!ready) {
+        // No secrets: only counts and id shapes, to explain a persistent false.
+        console.log(
+          JSON.stringify({
+            scope: "connection-health",
+            probe: actives.length === 0 ? "no_tunnel" : "id_mismatch",
+            active_count: actives.length,
+            wanted_id: wanted,
+            seen_ids: actives.flatMap(idFieldsOf).slice(0, 20),
+          }),
+        );
+      }
+
       return healthReply({
         ready,
         reason: ready ? undefined : "Remote desktop tunnel is not up yet",
-        probe: ready ? "guac_active" : "guac_missing",
+        // Connection definition exists; an empty active list is simply "no tunnel yet",
+        // never an auth failure.
+        probe: ready ? "guac_active" : actives.length === 0 ? "no_tunnel" : "id_mismatch",
+        active_count: actives.length,
         vm_ip: healthVmIp,
         guac_connection_id: sess.guac_connection_id,
       });
@@ -658,7 +688,9 @@ Deno.serve(async (req) => {
         correlation_id: correlationId,
       };
       timeline.attach({ sessionId: session.id });
-      await timeline.success(SOURCE, "guacamole-connect", "Remote desktop connection ready", { protocol: protocol.toUpperCase() });
+      // Mint != tunnel. The desktop is only "ready" once connection-health reports
+      // an active Guacamole tunnel, so keep this wording about the link only.
+      await timeline.success(SOURCE, "guacamole-connect", "Secure link created", { protocol: protocol.toUpperCase() });
       await completeIdempotency(supabase, { key: sessionKey, userId: user.id, action: "guac-create-session", response: created });
       pendingClaim = null;
 
