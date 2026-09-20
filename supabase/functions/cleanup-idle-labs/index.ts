@@ -427,6 +427,7 @@ Deno.serve(async (req) => {
         vm_id: targetVmId,
         actor: auth.userId,
         stopped,
+        stop_detail: stopDetail,
         wallet,
       }));
 
