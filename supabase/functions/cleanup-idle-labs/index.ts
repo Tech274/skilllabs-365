@@ -229,9 +229,10 @@ Deno.serve(async (req) => {
     } catch { /* no body = scheduled run */ }
     const correlationId = correlationIdFrom(req);
 
-    // `cancel-provisioning` and `learner-leave` are the student-callable actions:
-    // both are scoped to the caller's own VM. Everything else stays admin /
-    // service-role only.
+    // Student-callable actions (scoped to the caller's own VM):
+    //   cancel-provisioning — hard cancel while provisioning
+    //   learner-leave       — Leave / soft-stop: end session (wallet deduct) + deallocate, never delete
+    // Everything else stays admin / service-role only.
     const auth = (action === "cancel-provisioning" || action === "learner-leave")
       ? await requireUser(req)
       : await requireAdmin(req);
@@ -328,14 +329,14 @@ Deno.serve(async (req) => {
       }
     }
 
-    // Learner Leave: end the session (minutes deducted), soft-stop the SAME VM.
-    // NEVER delete — Start resumes this allocation.
+    // Learner Leave / soft-stop: end active sessions (billable minutes deduct) +
+    // deallocate the SAME allocation. Never delete. Start later remints this VM.
     if (action === "learner-leave") {
       if (!targetVmId) return errorResponse("vm_id required", 400);
 
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("id, azure_vm_id, status, user_id, lab_template_id, provider_account_id, region")
+        .select("id, azure_vm_id, status, user_id, lab_template_id, provider_account_id, region, private_ip, expires_at")
         .eq("id", targetVmId)
         .maybeSingle();
       if (!vm) return errorResponse("VM not found", 404);
@@ -343,48 +344,92 @@ Deno.serve(async (req) => {
       const forbidden = await requireOwnerOrAdmin(auth, vm.user_id);
       if (forbidden) return forbidden;
 
-      const leftAt = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      const nowMs = Date.now();
+
+      // Close Guac/session rows first so wallet usage includes this Leave interval.
       await supabase
         .from("sessions")
-        .update({ ended_at: leftAt, status: "completed", disconnect_reason: "learner_leave" })
+        .update({
+          ended_at: nowIso,
+          status: "completed",
+          disconnect_reason: "learner_leave",
+        })
         .eq("vm_id", targetVmId)
         .eq("status", "active");
 
-      let deallocated = false;
-      if (vm.azure_vm_id && !["terminated", "deallocated", "failed"].includes(String(vm.status || ""))) {
+      const live = ["running", "provisioning", "starting", "idle"].includes(String(vm.status || "").toLowerCase());
+      let stopped = !live;
+      if (live && vm.azure_vm_id) {
         try {
-          deallocated = await stopCloudVm(supabase, azureFor, vm);
+          stopped = await stopCloudVm(supabase, azureFor, vm);
         } catch (e) {
-          console.error("learner-leave: soft-stop failed", e);
+          console.error("learner-leave stop failed", e);
+          stopped = false;
         }
       }
-      if (deallocated || String(vm.status || "") !== "terminated") {
+      if (live) {
         await markVmEnded(supabase, targetVmId, {
           status: "deallocated",
           ended_by: auth.userId,
-          ended_reason: actionReason || "learner_leave",
-          ended_at: leftAt,
+          ended_reason: "learner_leave",
+          ended_at: nowIso,
         });
       }
 
-      // Wallet snapshot after deduction (allocated − used = remaining).
-      const { data: template } = await supabase
-        .from("lab_templates")
-        .select("duration, is_persistent, start_date, end_date")
-        .eq("id", vm.lab_template_id)
-        .maybeSingle();
-      const { data: usedSessions } = await supabase
-        .from("sessions")
-        .select("started_at, ended_at")
-        .eq("user_id", vm.user_id)
-        .eq("lab_template_id", vm.lab_template_id);
-      const wallet = buildWalletSnapshot(template ?? {}, usedSessions ?? []);
+      let wallet = {
+        allocated_minutes: 0,
+        used_minutes: 0,
+        remaining_minutes: 0,
+        exhausted: false,
+        window_ended: false,
+      };
+      if (vm.lab_template_id && vm.user_id) {
+        const { data: tpl } = await supabase
+          .from("lab_templates")
+          .select("id, duration, is_persistent, end_date")
+          .eq("id", vm.lab_template_id)
+          .maybeSingle();
+        const { data: usage } = await supabase
+          .from("sessions")
+          .select("started_at, ended_at")
+          .eq("user_id", vm.user_id)
+          .eq("lab_template_id", vm.lab_template_id)
+          .limit(500);
+        if (tpl) {
+          const snap = buildWalletSnapshot({
+            duration: tpl.duration,
+            endDate: tpl.end_date,
+            isPersistent: tpl.is_persistent,
+            sessions: usage ?? [],
+            nowMs,
+          });
+          wallet = {
+            allocated_minutes: snap.allocatedMinutes,
+            used_minutes: snap.usedMinutes,
+            remaining_minutes: snap.remainingMinutes,
+            exhausted: snap.exhausted,
+            window_ended: snap.windowEnded,
+          };
+        }
+      }
+
+      console.log(JSON.stringify({
+        event: "learner_leave",
+        vm_id: targetVmId,
+        actor: auth.userId,
+        stopped,
+        wallet,
+      }));
 
       return jsonResponse({
         success: true,
         action: "learner-leave",
         vm_id: targetVmId,
+        status: "deallocated",
+        soft_stop: true,
         deleted: false,
+        cloud_stop_ok: stopped,
         wallet,
         correlation_id: correlationId,
       });
