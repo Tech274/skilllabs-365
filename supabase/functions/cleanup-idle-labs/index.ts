@@ -361,11 +361,18 @@ Deno.serve(async (req) => {
 
       const live = ["running", "provisioning", "starting", "idle"].includes(String(vm.status || "").toLowerCase());
       let stopped = !live;
+      let stopDetail: string | null = null;
       if (live && vm.azure_vm_id) {
         try {
           stopped = await stopCloudVm(supabase, azureFor, vm);
+          if (!stopped) stopDetail = "Cloud stop returned not-ok";
         } catch (e) {
-          console.error("learner-leave stop failed", e);
+          stopDetail = e instanceof Error ? e.message : String(e);
+          console.error(JSON.stringify({
+            event: "learner_leave_stop_failed",
+            vm_id: targetVmId,
+            stop_detail: stopDetail,
+          }));
           stopped = false;
         }
       }
