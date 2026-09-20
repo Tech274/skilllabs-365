@@ -379,7 +379,7 @@ const Index = () => {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-left">
-                    {['Username', 'Instance', 'Status', 'Created', 'Cloud', 'Lab'].map((h) => (
+                    {['Username', 'Instance', 'Status', 'Created', 'Cloud', 'Lab', 'Connect'].map((h) => (
                       <th key={h} className="px-5 py-3 text-xs font-medium text-muted-foreground uppercase tracking-wider">{h}</th>
                     ))}
                   </tr>
@@ -393,11 +393,25 @@ const Index = () => {
                       <td className="px-5 py-3 text-xs text-muted-foreground whitespace-nowrap">{formatDateTime(vm.created_at)}</td>
                       <td className="px-5 py-3 text-xs text-muted-foreground">{vm.cloud || "—"}</td>
                       <td className="px-5 py-3 text-muted-foreground">{vm.labName}</td>
+                      <td className="px-5 py-3">
+                        {/* Admin barge-in, same rule as /vms: live machines only. */}
+                        {["running", "idle"].includes(vm.status) ? (
+                          <Link
+                            to={`/labs/session/${vm.lab_template_id || vm.id}?vm_id=${vm.id}&admin=1`}
+                            className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                            title="Admin Connect (barge-in)"
+                          >
+                            <Monitor className="h-3.5 w-3.5" /> Connect
+                          </Link>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                   {vms.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="px-5 py-12 text-center">
+                      <td colSpan={7} className="px-5 py-12 text-center">
                         <Server className="h-8 w-8 text-muted-foreground/40 mx-auto mb-2" />
                         <p className="text-sm font-medium text-foreground">No Virtual Machines</p>
                         <p className="text-xs text-muted-foreground mt-1">Launch a lab to see allocations appear here in real-time.</p>
