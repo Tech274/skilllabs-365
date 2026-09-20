@@ -1,6 +1,6 @@
 import { CalendarRange, Clock, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatMinutes, type LabWallet } from "@/lib/lab-wallet";
+import { formatMinutes, walletEquation, type LabWallet } from "@/lib/lab-wallet";
 
 /**
  * Learner-facing lab wallet: allocated − used = remaining.
