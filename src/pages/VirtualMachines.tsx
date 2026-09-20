@@ -15,6 +15,7 @@ import {
   Server,
   Info,
   Monitor,
+  PlayCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VMStatus } from "@/lib/types";
@@ -202,6 +203,27 @@ export default function VirtualMachines() {
     } catch (err: unknown) {
       toast({
         title: "Failed to stop VM",
+        description: err instanceof Error ? err.message : "Unknown error",
+        variant: "destructive",
+      });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  /** Admin Start — resumes the SAME allocation; never provisions a new machine. */
+  const handleStartVM = async (vmId: string) => {
+    setActionLoading(vmId);
+    try {
+      const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
+        body: { action: "start-vm", vm_id: vmId, reason: "admin_start" },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      toast({ title: "VM Starting", description: `Machine ${vmId.slice(0, 8)}… is powering back on.` });
+    } catch (err: unknown) {
+      toast({
+        title: "Failed to start VM",
         description: err instanceof Error ? err.message : "Unknown error",
         variant: "destructive",
       });
@@ -677,6 +699,26 @@ export default function VirtualMachines() {
                                     : "Admin Connect (barge-in) — machine is not live; start it first"
                                   : "Connect (admin)"}
                               </TooltipContent>
+                            </Tooltip>
+                          )}
+                          {/* Admin Start — resumes the same allocation (stopped/deallocated). */}
+                          {["stopped", "deallocated"].includes(vm.status) && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button
+                                  className="p-1.5 rounded hover:bg-success/10 text-success transition-colors disabled:opacity-40"
+                                  title="Start"
+                                  disabled={actionLoading === vm.id}
+                                  onClick={() => handleStartVM(vm.id)}
+                                >
+                                  {actionLoading === vm.id ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <PlayCircle className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent>Start — resumes this same machine</TooltipContent>
                             </Tooltip>
                           )}
                           <Tooltip>
