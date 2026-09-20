@@ -193,6 +193,7 @@ const Index = () => {
   const totalProvisioning = vmStatusCounts["provisioning"] || 0;
   const totalFailed = vmStatusCounts["failed"] || 0;
   const totalDeallocated = vmStatusCounts["deallocated"] || 0;
+  const totalStopped = vmStatusCounts["stopped"] || 0;
   const totalTerminated = vmStatusCounts["terminated"] || 0;
   const purgeableCount = totalFailed + totalTerminated;
 
@@ -276,6 +277,7 @@ const Index = () => {
           <MetricCard title="Idle VMs" value={totalIdle} icon={Activity} variant="warning" subtitle="Auto-stop in ≤15min" to="/vms?status=idle" />
           <MetricCard title="Failed" value={totalFailed} icon={AlertTriangle} variant={totalFailed > 0 ? "warning" : "default"} to="/vms?status=failed" />
           <MetricCard title="Deallocated" value={totalDeallocated} icon={Server} variant="default" to="/vms?status=deallocated" />
+          <MetricCard title="Stopped" value={totalStopped} icon={Server} variant="default" to="/vms?status=stopped" />
           <MetricCard title="Regions" value="2/2" icon={Globe} variant="success" subtitle="All healthy" to="/vms" />
         </div>
 
