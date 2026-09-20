@@ -25,7 +25,7 @@ import { listGrants } from "@/lib/manual-grants.functions";
 import { HUB_WHATSAPP_UPSELL, readStoredHandoff } from "@/lib/skilltrack-handoff";
 import { MessageCircle } from "lucide-react";
 import { LabWalletPanel } from "@/components/LabWalletPanel";
-import { buildLabWallet } from "@/lib/lab-wallet";
+import { buildLabWallet, isStartBlocked, startBlockedMessage } from "@/lib/lab-wallet";
 
 type LabTemplate = Tables<"lab_templates">;
 type Session = Tables<"sessions">;
@@ -84,6 +84,13 @@ export default function StudentDashboard() {
       toast({ title: "Lab access pending", description: "Ops must grant Hub access after payment.", variant: "destructive" });
       return;
     }
+    const wallet = buildLabWallet(lab, sessions);
+    if (isStartBlocked(wallet)) {
+      const blocked = startBlockedMessage(wallet);
+      setLaunchErrors((prev) => ({ ...prev, [lab.id]: blocked }));
+      toast({ title: "Start blocked", description: blocked, variant: "destructive" });
+      return;
+    }
     setLaunchingId(lab.id);
     setLaunchErrors((prev) => ({ ...prev, [lab.id]: "" }));
     try {
@@ -92,6 +99,9 @@ export default function StudentDashboard() {
         headers: idempotencyHeaders(`provision:${lab.id}`),
       });
       if (error || data?.error) {
+        if (data?.code === "LAB_MINUTES_EXHAUSTED" || data?.code === "LAB_WINDOW_ENDED") {
+          throw new Error(data.error);
+        }
         if (data?.error) setLaunchErrorPayloads((prev) => ({ ...prev, [lab.id]: data }));
         throw new Error(await readFunctionError(error, data));
       }
@@ -228,7 +238,10 @@ export default function StudentDashboard() {
             </Card>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {labs.map((lab, i) => (
+              {labs.map((lab, i) => {
+                const wallet = buildLabWallet(lab, sessions);
+                const blocked = isStartBlocked(wallet);
+                return (
                 <motion.div
                   key={lab.id}
                   initial={{ opacity: 0, y: 12 }}
@@ -241,7 +254,7 @@ export default function StudentDashboard() {
                     <h3 className="text-sm font-semibold text-foreground">{lab.name}</h3>
                   </div>
                   <p className="text-xs text-muted-foreground line-clamp-2">{lab.description}</p>
-                  <LabWalletPanel wallet={buildLabWallet(lab, sessions)} />
+                  <LabWalletPanel wallet={wallet} />
                   <div className="grid grid-cols-2 gap-2 text-center">
                     <div className="rounded-lg bg-muted/50 p-2">
                       <p className="text-sm font-mono font-semibold text-foreground">{lab.protocol}</p>
@@ -271,8 +284,13 @@ export default function StudentDashboard() {
                       cancelling={provisioning.cancelling}
                     />
                   )}
-                  <Button size="sm" className="w-full gap-2" disabled={launchingId === lab.id || (provisioning.isProvisioning && provisioning.labId === lab.id)} onClick={() => handleLaunchLab(lab)}>
-                    {(launchingId === lab.id || (provisioning.isProvisioning && provisioning.labId === lab.id)) ? (
+                  {blocked && (
+                    <p className="text-[11px] text-destructive">{startBlockedMessage(wallet)}</p>
+                  )}
+                  <Button size="sm" className="w-full gap-2" disabled={blocked || launchingId === lab.id || (provisioning.isProvisioning && provisioning.labId === lab.id)} onClick={() => handleLaunchLab(lab)}>
+                    {blocked ? (
+                      <><AlertCircle className="h-3.5 w-3.5" /> {wallet.windowEnded ? "Window ended" : "Minutes used up"}</>
+                    ) : (launchingId === lab.id || (provisioning.isProvisioning && provisioning.labId === lab.id)) ? (
                       <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Provisioning...</>
                     ) : launchErrors[lab.id] ? (
                       <><AlertCircle className="h-3.5 w-3.5" /> Retry Launch</>
@@ -281,7 +299,8 @@ export default function StudentDashboard() {
                     )}
                   </Button>
                 </motion.div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

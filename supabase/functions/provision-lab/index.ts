@@ -18,6 +18,7 @@ import {
 import { loadAzureNetworkDefaults } from "../_shared/azure-network-settings.ts";
 import { checkConnectivity } from "../_shared/connectivity-check.ts";
 import { findResumableVm, RESUMABLE_VM_STATUSES, startCloudVm } from "../_shared/cloud-providers/vm-resume.ts";
+import { buildWalletSnapshot, walletBlockMessage } from "../_shared/lab-wallet.ts";
 
 const SOURCE = "provision-lab";
 
@@ -430,6 +431,26 @@ Deno.serve(async (req) => {
 
     if (templateError || !template) {
       throw new Error(`Lab template not found: ${templateError?.message || lab_template_id}`);
+    }
+
+    // --- Wallet gate: exhausted minutes / ended window BLOCK Start ---------
+    // Blocking never deletes or touches the existing allocation.
+    {
+      const { data: walletSessions } = await supabase
+        .from("sessions")
+        .select("started_at, ended_at")
+        .eq("user_id", userId)
+        .eq("lab_template_id", lab_template_id);
+      const wallet = buildWalletSnapshot(template, walletSessions ?? []);
+      const block = walletBlockMessage(wallet);
+      if (block) {
+        await trace.failed(SOURCE, "wallet-check", block.error);
+        return new Response(
+          JSON.stringify({ error: block.error, code: block.code, wallet }),
+          { status: 403, headers: traceHeaders },
+        );
+      }
+      await trace.success(SOURCE, "wallet-check", "Lab minutes available");
     }
 
     // --- Persistent lab REMINT --------------------------------------------

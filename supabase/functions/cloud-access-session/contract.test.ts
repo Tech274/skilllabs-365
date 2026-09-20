@@ -29,3 +29,11 @@ Deno.test("cleanup-idle-labs exposes an owner-scoped cancel action only", async 
   // The obsolete action name must not come back.
   assertEquals(cleanup.includes("deallocate-vm"), false);
 });
+
+Deno.test("cleanup-idle-labs exposes an owner-scoped learner-leave soft-stop", async () => {
+  const cleanup = await Deno.readTextFile(new URL("../cleanup-idle-labs/index.ts", import.meta.url));
+  assert(cleanup.includes('action === "learner-leave"'));
+  // Learner Leave is student-callable and owner-scoped, and never deletes.
+  assert(cleanup.includes('(action === "cancel-provisioning" || action === "learner-leave")'));
+  assert(cleanup.includes("buildWalletSnapshot"));
+});
