@@ -99,6 +99,9 @@ export default function StudentDashboard() {
         headers: idempotencyHeaders(`provision:${lab.id}`),
       });
       if (error || data?.error) {
+        if (data?.code === "LAB_MINUTES_EXHAUSTED" || data?.code === "LAB_WINDOW_ENDED") {
+          throw new Error(data.error);
+        }
         if (data?.error) setLaunchErrorPayloads((prev) => ({ ...prev, [lab.id]: data }));
         throw new Error(await readFunctionError(error, data));
       }
