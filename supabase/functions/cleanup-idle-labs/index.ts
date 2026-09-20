@@ -361,11 +361,18 @@ Deno.serve(async (req) => {
 
       const live = ["running", "provisioning", "starting", "idle"].includes(String(vm.status || "").toLowerCase());
       let stopped = !live;
+      let stopDetail: string | null = null;
       if (live && vm.azure_vm_id) {
         try {
           stopped = await stopCloudVm(supabase, azureFor, vm);
+          if (!stopped) stopDetail = "Cloud stop returned not-ok";
         } catch (e) {
-          console.error("learner-leave stop failed", e);
+          stopDetail = e instanceof Error ? e.message : String(e);
+          console.error(JSON.stringify({
+            event: "learner_leave_stop_failed",
+            vm_id: targetVmId,
+            stop_detail: stopDetail,
+          }));
           stopped = false;
         }
       }
@@ -420,6 +427,7 @@ Deno.serve(async (req) => {
         vm_id: targetVmId,
         actor: auth.userId,
         stopped,
+        stop_detail: stopDetail,
         wallet,
       }));
 
@@ -431,6 +439,7 @@ Deno.serve(async (req) => {
         soft_stop: true,
         deleted: false,
         cloud_stop_ok: stopped,
+        stop_detail: stopDetail,
         wallet,
         correlation_id: correlationId,
       });
@@ -563,8 +572,25 @@ Deno.serve(async (req) => {
           expires_at: vm.expires_at ?? null,
           region: vm.region ?? null,
         });
-        if (!started) {
-          return new Response(JSON.stringify({ error: "Cloud start rejected", vm_id: targetVmId }), {
+        if (!started.ok) {
+          console.error(JSON.stringify({
+            event: "vm_start_failed",
+            vm_id: targetVmId,
+            provider,
+            region: vm.region ?? null,
+            aws_state: started.awsState ?? null,
+            detail: started.detail ?? null,
+          }));
+          return new Response(JSON.stringify({
+            error: started.detail
+              ? `Cloud start rejected: ${started.detail}`
+              : "Cloud start rejected",
+            detail: started.detail ?? null,
+            aws_state: started.awsState ?? null,
+            provider,
+            region: vm.region ?? null,
+            vm_id: targetVmId,
+          }), {
             status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" },
           });
         }
