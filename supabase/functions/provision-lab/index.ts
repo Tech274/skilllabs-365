@@ -501,7 +501,17 @@ Deno.serve(async (req) => {
                 .maybeSingle();
               if (acct?.provider) remintProvider = String(acct.provider);
             }
-            started = await startCloudVm(supabase, remintProvider, existingVm);
+            const startResult = await startCloudVm(supabase, remintProvider, existingVm);
+            started = startResult.ok;
+            if (!startResult.ok) {
+              console.error(JSON.stringify({
+                event: "remint_start_failed",
+                vm_id: existingVm.id,
+                provider: remintProvider,
+                aws_state: startResult.awsState ?? null,
+                detail: startResult.detail ?? null,
+              }));
+            }
           } catch (e) {
             console.error("persistent remint start failed", e);
           }
