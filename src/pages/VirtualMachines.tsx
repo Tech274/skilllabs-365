@@ -36,6 +36,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
+import { buildLabWallet, formatMinutes, type WalletSession, type WalletTemplate } from "@/lib/lab-wallet";
 
 interface VMRow {
   id: string;
