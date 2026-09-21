@@ -668,7 +668,7 @@ export default function VirtualMachines() {
                         aria-label="Select all"
                       />
                     </th>
-                    {["Assignee", "Lab username", "Instance / VM name", "Status", "Start", "End", "Actions"].map(
+                    {["Assignee", "Lab username", "Instance", "Status", "Available Mins", "Expiry", "Actions"].map(
                       (h) => (
                         <th
                           key={h}
