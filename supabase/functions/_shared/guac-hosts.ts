@@ -149,3 +149,40 @@ export function buildPublicIframeUrl(
   const base = toPublicIframeBase(apiBaseUrl, publicBaseRaw);
   return `${base}/#/client/${encodeURIComponent(clientId)}?token=${token}`;
 }
+
+export type GuacLabAddress = {
+  hostname: string;
+  source: "public" | "private";
+};
+
+/**
+ * Resolve the address Guacamole should dial for a lab VM.
+ * AWS gateways sit outside the lab VPC, so they prefer the public IP.
+ * GUAC_LAB_HOSTNAME=private|public forces a mode.
+ */
+export function resolveGuacLabHostname(
+  provider: GuacCloudProvider | string,
+  vm: { private_ip?: string | null; public_ip?: string | null },
+  env: GuacEnv = Deno.env,
+): GuacLabAddress {
+  const p = normalizeGuacCloudProvider(provider);
+  const privateIp = String(vm.private_ip ?? "").trim();
+  const publicIp = String(vm.public_ip ?? "").trim();
+  const mode = (env.get("GUAC_LAB_HOSTNAME") ?? "auto").trim().toLowerCase();
+  if (mode === "private") {
+    if (!privateIp) throw new Error("VM has no private IP assigned");
+    return { hostname: privateIp, source: "private" };
+  }
+  if (mode === "public") {
+    if (!publicIp) throw new Error("VM has no public IP assigned (GUAC_LAB_HOSTNAME=public)");
+    return { hostname: publicIp, source: "public" };
+  }
+  if (p === "aws" && publicIp) {
+    return { hostname: publicIp, source: "public" };
+  }
+  if (!privateIp) {
+    if (publicIp) return { hostname: publicIp, source: "public" };
+    throw new Error("VM has no private or public IP assigned");
+  }
+  return { hostname: privateIp, source: "private" };
+}
