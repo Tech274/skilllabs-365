@@ -436,49 +436,54 @@ Deno.serve(async (req) => {
     // --- Lab wallet Start gate --------------------------------------------
     // Exhausted minutes (or ended date window) block Start/Launch with a clear
     // message. Do NOT delete the VM — soft-stop / Leave already held it.
-    // PR #38: platform admins bypass the wallet gate (same admin override as
-    // cleanup-idle-labs start-vm). Learners are unchanged.
+    // Platform admin / service-role skips the wallet gate (same as start-vm).
+    // Learners still need prepaid template duration − session usage > 0.
     {
-      const { data: platformAdminFlag } = await supabase.rpc("is_platform_admin", {
-        _user_id: userId,
-      });
-      const isPlatformAdmin = platformAdminFlag === true;
-      const { data: usage } = await supabase
-        .from("sessions")
-        .select("started_at, ended_at")
-        .eq("user_id", userId)
-        .eq("lab_template_id", template.id)
-        .limit(500);
-      const snap = buildWalletSnapshot({
-        duration: template.duration,
-        endDate: template.end_date,
-        isPersistent: template.is_persistent,
-        sessions: usage ?? [],
-      });
-      const blocked = isPlatformAdmin ? null : walletBlockMessage(snap);
-      if (blocked) {
-        await trace.failed(SOURCE, "wallet-gate", blocked.error, {
-          code: blocked.code,
-          allocated: snap.allocatedMinutes,
-          used: snap.usedMinutes,
-          remaining: snap.remainingMinutes,
+      const { data: adminFlag } = await supabase.rpc("is_platform_admin", { _user_id: userId });
+      const skipWalletGate = adminFlag === true;
+      if (!skipWalletGate) {
+        const { data: usage } = await supabase
+          .from("sessions")
+          .select("started_at, ended_at")
+          .eq("user_id", userId)
+          .eq("lab_template_id", template.id)
+          .limit(500);
+        const snap = buildWalletSnapshot({
+          duration: template.duration,
+          endDate: template.end_date,
+          isPersistent: template.is_persistent,
+          sessions: usage ?? [],
         });
-        const failure = {
-          error: blocked.error,
-          code: blocked.code,
-          wallet: {
-            allocated_minutes: snap.allocatedMinutes,
-            used_minutes: snap.usedMinutes,
-            remaining_minutes: snap.remainingMinutes,
-            exhausted: snap.exhausted,
-            window_ended: snap.windowEnded,
-          },
-          correlation_id: correlationId,
-          stage: "wallet-gate",
-        };
-        await completeIdempotency(supabase, { key: idemKey, userId, action: "provision-lab", response: failure });
-        idem = null;
-        return new Response(JSON.stringify(failure), { status: 403, headers: traceHeaders });
+        const blocked = walletBlockMessage(snap);
+        if (blocked) {
+          await trace.failed(SOURCE, "wallet-gate", blocked.error, {
+            code: blocked.code,
+            allocated: snap.allocatedMinutes,
+            used: snap.usedMinutes,
+            remaining: snap.remainingMinutes,
+          });
+          const failure = {
+            error: blocked.error,
+            code: blocked.code,
+            wallet: {
+              allocated_minutes: snap.allocatedMinutes,
+              used_minutes: snap.usedMinutes,
+              remaining_minutes: snap.remainingMinutes,
+              exhausted: snap.exhausted,
+              window_ended: snap.windowEnded,
+            },
+            correlation_id: correlationId,
+            stage: "wallet-gate",
+          };
+          await completeIdempotency(supabase, { key: idemKey, userId, action: "provision-lab", response: failure });
+          idem = null;
+          return new Response(JSON.stringify(failure), { status: 403, headers: traceHeaders });
+        }
+      } else {
+        await trace.skipped(SOURCE, "wallet-gate", "Platform admin Launch skips wallet gate (mirrors start-vm)", {
+          user_id: userId,
+          lab_template_id: template.id,
+        });
       }
     }
 
@@ -493,6 +498,9 @@ Deno.serve(async (req) => {
         trace.attach({ vmId: existingVm.id });
         const needsStart = (RESUMABLE_VM_STATUSES as readonly string[]).includes(existingVm.status);
         let started = false;
+        let remintDetail: string | null = null;
+        let remintAwsState: string | null = null;
+        let remintGhost = false;
         if (needsStart) {
           await trace.start(SOURCE, "remint", "Resuming your existing persistent lab VM (no new machine)");
           try {
@@ -509,9 +517,24 @@ Deno.serve(async (req) => {
             }
             const startResult = await startCloudVm(supabase, remintProvider, existingVm);
             started = startResult.ok;
-            if (!started) console.error("persistent remint start rejected", startResult.detail, startResult.awsState);
+            remintDetail = startResult.detail ?? null;
+            remintAwsState = startResult.awsState ?? null;
+            remintGhost = startResult.ghost === true || startResult.awsState === "not-found";
+            if (!started) {
+              console.error("persistent remint start rejected", remintDetail, remintAwsState, remintGhost);
+              // Ghost Hub: mark failed so Admin Start never retries StartInstances.
+              if (remintGhost) {
+                await supabase.from("virtual_machines").update({
+                  status: "failed",
+                  ended_at: new Date().toISOString(),
+                  ended_by: userId,
+                  ended_reason: "ghost_instance_not_found",
+                }).eq("id", existingVm.id);
+              }
+            }
           } catch (e) {
             console.error("persistent remint start failed", e);
+            remintDetail = e instanceof Error ? e.message : String(e);
           }
           if (started) {
             await supabase
@@ -522,10 +545,13 @@ Deno.serve(async (req) => {
           if (!started) {
             await trace.failed(SOURCE, "remint", "Could not power the existing lab VM back on");
             const failure = {
-              error:
-                "Your persistent lab machine could not be powered back on. It has NOT been deleted — please retry in a minute or contact support.",
-              code: "REMINT_START_FAILED",
+              error: remintGhost
+                ? "Cloud instance no longer exists (ghost Hub row reconciled to failed). It was NOT terminated by this Start."
+                : "Your persistent lab machine could not be powered back on. It has NOT been deleted — please retry in a minute or contact support.",
+              code: remintGhost ? "GHOST_INSTANCE" : "REMINT_START_FAILED",
               vm_id: existingVm.id,
+              detail: remintDetail,
+              aws_state: remintAwsState,
               correlation_id: correlationId,
               stage: "remint",
             };

@@ -7,14 +7,15 @@
  *
  * Soft-expiry (end_date EOD IST, or minutes exhausted) also deallocates + notifies.
  * Exhausted wallet blocks Start; the VM is held, never silently terminated.
- *
- * AWS: Start must be describe-first. Leave can report cloud_stop_ok:false while
- * EC2 is still `running`/`stopping`; calling StartInstances then fails with
- * IncorrectInstanceState. We describe, treat running/pending as success, wait
- * out `stopping`, and surface the real AWS Code/Message on failure.
  */
 
-import { describeAwsInstance, ec2Action, resolveAwsRuntime } from "./aws-runtime.ts";
+import {
+  describeAwsInstance,
+  ec2Action,
+  isAwsInvalidInstanceNotFound,
+  resolveAwsRuntime,
+  type AwsInstanceState,
+} from "./aws-runtime.ts";
 import { resolveAzureRuntime } from "./azure-runtime.ts";
 
 type SupabaseLike = {
@@ -37,11 +38,16 @@ export type ResumableVm = {
   region?: string | null;
 };
 
-/** Outcome of a cloud Start — never a bare boolean, Ops needs the detail. */
 export type StartCloudVmResult = {
   ok: boolean;
+  /** Short reason for logs / 502 `detail` (AWS Code/Message or Azure status). */
   detail?: string;
-  awsState?: string;
+  awsState?: AwsInstanceState;
+  /**
+   * Hub row points at an EC2 id AWS no longer knows (InvalidInstanceID.NotFound).
+   * Callers must mark the Hub VM failed/terminated — never StartInstances.
+   */
+  ghost?: boolean;
 };
 
 /** Newest reusable VM this learner already holds for this template, if any. */
@@ -81,22 +87,52 @@ async function azureToken(rt: { tenantId: string; clientId: string; clientSecret
   return (await res.json()).access_token as string;
 }
 
-/** Pull `<Code>…</Code><Message>…</Message>` out of an EC2 error response. */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Pull AWS Query API error Code + Message from XML for 502 detail. */
 export function parseAwsEc2ErrorXml(xml: string): string {
-  const code = xml.match(/<Code>([^<]+)<\/Code>/)?.[1]?.trim();
-  const message = xml.match(/<Message>([^<]+)<\/Message>/)?.[1]?.trim();
+  const code = xml.match(/<Code>([^<]+)<\/Code>/)?.[1];
+  const message = xml.match(/<Message>([^<]+)<\/Message>/)?.[1];
   if (code && message) return `${code}: ${message}`;
   if (code) return code;
   if (message) return message;
-  return xml.trim().slice(0, 300);
+  const trimmed = xml.replace(/\s+/g, " ").trim();
+  return trimmed.slice(0, 240) || "unknown AWS error";
 }
 
-const STOPPING_POLL_MS = 6_000;
-const STOPPING_TIMEOUT_MS = 90_000;
+async function waitUntilAwsStopped(
+  rt: Awaited<ReturnType<typeof resolveAwsRuntime>>,
+  instanceId: string,
+  maxMs = 90_000,
+): Promise<{ state: AwsInstanceState; detail?: string }> {
+  const deadline = Date.now() + maxMs;
+  let last: AwsInstanceState = "stopping";
+  while (Date.now() < deadline) {
+    const desc = await describeAwsInstance(rt, instanceId);
+    last = desc.state;
+    if (desc.state === "stopped") return { state: "stopped" };
+    if (desc.state === "terminated" || desc.state === "shutting-down") {
+      return { state: desc.state, detail: `instance ${instanceId} is ${desc.state} — cannot Start` };
+    }
+    if (desc.state === "running" || desc.state === "pending") {
+      // Leave failed mid-stop / race — treat as already up.
+      return { state: desc.state };
+    }
+    await sleep(3_000);
+  }
+  return { state: last, detail: `timed out waiting for stopped (last=${last})` };
+}
 
 /**
- * Power the existing allocation back on. The VM row is never deleted or
- * recreated here.
+ * Power the existing allocation back on. Returns ok when the cloud accepted the
+ * start (or the instance is already running/pending). The VM row is never
+ * deleted or recreated here.
+ *
+ * AWS path is describe-first so Start-from-deallocated still works when Leave
+ * marked Hub deallocated but StopInstances failed (cloud_stop_ok:false) and the
+ * EC2 is still running — and when the instance is mid-stopping.
  */
 export async function startCloudVm(
   supabase: SupabaseLike,
@@ -106,73 +142,95 @@ export async function startCloudVm(
   if (!vm.azure_vm_id) return { ok: false, detail: "VM has no cloud instance id" };
 
   if (provider === "aws") {
-    const rt = await resolveAwsRuntime(supabase, vm.provider_account_id);
-    if (vm.region) rt.defaultRegion = String(vm.region);
-
-    let state: string;
+    const instanceId = String(vm.azure_vm_id);
     try {
-      state = (await describeAwsInstance(rt, vm.azure_vm_id)).state;
+      const rt = await resolveAwsRuntime(supabase, vm.provider_account_id);
+      if (vm.region) rt.defaultRegion = String(vm.region);
+
+      const desc0 = await describeAwsInstance(rt, instanceId);
+      let state: AwsInstanceState = desc0.state;
+
+      // Ghost Hub row: DescribeInstances InvalidInstanceID.NotFound — never Start.
+      if (state === "not-found") {
+        const detail =
+          `InvalidInstanceID.NotFound: instance ${instanceId} does not exist — Hub row is a ghost`;
+        console.error(`StartInstances blocked (ghost): ${detail}`);
+        return { ok: false, awsState: "not-found", detail, ghost: true };
+      }
+
+      // Idempotent: Hub may say deallocated while EC2 is still running after a
+      // failed soft-stop — Start must succeed without calling StartInstances.
+      if (state === "running" || state === "pending") {
+        console.log(JSON.stringify({
+          event: "aws_start_idempotent",
+          instance_id: instanceId,
+          region: rt.defaultRegion,
+          state,
+        }));
+        return { ok: true, awsState: state, detail: `already ${state}` };
+      }
+
+      if (state === "terminated" || state === "shutting-down") {
+        const detail = `instance ${instanceId} is ${state} — cannot Start`;
+        console.error(`StartInstances blocked: ${detail}`);
+        return { ok: false, awsState: state, detail };
+      }
+
+      if (state === "stopping") {
+        const waited = await waitUntilAwsStopped(rt, instanceId);
+        if (waited.state === "running" || waited.state === "pending") {
+          return { ok: true, awsState: waited.state, detail: `already ${waited.state} after wait` };
+        }
+        if (waited.state !== "stopped") {
+          console.error(`StartInstances wait failed: ${waited.detail}`);
+          return { ok: false, awsState: waited.state, detail: waited.detail };
+        }
+        state = "stopped";
+      }
+
+      if (state !== "stopped" && state !== "unknown") {
+        const detail = `instance ${instanceId} in unexpected state ${state}`;
+        return { ok: false, awsState: state, detail };
+      }
+
+      const res = await ec2Action(rt, "StartInstances", { "InstanceId.1": instanceId });
+      if (!res.ok) {
+        const detail = parseAwsEc2ErrorXml(res.text);
+        console.error(`StartInstances failed (${res.status}): ${detail}`);
+        if (isAwsInvalidInstanceNotFound(detail) || isAwsInvalidInstanceNotFound(res.text)) {
+          return { ok: false, awsState: "not-found", detail, ghost: true };
+        }
+        return { ok: false, awsState: state, detail };
+      }
+      return { ok: true, awsState: "pending", detail: "StartInstances accepted" };
     } catch (e) {
       const detail = e instanceof Error ? e.message : String(e);
-      console.error("startCloudVm describe failed", detail);
+      console.error(`AWS startCloudVm error: ${detail}`);
+      if (isAwsInvalidInstanceNotFound(detail)) {
+        return { ok: false, awsState: "not-found", detail, ghost: true };
+      }
       return { ok: false, detail };
     }
+  }
 
-    if (state === "running" || state === "pending") {
-      // Already live (Leave's Stop never landed) — idempotent success.
-      return { ok: true, awsState: state };
-    }
-    if (state === "terminated" || state === "shutting-down") {
-      return {
-        ok: false,
-        awsState: state,
-        detail: `Instance is ${state} and cannot be started. The allocation is gone on the cloud side.`,
-      };
-    }
-    if (state === "stopping") {
-      const deadline = Date.now() + STOPPING_TIMEOUT_MS;
-      while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, STOPPING_POLL_MS));
-        try {
-          state = (await describeAwsInstance(rt, vm.azure_vm_id)).state;
-        } catch (e) {
-          const detail = e instanceof Error ? e.message : String(e);
-          console.error("startCloudVm describe (stopping poll) failed", detail);
-          return { ok: false, awsState: "stopping", detail };
-        }
-        if (state !== "stopping") break;
-      }
-      if (state === "running" || state === "pending") return { ok: true, awsState: state };
-      if (state === "stopping") {
-        return {
-          ok: false,
-          awsState: "stopping",
-          detail: "Instance is still stopping after 90s — try Start again in a moment.",
-        };
-      }
-    }
-
-    const res = await ec2Action(rt, "StartInstances", { "InstanceId.1": vm.azure_vm_id });
+  try {
+    const rt = await resolveAzureRuntime(supabase, vm.provider_account_id);
+    const token = await azureToken(rt);
+    const name = extractAzureVmName(vm.azure_vm_id);
+    const res = await fetch(
+      `https://management.azure.com/subscriptions/${rt.subscriptionId}/resourceGroups/${rt.resourceGroup}` +
+        `/providers/Microsoft.Compute/virtualMachines/${name}/start?api-version=2023-03-01`,
+      { method: "POST", headers: { Authorization: `Bearer ${token}` } },
+    );
     if (!res.ok) {
-      const detail = parseAwsEc2ErrorXml(res.text);
-      console.error(`StartInstances failed (${res.status}): ${detail}`);
-      return { ok: false, awsState: state, detail };
+      const body = (await res.text()).slice(0, 300);
+      console.error(`Azure start failed for ${name} (${res.status}): ${body}`);
+      return { ok: false, detail: `Azure start ${res.status}: ${body}` };
     }
-    return { ok: true, awsState: state };
+    return { ok: true, detail: "Azure start accepted" };
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    console.error(`Azure startCloudVm error: ${detail}`);
+    return { ok: false, detail };
   }
-
-  const rt = await resolveAzureRuntime(supabase, vm.provider_account_id);
-  const token = await azureToken(rt);
-  const name = extractAzureVmName(vm.azure_vm_id);
-  const res = await fetch(
-    `https://management.azure.com/subscriptions/${rt.subscriptionId}/resourceGroups/${rt.resourceGroup}` +
-      `/providers/Microsoft.Compute/virtualMachines/${name}/start?api-version=2023-03-01`,
-    { method: "POST", headers: { Authorization: `Bearer ${token}` } },
-  );
-  if (!res.ok) {
-    const detail = (await res.text()).slice(0, 300);
-    console.error(`Azure start failed for ${name} (${res.status}): ${detail}`);
-    return { ok: false, detail: `Azure start failed (${res.status}): ${detail}` };
-  }
-  return { ok: true };
 }
