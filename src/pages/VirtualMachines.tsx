@@ -214,6 +214,40 @@ export default function VirtualMachines() {
       }
     }
 
+    // Available Mins: template allocation minus real session usage, per assignee.
+    const assigneeIds = Array.from(
+      new Set(rows.map((r) => r.user_id).filter((id): id is string => Boolean(id))),
+    );
+    if (assigneeIds.length > 0) {
+      const { data: usageRows } = await supabase
+        .from("sessions")
+        .select("user_id, lab_template_id, started_at, ended_at")
+        .in("user_id", assigneeIds);
+
+      const byUser = new Map<string, WalletSession[]>();
+      for (const s of usageRows ?? []) {
+        if (!s.user_id) continue;
+        const list = byUser.get(s.user_id) ?? [];
+        list.push({
+          lab_template_id: s.lab_template_id,
+          started_at: s.started_at,
+          ended_at: s.ended_at,
+        });
+        byUser.set(s.user_id, list);
+      }
+
+      rows = rows.map((r) => {
+        if (!r.template) return r;
+        const wallet = buildLabWallet(r.template as WalletTemplate, byUser.get(r.user_id ?? "") ?? []);
+        return {
+          ...r,
+          allocatedMinutes: wallet.allocatedMinutes,
+          usedMinutes: wallet.usedMinutes,
+          availableMinutes: wallet.remainingMinutes,
+        };
+      });
+    }
+
     setVms(rows);
     setLoading(false);
   }, []);
