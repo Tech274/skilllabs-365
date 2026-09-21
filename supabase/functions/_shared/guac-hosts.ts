@@ -151,14 +151,20 @@ export function buildPublicIframeUrl(
 }
 
 export type GuacLabAddress = {
+  /** Hostname Guacamole guacd should dial (IP or DNS). */
   hostname: string;
+  /** "public" | "private" — which Hub field was chosen. */
   source: "public" | "private";
 };
 
 /**
- * Resolve the address Guacamole should dial for a lab VM.
- * AWS gateways sit outside the lab VPC, so they prefer the public IP.
- * GUAC_LAB_HOSTNAME=private|public forces a mode.
+ * Pick the lab address Guacamole should dial.
+ *
+ * AWS Guac (guac.skillhub365.co.in → 3.6.228.159, ap-south-1) cannot route to
+ * us-east-1 RFC1918 private IPs. Lab SGs already allow gateway_cidr
+ * (3.6.228.159/32), so for AWS we prefer public_ip when present.
+ *
+ * Override with GUAC_LAB_HOSTNAME=private|public (default: auto).
  */
 export function resolveGuacLabHostname(
   provider: GuacCloudProvider | string,
@@ -169,6 +175,7 @@ export function resolveGuacLabHostname(
   const privateIp = String(vm.private_ip ?? "").trim();
   const publicIp = String(vm.public_ip ?? "").trim();
   const mode = (env.get("GUAC_LAB_HOSTNAME") ?? "auto").trim().toLowerCase();
+
   if (mode === "private") {
     if (!privateIp) throw new Error("VM has no private IP assigned");
     return { hostname: privateIp, source: "private" };
@@ -177,8 +184,15 @@ export function resolveGuacLabHostname(
     if (!publicIp) throw new Error("VM has no public IP assigned (GUAC_LAB_HOSTNAME=public)");
     return { hostname: publicIp, source: "public" };
   }
-  if (p === "aws" && publicIp) {
-    return { hostname: publicIp, source: "public" };
+
+  // auto: AWS ALWAYS prefers Hub public_ip when non-empty (cross-region Guac
+  // cannot route RFC1918). Never dial private when public is present unless
+  // GUAC_LAB_HOSTNAME=private was set above.
+  if (p === "aws") {
+    if (publicIp) {
+      return { hostname: publicIp, source: "public" };
+    }
+    // public missing → fall through to private / error below
   }
   if (!privateIp) {
     if (publicIp) return { hostname: publicIp, source: "public" };
