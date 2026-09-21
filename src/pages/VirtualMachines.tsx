@@ -131,7 +131,7 @@ export default function VirtualMachines() {
     const { data: vmData, error } = await supabase
       .from("virtual_machines")
       .select(
-        "*, lab_templates(name), profiles!virtual_machines_user_id_fkey(display_name, email)",
+        "*, lab_templates(name, duration, is_persistent, start_date, end_date), profiles!virtual_machines_user_id_fkey(display_name, email)",
       )
       .order("created_at", { ascending: false });
 
