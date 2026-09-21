@@ -428,10 +428,10 @@ Deno.serve(async (req) => {
         .select("*, lab_templates(name, protocol, provider, clipboard_enabled, file_transfer_enabled)")
         .eq("id", vm_id).maybeSingle();
       if (vmError || !vm) throw new Error(`VM not found: ${vmError?.message || vm_id}`);
-      if (!vm.private_ip) throw new Error("VM has no private IP assigned");
-      // Labs that live outside the gateway's own network (AWS today) are dialled on
-      // their routable address; ingress stays locked to the gateway CIDR.
-      const vmHost = String(vm.public_ip || vm.private_ip);
+      if (!vm.private_ip && !vm.public_ip) throw new Error("VM has no private or public IP assigned");
+      // Advisory probe stays on the in-VPC address; the Guac dial address is
+      // resolved per provider below via resolveGuacLabHostname.
+      const probeHost = String(vm.private_ip || vm.public_ip);
 
       if (vm.user_id !== user.id && !(await isAdmin())) {
         return new Response(JSON.stringify({ error: "Forbidden" }), {
