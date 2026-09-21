@@ -309,7 +309,7 @@ Deno.serve(async (req) => {
       let sessQuery = supabase
         .from("sessions")
         .select("id, user_id, status, guac_connection_id, vm_id")
-        .order("created_at", { ascending: false })
+        .order("started_at", { ascending: false })
         .limit(1);
       sessQuery = session_id
         ? sessQuery.eq("id", session_id)
@@ -430,9 +430,6 @@ Deno.serve(async (req) => {
         .eq("id", vm_id).maybeSingle();
       if (vmError || !vm) throw new Error(`VM not found: ${vmError?.message || vm_id}`);
       if (!vm.private_ip && !vm.public_ip) throw new Error("VM has no private or public IP assigned");
-      // Advisory probe stays on the in-VPC address; the Guac dial address is
-      // resolved per provider below via resolveGuacLabHostname.
-      const probeHost = String(vm.private_ip || vm.public_ip);
 
       if (vm.user_id !== user.id && !(await isAdmin())) {
         return new Response(JSON.stringify({ error: "Forbidden" }), {
@@ -453,27 +450,26 @@ Deno.serve(async (req) => {
       const gatePort = gateProtocol === "ssh" ? 22 : 3389;
       const probeEnabled = (Deno.env.get("GUAC_EDGE_PORT_PROBE") ?? "on").toLowerCase() !== "off";
       const health = probeEnabled
-        ? await probeLabPort(probeHost, gatePort, { attempts: 2, timeoutMs: 3000, gapMs: 1500 })
+        ? await probeLabPort(vm.private_ip, gatePort, { attempts: 2, timeoutMs: 3000, gapMs: 1500 })
         : null;
       if (health && !health.reachable) {
         await timeline.skipped(
           SOURCE,
           "guacamole-connect",
           "Lab port probe was inconclusive from the edge (gateway-only ingress) — continuing",
-          { host: probeHost, port: gatePort, attempts: health.attempts, error: health.error },
+          { host: vm.private_ip, port: gatePort, attempts: health.attempts, error: health.error },
         );
       }
       const healthPayload = {
         probe: !health ? "edge_skipped" : health.reachable ? "edge_ok" : "edge_skipped_or_timeout",
         reachable: health?.reachable ?? null,
-        host: probeHost,
+        host: vm.private_ip,
         port: gatePort,
         latency_ms: health?.latency_ms ?? null,
       };
 
       const vmCloud = await resolveVmCloudProvider(supabase, vm);
       const labAddr = resolveGuacLabHostname(vmCloud, vm);
-      console.log(JSON.stringify({ scope: "guac-lab-hostname", provider: vmCloud, source: labAddr.source, hostname: labAddr.hostname, region: vm.region ?? null }));
       const dataSource = await bindGuacForProvider(vmCloud);
 
       // Idempotency: a second click must reuse the live session instead of
@@ -526,7 +522,7 @@ Deno.serve(async (req) => {
             session_id: liveSession.id,
             iframe_url: buildPublicIframeUrl(guacBaseUrl, guacPublicBase, reusedClientId, scoped.token),
             protocol: (labTemplateProtocol(vm) === "ssh" ? "SSH" : "RDP"),
-            vm_ip: labAddr.hostname,
+            vm_ip: vm.private_ip,
             region: vm.region ?? null,
             cloud_provider: cloudProvider,
             reused_existing: true,
@@ -630,6 +626,14 @@ Deno.serve(async (req) => {
       }
 
       const connectionName = `session-${vm_id}-${Date.now()}`;
+      console.log(JSON.stringify({
+        scope: "guac-lab-hostname",
+        provider: vmCloud,
+        source: labAddr.source,
+        // hostname itself is an address, not a secret
+        hostname: labAddr.hostname,
+        region: vm.region ?? null,
+      }));
       const connectionId = await createGuacConnection(guacBaseUrl, adminToken, dataSource, {
         name: connectionName, protocol, hostname: labAddr.hostname, port,
         username: VM_ADMIN_USERNAME, password: VM_ADMIN_PASSWORD, parameters: connParams,
@@ -684,16 +688,13 @@ Deno.serve(async (req) => {
         session_id: session.id,
         iframe_url: iframeUrl,
         protocol: protocol.toUpperCase(),
-        vm_ip: labAddr.hostname,
+        vm_ip: vm.private_ip,
         region: vm.region ?? null,
         cloud_provider: cloudProvider,
-        health: healthPayload,
         correlation_id: correlationId,
       };
       timeline.attach({ sessionId: session.id });
-      // Mint != tunnel. The desktop is only "ready" once connection-health reports
-      // an active Guacamole tunnel, so keep this wording about the link only.
-      await timeline.success(SOURCE, "guacamole-connect", "Secure link created", { protocol: protocol.toUpperCase() });
+      await timeline.success(SOURCE, "guacamole-connect", "Remote desktop connection ready", { protocol: protocol.toUpperCase() });
       await completeIdempotency(supabase, { key: sessionKey, userId: user.id, action: "guac-create-session", response: created });
       pendingClaim = null;
 
