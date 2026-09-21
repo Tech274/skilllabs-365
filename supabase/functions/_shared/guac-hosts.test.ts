@@ -5,6 +5,7 @@ import {
   normalizeGuacCloudProvider,
   resolveGuacAdminEndpoint,
   resolveGuacPublicBase,
+  resolveGuacLabHostname,
   toPublicIframeBase,
 } from "./guac-hosts.ts";
 
@@ -94,5 +95,33 @@ Deno.test("toPublicIframeBase / buildPublicIframeUrl pick provider public host",
   assertEquals(
     buildPublicIframeUrl(api, DEFAULT_GUAC_PUBLIC_BY_PROVIDER.azure, "cid", "tok"),
     "https://guac-azure.skillhub365.co.in/guacamole/#/client/cid?token=tok",
+  );
+});
+
+Deno.test("resolveGuacLabHostname prefers public IP on AWS", () => {
+  const addr = resolveGuacLabHostname("aws", { private_ip: "10.0.1.5", public_ip: "54.1.2.3" }, envFrom({}));
+  assertEquals(addr, { hostname: "54.1.2.3", source: "public" });
+});
+
+Deno.test("resolveGuacLabHostname prefers private IP on Azure", () => {
+  const addr = resolveGuacLabHostname("azure", { private_ip: "10.0.1.5", public_ip: "20.1.2.3" }, envFrom({}));
+  assertEquals(addr, { hostname: "10.0.1.5", source: "private" });
+});
+
+Deno.test("resolveGuacLabHostname honours GUAC_LAB_HOSTNAME override", () => {
+  assertEquals(
+    resolveGuacLabHostname("aws", { private_ip: "10.0.1.5", public_ip: "54.1.2.3" }, envFrom({ GUAC_LAB_HOSTNAME: "private" })),
+    { hostname: "10.0.1.5", source: "private" },
+  );
+  assertEquals(
+    resolveGuacLabHostname("azure", { private_ip: "10.0.1.5", public_ip: "20.1.2.3" }, envFrom({ GUAC_LAB_HOSTNAME: "public" })),
+    { hostname: "20.1.2.3", source: "public" },
+  );
+});
+
+Deno.test("resolveGuacLabHostname falls back to public when no private IP", () => {
+  assertEquals(
+    resolveGuacLabHostname("azure", { private_ip: null, public_ip: "20.1.2.3" }, envFrom({})),
+    { hostname: "20.1.2.3", source: "public" },
   );
 });
