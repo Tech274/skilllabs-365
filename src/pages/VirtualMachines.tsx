@@ -804,7 +804,7 @@ export default function VirtualMachines() {
                               <button
                                 className="p-1.5 rounded hover:bg-warning/10 text-warning transition-colors disabled:opacity-40"
                                 title="Stop"
-                                disabled={!isActiveStatus(vm.status) || actionLoading === vm.id}
+                                disabled={!isLiveStatus(vm.status) || actionLoading === vm.id}
                                 onClick={() => handleStopVM(vm.id)}
                               >
                                 {actionLoading === vm.id ? (
