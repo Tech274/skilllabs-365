@@ -57,6 +57,11 @@ interface VMRow {
   labUsername?: string | null;
   instanceName?: string | null;
   labName?: string | null;
+  template?: WalletTemplate | null;
+  availableMinutes?: number | null;
+  allocatedMinutes?: number | null;
+  usedMinutes?: number | null;
+  templateEndDate?: string | null;
 }
 
 /** Extract VM / instance name from azure_vm_id (full ARM path or bare name). */
