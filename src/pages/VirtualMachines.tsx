@@ -732,13 +732,24 @@ export default function VirtualMachines() {
                         )}
                       </td>
                       <td className="px-5 py-3">
-                        <StatusBadge status={vm.status as VMStatus} />
+                        <StatusBadge status={vm.status} />
+                      </td>
+                      <td className="px-5 py-3 whitespace-nowrap">
+                        {typeof vm.availableMinutes === "number" ? (
+                          <div>
+                            <span className="font-mono text-xs text-foreground">
+                              {formatMinutes(vm.availableMinutes)}
+                            </span>
+                            <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                              {vm.allocatedMinutes ?? 0} − {vm.usedMinutes ?? 0} = {vm.availableMinutes}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
                       </td>
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground whitespace-nowrap">
-                        {formatDateTime(vm.created_at)}
-                      </td>
-                      <td className="px-5 py-3 font-mono text-xs text-muted-foreground whitespace-nowrap">
-                        {formatDateTime(vm.expires_at)}
+                        {formatDateTime(vm.expires_at ?? vm.templateEndDate)}
                       </td>
                       <td className="px-5 py-3">
                         <div className="flex gap-1">
