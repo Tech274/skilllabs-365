@@ -7,7 +7,9 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { readFunctionError } from "@/lib/function-error";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
+import { useAuth } from "@/hooks/use-auth";
+import { Tooltip as UiTooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/hooks/use-toast";
 import {
@@ -83,6 +85,8 @@ interface VMRow {
 
 
 const Index = () => {
+  const navigate = useNavigate();
+  const { isSuperAdmin } = useAuth();
   const [vms, setVms] = useState<VMRow[]>([]);
   const [vmLoading, setVmLoading] = useState(true);
   const [quotas, setQuotas] = useState<Record<string, QuotaItem[]>>({});
@@ -207,6 +211,7 @@ const Index = () => {
     { name: 'Running', value: totalRunning, fill: 'hsl(152 60% 45%)' },
     { name: 'Idle', value: totalIdle, fill: 'hsl(38 90% 55%)' },
     { name: 'Provisioning', value: totalProvisioning, fill: 'hsl(210 80% 55%)' },
+    { name: 'Stopped', value: totalStopped, fill: 'hsl(215 16% 47%)' },
     { name: 'Failed', value: totalFailed, fill: 'hsl(0 72% 55%)' },
     { name: 'Deallocated', value: totalDeallocated, fill: 'hsl(215 12% 52%)' },
   ].filter(s => s.value > 0);
@@ -268,7 +273,7 @@ const Index = () => {
           )}
         </AnimatePresence>
 
-        {/* Network Health — live probes of the Guacamole gateways and the Hub */}
+        {/* Gateway host OK (not Connect) — Host & TLS landing-page probes only */}
         <NetworkHealthPanel />
 
         {/* Metrics */}
@@ -276,10 +281,9 @@ const Index = () => {
           <MetricCard title="Active VMs" value={totalRunning + totalIdle} icon={Server} variant="primary" to="/vms?status=active" />
           <MetricCard title="Provisioning" value={totalProvisioning} icon={Clock} variant="default" to="/vms?status=provisioning" />
           <MetricCard title="Idle VMs" value={totalIdle} icon={Activity} variant="warning" subtitle="Auto-stop in ≤15min" to="/vms?status=idle" />
+          <MetricCard title="Stopped" value={totalStopped} icon={Server} variant="default" to="/vms?status=stopped" />
           <MetricCard title="Failed" value={totalFailed} icon={AlertTriangle} variant={totalFailed > 0 ? "warning" : "default"} to="/vms?status=failed" />
           <MetricCard title="Deallocated" value={totalDeallocated} icon={Server} variant="default" to="/vms?status=deallocated" />
-          <MetricCard title="Stopped" value={totalStopped} icon={Server} variant="default" to="/vms?status=stopped" />
-          <MetricCard title="Regions" value="2/2" icon={Globe} variant="success" subtitle="All healthy" to="/vms" />
         </div>
 
         {/* Azure Quota Widget + VM Status Chart */}
@@ -380,7 +384,7 @@ const Index = () => {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-left">
-                    {['Username', 'Instance', 'Status', 'Created', 'Cloud', 'Lab', 'Connect'].map((h) => (
+                    {['Username', 'Instance', 'Status', 'Created', 'Cloud', 'Lab', 'Actions'].map((h) => (
                       <th key={h} className="px-5 py-3 text-xs font-medium text-muted-foreground uppercase tracking-wider">{h}</th>
                     ))}
                   </tr>
@@ -395,17 +399,29 @@ const Index = () => {
                       <td className="px-5 py-3 text-xs text-muted-foreground">{vm.cloud || "—"}</td>
                       <td className="px-5 py-3 text-muted-foreground">{vm.labName}</td>
                       <td className="px-5 py-3">
-                        {/* Admin barge-in, same rule as /vms: live machines only. */}
-                        {["running", "idle"].includes(vm.status) ? (
-                          <Link
-                            to={`/labs/session/${vm.lab_template_id || vm.id}?vm_id=${vm.id}&admin=1`}
-                            className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-                            title="Admin Connect (barge-in)"
-                          >
-                            <Monitor className="h-3.5 w-3.5" /> Connect
-                          </Link>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
+                        {(isSuperAdmin || ["running", "idle"].includes(vm.status)) && (
+                          <UiTooltip>
+                            <TooltipTrigger asChild>
+                              <button
+                                className="p-1.5 rounded hover:bg-primary/10 text-primary transition-colors"
+                                title={isSuperAdmin ? "Admin Connect (barge-in)" : "Connect (admin)"}
+                                onClick={() =>
+                                  navigate(
+                                    `/labs/session/${vm.lab_template_id || vm.id}?vm_id=${vm.id}${isSuperAdmin ? "&admin=1" : ""}`,
+                                  )
+                                }
+                              >
+                                <Monitor className="h-3.5 w-3.5" />
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              {isSuperAdmin
+                                ? ["running", "idle"].includes(vm.status)
+                                  ? "Admin Connect (barge-in)"
+                                  : "Admin Connect — start machine first"
+                                : "Connect (admin)"}
+                            </TooltipContent>
+                          </UiTooltip>
                         )}
                       </td>
                     </tr>
