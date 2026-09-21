@@ -5,7 +5,6 @@ import {
   normalizeGuacCloudProvider,
   resolveGuacAdminEndpoint,
   resolveGuacPublicBase,
-  resolveGuacLabHostname,
   toPublicIframeBase,
 } from "./guac-hosts.ts";
 
@@ -98,30 +97,49 @@ Deno.test("toPublicIframeBase / buildPublicIframeUrl pick provider public host",
   );
 });
 
-Deno.test("resolveGuacLabHostname prefers public IP on AWS", () => {
-  const addr = resolveGuacLabHostname("aws", { private_ip: "10.0.1.5", public_ip: "54.1.2.3" }, envFrom({}));
-  assertEquals(addr, { hostname: "54.1.2.3", source: "public" });
+import { resolveGuacLabHostname } from "./guac-hosts.ts";
+
+Deno.test("resolveGuacLabHostname AWS auto prefers public_ip", () => {
+  const addr = resolveGuacLabHostname("aws", { private_ip: "10.0.1.210", public_ip: "3.228.218.133" }, envFrom({}));
+  assertEquals(addr, { hostname: "3.228.218.133", source: "public" });
 });
 
-Deno.test("resolveGuacLabHostname prefers private IP on Azure", () => {
-  const addr = resolveGuacLabHostname("azure", { private_ip: "10.0.1.5", public_ip: "20.1.2.3" }, envFrom({}));
-  assertEquals(addr, { hostname: "10.0.1.5", source: "private" });
+Deno.test("resolveGuacLabHostname Azure auto keeps private_ip", () => {
+  const addr = resolveGuacLabHostname("azure", { private_ip: "172.18.0.21", public_ip: "20.1.2.3" }, envFrom({
+    GUACAMOLE_AZURE_URL: "http://10.0.0.5:8080/guacamole",
+  }));
+  assertEquals(addr, { hostname: "172.18.0.21", source: "private" });
 });
 
-Deno.test("resolveGuacLabHostname honours GUAC_LAB_HOSTNAME override", () => {
-  assertEquals(
-    resolveGuacLabHostname("aws", { private_ip: "10.0.1.5", public_ip: "54.1.2.3" }, envFrom({ GUAC_LAB_HOSTNAME: "private" })),
-    { hostname: "10.0.1.5", source: "private" },
-  );
-  assertEquals(
-    resolveGuacLabHostname("azure", { private_ip: "10.0.1.5", public_ip: "20.1.2.3" }, envFrom({ GUAC_LAB_HOSTNAME: "public" })),
-    { hostname: "20.1.2.3", source: "public" },
-  );
+Deno.test("resolveGuacLabHostname respects GUAC_LAB_HOSTNAME=private", () => {
+  const addr = resolveGuacLabHostname("aws", { private_ip: "10.0.10.192", public_ip: "98.92.163.169" }, envFrom({
+    GUAC_LAB_HOSTNAME: "private",
+  }));
+  assertEquals(addr, { hostname: "10.0.10.192", source: "private" });
 });
 
-Deno.test("resolveGuacLabHostname falls back to public when no private IP", () => {
-  assertEquals(
-    resolveGuacLabHostname("azure", { private_ip: null, public_ip: "20.1.2.3" }, envFrom({})),
-    { hostname: "20.1.2.3", source: "public" },
-  );
+Deno.test("resolveGuacLabHostname AWS falls back to private when no public_ip", () => {
+  const addr = resolveGuacLabHostname("aws", { private_ip: "10.0.10.192", public_ip: null }, envFrom({}));
+  assertEquals(addr, { hostname: "10.0.10.192", source: "private" });
+});
+
+Deno.test("resolveGuacLabHostname AWS NEVER dials private when public_ip present (auto)", () => {
+  const cases = [
+    { private_ip: "10.0.12.94", public_ip: "44.200.44.21" },
+    { private_ip: "10.0.7.188", public_ip: "34.234.164.39" },
+    { private_ip: "172.31.0.5", public_ip: "1.2.3.4" },
+  ];
+  for (const vm of cases) {
+    const addr = resolveGuacLabHostname("aws", vm, envFrom({}));
+    assertEquals(addr.source, "public");
+    assertEquals(addr.hostname, vm.public_ip);
+    if (addr.hostname === vm.private_ip) {
+      throw new Error(`BUG: AWS dialed private ${vm.private_ip} while public ${vm.public_ip} present`);
+    }
+  }
+});
+
+Deno.test("resolveGuacLabHostname AWS whitespace-only public_ip falls back to private", () => {
+  const addr = resolveGuacLabHostname("aws", { private_ip: "10.0.12.94", public_ip: "   " }, envFrom({}));
+  assertEquals(addr, { hostname: "10.0.12.94", source: "private" });
 });
