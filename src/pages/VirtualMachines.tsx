@@ -36,6 +36,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
+import { buildLabWallet, formatMinutes, type WalletSession, type WalletTemplate } from "@/lib/lab-wallet";
 
 interface VMRow {
   id: string;
@@ -57,6 +58,11 @@ interface VMRow {
   labUsername?: string | null;
   instanceName?: string | null;
   labName?: string | null;
+  template?: WalletTemplate | null;
+  availableMinutes?: number | null;
+  allocatedMinutes?: number | null;
+  usedMinutes?: number | null;
+  templateEndDate?: string | null;
 }
 
 /** Extract VM / instance name from azure_vm_id (full ARM path or bare name). */
@@ -125,7 +131,7 @@ export default function VirtualMachines() {
     const { data: vmData, error } = await supabase
       .from("virtual_machines")
       .select(
-        "*, lab_templates(name), profiles!virtual_machines_user_id_fkey(display_name, email)",
+        "*, lab_templates(name, duration, is_persistent, start_date, end_date), profiles!virtual_machines_user_id_fkey(display_name, email)",
       )
       .order("created_at", { ascending: false });
 
@@ -150,15 +156,35 @@ export default function VirtualMachines() {
     } else if (vmData) {
       rows = vmData.map((vm: Record<string, unknown>) => {
         const profiles = vm.profiles as { display_name?: string; email?: string | null } | null;
-        const labs = vm.lab_templates as { name?: string } | null;
+        const labs = vm.lab_templates as
+          | {
+              name?: string;
+              duration?: number | null;
+              is_persistent?: boolean | null;
+              start_date?: string | null;
+              end_date?: string | null;
+            }
+          | null;
         const azureVmId = (vm.azure_vm_id as string | null) ?? null;
+        const row = vm as unknown as VMRow;
         return {
-          ...(vm as unknown as VMRow),
+          ...row,
           assigneeName: profiles?.display_name || "—",
           assigneeEmail: profiles?.email ?? null,
           labUsername: null,
           instanceName: extractInstanceName(azureVmId),
           labName: labs?.name || null,
+          templateEndDate: labs?.end_date ?? null,
+          template:
+            labs && row.lab_template_id
+              ? {
+                  id: row.lab_template_id,
+                  duration: labs.duration ?? null,
+                  is_persistent: labs.is_persistent ?? null,
+                  start_date: labs.start_date ?? null,
+                  end_date: labs.end_date ?? null,
+                }
+              : null,
         };
       });
     }
@@ -186,6 +212,40 @@ export default function VirtualMachines() {
           labUsername: latestByVm.get(r.id) ?? null,
         }));
       }
+    }
+
+    // Available Mins: template allocation minus real session usage, per assignee.
+    const assigneeIds = Array.from(
+      new Set(rows.map((r) => r.user_id).filter((id): id is string => Boolean(id))),
+    );
+    if (assigneeIds.length > 0) {
+      const { data: usageRows } = await supabase
+        .from("sessions")
+        .select("user_id, lab_template_id, started_at, ended_at")
+        .in("user_id", assigneeIds);
+
+      const byUser = new Map<string, WalletSession[]>();
+      for (const s of usageRows ?? []) {
+        if (!s.user_id) continue;
+        const list = byUser.get(s.user_id) ?? [];
+        list.push({
+          lab_template_id: s.lab_template_id,
+          started_at: s.started_at,
+          ended_at: s.ended_at,
+        });
+        byUser.set(s.user_id, list);
+      }
+
+      rows = rows.map((r) => {
+        if (!r.template) return r;
+        const wallet = buildLabWallet(r.template as WalletTemplate, byUser.get(r.user_id ?? "") ?? []);
+        return {
+          ...r,
+          allocatedMinutes: wallet.allocatedMinutes,
+          usedMinutes: wallet.usedMinutes,
+          availableMinutes: wallet.remainingMinutes,
+        };
+      });
     }
 
     setVms(rows);
@@ -437,7 +497,8 @@ export default function VirtualMachines() {
     "terminated",
     "failed",
   ];
-  const isActiveStatus = (s: string) => ["running", "idle", "provisioning", "starting"].includes(s);
+  // Soft-stop only for live machines (running/idle) — never on provisioning/starting.
+  const isLiveStatus = (s: string) => ["running", "idle"].includes(s);
   const isResumableStatus = (s: string) => ["stopped", "deallocated"].includes(s);
   const hasSelection = selectedIds.size > 0;
 
@@ -607,7 +668,7 @@ export default function VirtualMachines() {
                         aria-label="Select all"
                       />
                     </th>
-                    {["Assignee", "Lab username", "Instance / VM name", "Status", "Start", "End", "Actions"].map(
+                    {["Assignee", "Lab username", "Instance", "Status", "Available Mins", "Expiry", "Actions"].map(
                       (h) => (
                         <th
                           key={h}
@@ -671,13 +732,24 @@ export default function VirtualMachines() {
                         )}
                       </td>
                       <td className="px-5 py-3">
-                        <StatusBadge status={vm.status as VMStatus} />
+                        <StatusBadge status={vm.status} />
+                      </td>
+                      <td className="px-5 py-3 whitespace-nowrap">
+                        {typeof vm.availableMinutes === "number" ? (
+                          <div>
+                            <span className="font-mono text-xs text-foreground">
+                              {formatMinutes(vm.availableMinutes)}
+                            </span>
+                            <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                              {vm.allocatedMinutes ?? 0} − {vm.usedMinutes ?? 0} = {vm.availableMinutes}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
                       </td>
                       <td className="px-5 py-3 font-mono text-xs text-muted-foreground whitespace-nowrap">
-                        {formatDateTime(vm.created_at)}
-                      </td>
-                      <td className="px-5 py-3 font-mono text-xs text-muted-foreground whitespace-nowrap">
-                        {formatDateTime(vm.expires_at)}
+                        {formatDateTime(vm.expires_at ?? vm.templateEndDate)}
                       </td>
                       <td className="px-5 py-3">
                         <div className="flex gap-1">
@@ -732,7 +804,7 @@ export default function VirtualMachines() {
                               <button
                                 className="p-1.5 rounded hover:bg-warning/10 text-warning transition-colors disabled:opacity-40"
                                 title="Stop"
-                                disabled={!isActiveStatus(vm.status) || actionLoading === vm.id}
+                                disabled={!isLiveStatus(vm.status) || actionLoading === vm.id}
                                 onClick={() => handleStopVM(vm.id)}
                               >
                                 {actionLoading === vm.id ? (
