@@ -436,7 +436,13 @@ Deno.serve(async (req) => {
     // --- Lab wallet Start gate --------------------------------------------
     // Exhausted minutes (or ended date window) block Start/Launch with a clear
     // message. Do NOT delete the VM — soft-stop / Leave already held it.
+    // PR #38: platform admins bypass the wallet gate (same admin override as
+    // cleanup-idle-labs start-vm). Learners are unchanged.
     {
+      const { data: platformAdminFlag } = await supabase.rpc("is_platform_admin", {
+        _user_id: userId,
+      });
+      const isPlatformAdmin = platformAdminFlag === true;
       const { data: usage } = await supabase
         .from("sessions")
         .select("started_at, ended_at")
@@ -449,7 +455,7 @@ Deno.serve(async (req) => {
         isPersistent: template.is_persistent,
         sessions: usage ?? [],
       });
-      const blocked = walletBlockMessage(snap);
+      const blocked = isPlatformAdmin ? null : walletBlockMessage(snap);
       if (blocked) {
         await trace.failed(SOURCE, "wallet-gate", blocked.error, {
           code: blocked.code,
