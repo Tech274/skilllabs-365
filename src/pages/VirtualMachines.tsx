@@ -497,7 +497,8 @@ export default function VirtualMachines() {
     "terminated",
     "failed",
   ];
-  const isActiveStatus = (s: string) => ["running", "idle", "provisioning", "starting"].includes(s);
+  // Soft-stop only for live machines (running/idle) — never on provisioning/starting.
+  const isLiveStatus = (s: string) => ["running", "idle"].includes(s);
   const isResumableStatus = (s: string) => ["stopped", "deallocated"].includes(s);
   const hasSelection = selectedIds.size > 0;
 
