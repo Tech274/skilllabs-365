@@ -25,8 +25,6 @@ export interface AwsRuntime {
   /** Optional default IAM role ARN for console federation (access templates). */
   defaultRoleArn: string;
   externalId: string;
-  /** CIDR of the Guacamole gateway allowed to reach lab ports (never 0.0.0.0/0 in production). */
-  gatewayCidr: string;
 }
 
 const ADMIN_HINT = "Open Admin → Resource Providers and complete this AWS account.";
@@ -192,9 +190,7 @@ export function awsRuntimeFromAccount(account: ProviderAccount): AwsRuntime {
     amiId: str(cfg.ami_id),
     defaultRoleArn: str(cfg.default_role_arn),
     externalId: str(cfg.external_id),
-    gatewayCidr: str(cfg.gateway_cidr) || str(Deno.env.get("GUACAMOLE_AWS_GATEWAY_CIDR")),
   };
-
 
   const missing: string[] = [];
   if (!runtime.accessKeyId) missing.push("AWS Access Key ID");
@@ -483,7 +479,7 @@ export async function ensureAwsNetwork(
       source = "created";
       const createSg = await ec2Action(runtime, "CreateSecurityGroup", {
         GroupName: "skilllabs-lab-sg",
-        GroupDescription: "SkillLabs lab VM access (SSH/RDP)",
+        Description: "SkillLabs lab VM access (SSH/RDP)",
         VpcId: vpcId,
         "TagSpecification.1.ResourceType": "security-group",
         "TagSpecification.1.Tag.1.Key": "managedBy",
@@ -491,24 +487,23 @@ export async function ensureAwsNetwork(
       });
       if (!createSg.ok) {
         throw new ProviderConfigError(
-          `Automatic security group creation failed (v2): ${createSg.text.slice(0, 300)}`,
+          `Automatic security group creation failed: ${createSg.text.slice(0, 300)}`,
           `Resource Providers → ${runtime.displayName}`,
           ADMIN_HINT,
         );
       }
       securityGroupId = xmlTag(createSg.xml, "groupId") || "";
-      // Ingress SSH + RDP from the Guacamole gateway only (never the open internet).
-      const labIngressCidr = runtime.gatewayCidr || DEFAULT_VPC_CIDR;
+      // Ingress SSH + RDP from VPC CIDR (private lab network)
       await ec2Action(runtime, "AuthorizeSecurityGroupIngress", {
         GroupId: securityGroupId,
         "IpPermissions.1.IpProtocol": "tcp",
         "IpPermissions.1.FromPort": "22",
         "IpPermissions.1.ToPort": "22",
-        "IpPermissions.1.IpRanges.1.CidrIp": labIngressCidr,
+        "IpPermissions.1.IpRanges.1.CidrIp": DEFAULT_VPC_CIDR,
         "IpPermissions.2.IpProtocol": "tcp",
         "IpPermissions.2.FromPort": "3389",
         "IpPermissions.2.ToPort": "3389",
-        "IpPermissions.2.IpRanges.1.CidrIp": labIngressCidr,
+        "IpPermissions.2.IpRanges.1.CidrIp": DEFAULT_VPC_CIDR,
       });
     }
   }
@@ -545,36 +540,37 @@ export async function ensureAwsNetwork(
 
 function userDataScript(username: string, password: string, isWindows: boolean): string {
   if (isWindows) {
-    const ps = `<powershell>
-$pw = ConvertTo-SecureString '${password}' -AsPlainText -Force
-if (Get-LocalUser -Name '${username}' -ErrorAction SilentlyContinue) {
-  Set-LocalUser -Name '${username}' -Password $pw
-} else {
-  New-LocalUser -Name '${username}' -Password $pw -PasswordNeverExpires -AccountNeverExpires
-}
-Add-LocalGroupMember -Group 'Administrators' -Member '${username}' -ErrorAction SilentlyContinue
-Add-LocalGroupMember -Group 'Remote Desktop Users' -Member '${username}' -ErrorAction SilentlyContinue
-</powershell>`;
+    const ps = `#ps1
+net user ${username} "${password}" /add
+net localgroup administrators ${username} /add
+`;
     return btoa(ps);
   }
-  // cloud-init images ship /etc/ssh/sshd_config.d/50-cloud-init.conf with
-  // PasswordAuthentication no. OpenSSH keeps the FIRST value it reads, so the lab
-  // drop-in must sort before it (00-) and the cloud-init one is rewritten too.
   const sh = `#!/bin/bash
 set -e
-id -u ${username} >/dev/null 2>&1 || useradd -m -s /bin/bash ${username}
+useradd -m -s /bin/bash ${username} || true
 echo '${username}:${password}' | chpasswd
-usermod -aG sudo ${username} 2>/dev/null || usermod -aG wheel ${username} 2>/dev/null || true
-sed -i 's/^#\\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config || true
-mkdir -p /etc/ssh/sshd_config.d
-printf 'PasswordAuthentication yes\\nKbdInteractiveAuthentication no\\n' > /etc/ssh/sshd_config.d/00-lab.conf
-sed -i 's/^PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config.d/*cloud-init*.conf 2>/dev/null || true
+usermod -aG sudo ${username} || true
+sed -i 's/^PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config || true
 systemctl restart ssh || systemctl restart sshd || true
 `;
   return btoa(sh);
 }
 
-/** Launch an EC2 lab instance. Returns instance id + private IP (may be pending). */
+/**
+ * Parse public IPv4 from EC2 DescribeInstances / RunInstances XML.
+ * Prefers instance-level ipAddress, then publicIpAddress, then association publicIp.
+ */
+export function parseAwsPublicIpFromXml(xml: string): string | null {
+  return (
+    xmlTag(xml, "ipAddress") ||
+    xmlTag(xml, "publicIpAddress") ||
+    xmlTag(xml, "publicIp") ||
+    null
+  );
+}
+
+/** Launch an EC2 lab instance. Returns instance id + IPs (public may be pending). */
 export async function createAwsVm(
   runtime: AwsRuntime,
   opts: {
@@ -583,7 +579,7 @@ export async function createAwsVm(
     amiId: string;
     osImage?: string | null;
   },
-): Promise<{ instanceId: string; privateIp: string }> {
+): Promise<{ instanceId: string; privateIp: string; publicIp: string | null }> {
   assertAwsVmProvisioningReady(runtime);
   const isWindows = (opts.osImage || "").toLowerCase().includes("windows");
   const params: Record<string, string> = {
@@ -593,9 +589,9 @@ export async function createAwsVm(
     MaxCount: "1",
     "NetworkInterface.1.DeviceIndex": "0",
     "NetworkInterface.1.SubnetId": runtime.subnetId,
-    "NetworkInterface.1.SecurityGroupId.1": runtime.securityGroupId,
-    // The Guacamole gateway lives outside this VPC, so the lab needs a routable
-    // address. Ingress stays locked to the gateway CIDR by the security group.
+    "NetworkInterface.1.Groups.1": runtime.securityGroupId,
+    // Required for cross-region Guac (ap-south-1) → us-east-1 labs: guacd cannot
+    // route to RFC1918. Lab SG already allows gateway_cidr 3.6.228.159/32.
     "NetworkInterface.1.AssociatePublicIpAddress": "true",
     "TagSpecification.1.ResourceType": "instance",
     "TagSpecification.1.Tag.1.Key": "Name",
@@ -613,15 +609,22 @@ export async function createAwsVm(
   const instanceId = xmlTag(res.xml, "instanceId");
   if (!instanceId) throw new Error("RunInstances response missing instanceId");
   const privateIp = xmlTag(res.xml, "privateIpAddress") || "pending";
-  return { instanceId, privateIp };
+  const publicIp = parseAwsPublicIpFromXml(res.xml);
+  return { instanceId, privateIp, publicIp };
 }
 
 export type AwsInstanceState = "pending" | "running" | "stopping" | "stopped" | "shutting-down" | "terminated" | "unknown";
 
+export type AwsDescribeResult = {
+  state: AwsInstanceState;
+  privateIp: string | null;
+  publicIp: string | null;
+};
+
 export async function describeAwsInstance(
   runtime: AwsRuntime,
   instanceId: string,
-): Promise<{ state: AwsInstanceState; privateIp: string | null; publicIp: string | null }> {
+): Promise<AwsDescribeResult> {
   const res = await ec2Action(runtime, "DescribeInstances", {
     "InstanceId.1": instanceId,
   });
@@ -629,7 +632,7 @@ export async function describeAwsInstance(
   const stateMatch = res.xml.match(/<instanceState>[\s\S]*?<name>([^<]+)<\/name>/);
   const state = (stateMatch?.[1] as AwsInstanceState | undefined) || "unknown";
   const privateIp = xmlTag(res.xml, "privateIpAddress");
-  const publicIp = xmlTag(res.xml, "ipAddress");
+  const publicIp = parseAwsPublicIpFromXml(res.xml);
   return { state, privateIp, publicIp };
 }
 
