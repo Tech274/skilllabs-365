@@ -8,6 +8,7 @@ import {
   buildPublicIframeUrl,
   normalizeGuacCloudProvider,
   resolveGuacAdminEndpoint,
+  resolveGuacLabHostname,
   type GuacCloudProvider,
 } from "../_shared/guac-hosts.ts";
 
@@ -471,6 +472,8 @@ Deno.serve(async (req) => {
       };
 
       const vmCloud = await resolveVmCloudProvider(supabase, vm);
+      const labAddr = resolveGuacLabHostname(vmCloud, vm);
+      console.log(JSON.stringify({ scope: "guac-lab-hostname", provider: vmCloud, source: labAddr.source, hostname: labAddr.hostname, region: vm.region ?? null }));
       const dataSource = await bindGuacForProvider(vmCloud);
 
       // Idempotency: a second click must reuse the live session instead of
@@ -523,7 +526,7 @@ Deno.serve(async (req) => {
             session_id: liveSession.id,
             iframe_url: buildPublicIframeUrl(guacBaseUrl, guacPublicBase, reusedClientId, scoped.token),
             protocol: (labTemplateProtocol(vm) === "ssh" ? "SSH" : "RDP"),
-            vm_ip: vmHost,
+            vm_ip: labAddr.hostname,
             region: vm.region ?? null,
             cloud_provider: cloudProvider,
             reused_existing: true,
@@ -628,7 +631,7 @@ Deno.serve(async (req) => {
 
       const connectionName = `session-${vm_id}-${Date.now()}`;
       const connectionId = await createGuacConnection(guacBaseUrl, adminToken, dataSource, {
-        name: connectionName, protocol, hostname: vmHost, port,
+        name: connectionName, protocol, hostname: labAddr.hostname, port,
         username: VM_ADMIN_USERNAME, password: VM_ADMIN_PASSWORD, parameters: connParams,
       });
 
@@ -681,7 +684,7 @@ Deno.serve(async (req) => {
         session_id: session.id,
         iframe_url: iframeUrl,
         protocol: protocol.toUpperCase(),
-        vm_ip: vmHost,
+        vm_ip: labAddr.hostname,
         region: vm.region ?? null,
         cloud_provider: cloudProvider,
         health: healthPayload,
