@@ -156,15 +156,35 @@ export default function VirtualMachines() {
     } else if (vmData) {
       rows = vmData.map((vm: Record<string, unknown>) => {
         const profiles = vm.profiles as { display_name?: string; email?: string | null } | null;
-        const labs = vm.lab_templates as { name?: string } | null;
+        const labs = vm.lab_templates as
+          | {
+              name?: string;
+              duration?: number | null;
+              is_persistent?: boolean | null;
+              start_date?: string | null;
+              end_date?: string | null;
+            }
+          | null;
         const azureVmId = (vm.azure_vm_id as string | null) ?? null;
+        const row = vm as unknown as VMRow;
         return {
-          ...(vm as unknown as VMRow),
+          ...row,
           assigneeName: profiles?.display_name || "—",
           assigneeEmail: profiles?.email ?? null,
           labUsername: null,
           instanceName: extractInstanceName(azureVmId),
           labName: labs?.name || null,
+          templateEndDate: labs?.end_date ?? null,
+          template:
+            labs && row.lab_template_id
+              ? {
+                  id: row.lab_template_id,
+                  duration: labs.duration ?? null,
+                  is_persistent: labs.is_persistent ?? null,
+                  start_date: labs.start_date ?? null,
+                  end_date: labs.end_date ?? null,
+                }
+              : null,
         };
       });
     }
