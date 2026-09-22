@@ -128,6 +128,8 @@ export default function LabManagement() {
     startDate: form.start_date,
     endDate: form.end_date,
   });
+  // Persistent labs are prepaid too — Total minutes must be > 0 either way.
+  const minutesError = validatePrepaidMinutes(form.duration);
 
   // Assignment state
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
@@ -219,6 +221,10 @@ export default function LabManagement() {
     if (!form.name.trim()) return;
     if (windowError) {
       toast({ title: "Lab window invalid", description: windowError, variant: "destructive" });
+      return;
+    }
+    if (minutesError) {
+      toast({ title: "Total minutes invalid", description: minutesError, variant: "destructive" });
       return;
     }
     if (!form.provider_account_id) {
@@ -386,7 +392,7 @@ export default function LabManagement() {
                 <p className="text-xs text-muted-foreground line-clamp-2">{lab.description}</p>
                 <div className="grid grid-cols-2 gap-2 text-center">
                   <div className="rounded-lg bg-muted/50 p-2">
-                    <p className="text-sm font-mono font-semibold text-foreground">{lab.is_persistent ? "∞" : `${lab.duration}m`}</p>
+                    <p className="text-sm font-mono font-semibold text-foreground">{`${lab.duration}m`}</p>
                     <p className="text-[9px] text-muted-foreground uppercase">Total minutes</p>
                   </div>
                   <div className="rounded-lg bg-muted/50 p-2">
@@ -513,8 +519,13 @@ export default function LabManagement() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label>Total minutes</Label>
-                  <Input type="number" value={form.duration} onChange={e => setForm({ ...form, duration: Number(e.target.value) })} disabled={form.is_persistent} />
+                  <Label>Total minutes (prepaid)</Label>
+                  <Input type="number" min={1} value={form.duration} onChange={e => setForm({ ...form, duration: Number(e.target.value) })} />
+                  {minutesError ? (
+                    <p className="text-xs text-destructive">{minutesError}</p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">Persistent labs are prepaid too — minutes never run to infinity.</p>
+                  )}
                 </div>
               </div>
               {form.is_persistent && (
