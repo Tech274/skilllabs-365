@@ -215,7 +215,8 @@ export default function AdminApplications() {
           <div>
             <h1 className="text-xl font-semibold text-foreground">Workspace Catalog</h1>
             <p className="text-sm text-muted-foreground">
-              Manage the platform-level Cloud Workspaces learners can launch.
+              Manage the platform-level Cloud Workspaces learners can launch. Assign learners from each card.
+              This catalog is separate from the Workspaces launch-event audit.
             </p>
           </div>
           <div className="flex gap-2">

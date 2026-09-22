@@ -5,6 +5,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/use-auth";
 import {
   useWorkspaceEmailDomain, useWorkspaceLauncher, WorkspaceTile, type Workspace,
 } from "@/components/WorkspaceLauncher";
@@ -12,10 +13,14 @@ import { WorkspaceCredentialActivity } from "@/components/WorkspaceCredentialAct
 import { useWorkspaceAffinity } from "@/hooks/use-workspace-affinity";
 import { orderByAffinity } from "@/lib/workspace-launches";
 import { WORKSPACE_CATEGORIES } from "@/lib/workspaces";
+import { filterAssignedWorkspaces, scopeToAssignments } from "@/lib/assigned-workspaces";
 
 const PAGE_SIZE = 24;
+/** Caps the fuzzy RPC used only to rank/filter an already assignment-scoped set. */
+const SEARCH_CAP = 500;
 
 export default function Applications() {
+  const { user } = useAuth();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -33,19 +38,71 @@ export default function Applications() {
     return () => clearTimeout(id);
   }, [search]);
 
+  const userId = user?.id ?? null;
+
   const load = useCallback(async () => {
+    if (!userId) {
+      setWorkspaces([]);
+      setTotal(0);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
-    const { data } = await supabase.rpc("search_workspaces", {
-      _search: term || null,
-      _category: category,
-      _limit: PAGE_SIZE,
-      _offset: page * PAGE_SIZE,
-    });
-    const rows = (data ?? []) as Array<{ workspace: unknown; total_count: number }>;
-    setWorkspaces(rows.map((r) => r.workspace as Workspace));
-    setTotal(rows.length > 0 ? Number(rows[0].total_count) : 0);
+
+    // Source of truth is this learner's active assignments, not the catalog RPC.
+    // search_workspaces is SECURITY INVOKER and returns every active row the
+    // caller can read — platform admins can read the whole catalog.
+    const { data: assignmentRows, error: assignmentError } = await supabase
+      .from("workspace_assignments")
+      .select("workspace_id, platform_applications(*)")
+      .eq("user_id", userId)
+      .is("revoked_at", null);
+
+    if (assignmentError) {
+      setWorkspaces([]);
+      setTotal(0);
+      setLoading(false);
+      return;
+    }
+
+    const assignmentIds = (assignmentRows ?? []).map((row) => row.workspace_id);
+    const embedded = (assignmentRows ?? [])
+      .map((row) => row.platform_applications)
+      .filter((workspace): workspace is Workspace => Boolean(workspace) && !Array.isArray(workspace));
+    let scoped = scopeToAssignments(embedded, assignmentIds);
+
+    const searching = Boolean(term.trim()) || category !== "All";
+    if (searching && scoped.length > 0) {
+      const { data, error } = await supabase.rpc("search_workspaces", {
+        _search: term.trim() ? term : null,
+        _category: category,
+        _limit: SEARCH_CAP,
+        _offset: 0,
+      });
+      if (!error && data) {
+        const matched = new Set(
+          data
+            .map((row) => {
+              const workspace = row.workspace;
+              if (workspace && typeof workspace === "object" && !Array.isArray(workspace) && "id" in workspace) {
+                const id = (workspace as { id?: unknown }).id;
+                return typeof id === "string" ? id : null;
+              }
+              return null;
+            })
+            .filter((id): id is string => Boolean(id)),
+        );
+        scoped = scoped.filter((workspace) => matched.has(workspace.id));
+      } else {
+        scoped = filterAssignedWorkspaces(scoped, { search: term, category });
+      }
+    }
+
+    const start = page * PAGE_SIZE;
+    setWorkspaces(scoped.slice(start, start + PAGE_SIZE));
+    setTotal(scoped.length);
     setLoading(false);
-  }, [term, category, page]);
+  }, [userId, term, category, page]);
 
   useEffect(() => { void load(); }, [load]);
 
