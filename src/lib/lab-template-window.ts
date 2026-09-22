@@ -62,6 +62,17 @@ export function endDateFromDuration(startDate: string, durationDays: number): st
   return toIstDateInput(base.toISOString());
 }
 
+/**
+ * Every lab template is prepaid: Total minutes must be a positive number,
+ * persistent or not. Returns an admin-facing error string, or null when valid.
+ */
+export function validatePrepaidMinutes(minutes: unknown): string | null {
+  const value = typeof minutes === "number" ? minutes : Number(minutes);
+  if (!Number.isFinite(value)) return "Enter prepaid Total minutes for this lab.";
+  if (value <= 0) return "Total minutes must be greater than 0 — persistent labs are prepaid too.";
+  return null;
+}
+
 export type TemplateWindowInput = {
   isPersistent: boolean;
   startDate: string;
