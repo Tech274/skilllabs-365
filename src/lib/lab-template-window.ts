@@ -4,7 +4,9 @@
  * Persistent templates run between a Start date and an End date (end > start).
  * End date means end-of-day IST — the soft-expiry job deallocates + notifies at
  * that point; it never silently terminates, and a disconnect is not a deallocate.
- * Non-persistent templates keep Total minutes only and carry no window.
+ * Persistent labs still carry prepaid Total minutes — the IST window controls
+ * WHEN the lab may be used, the wallet controls HOW MUCH. There is no infinite
+ * allocation. Non-persistent templates keep Total minutes only, with no window.
  */
 
 export const IST_TZ = "Asia/Kolkata";
