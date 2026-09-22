@@ -24,6 +24,7 @@ import {
   istDateToEndIso,
   istDateToStartIso,
   toIstDateInput,
+  validatePrepaidMinutes,
   validateTemplateWindow,
 } from "@/lib/lab-template-window";
 
