@@ -551,7 +551,7 @@ export default function LabManagement() {
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <Label>Duration helper (days)</Label>
+                      <Label>Set end date from calendar days</Label>
                       <Input
                         type="number"
                         min={1}
@@ -570,8 +570,9 @@ export default function LabManagement() {
                     <p className="text-xs text-destructive">{windowError}</p>
                   ) : (
                     <p className="text-xs text-muted-foreground">
-                      Access runs to end of day IST on the end date, then the lab is deallocated and the learner is
-                      notified — never silently terminated. A disconnect is not a deallocation.
+                      IST access window: the lab can be used between these dates, to end of day IST on the end date.
+                      Prepaid Total minutes still apply inside the window. At the end the lab is deallocated and the
+                      learner is notified — never silently terminated. A disconnect is not a deallocation.
                     </p>
                   )}
                 </div>
