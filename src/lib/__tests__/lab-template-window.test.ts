@@ -5,8 +5,23 @@ import {
   istDateToStartIso,
   toIstDateInput,
   validateGrantWindow,
+  validatePrepaidMinutes,
   validateTemplateWindow,
 } from "@/lib/lab-template-window";
+
+describe("validatePrepaidMinutes", () => {
+  it("rejects zero, negatives and non-numbers", () => {
+    expect(validatePrepaidMinutes(0)).toMatch(/greater than 0/i);
+    expect(validatePrepaidMinutes(-5)).toMatch(/greater than 0/i);
+    expect(validatePrepaidMinutes(Number.NaN)).toMatch(/prepaid total minutes/i);
+    expect(validatePrepaidMinutes("")).toMatch(/greater than 0/i);
+  });
+
+  it("accepts positive minutes for persistent and non-persistent labs alike", () => {
+    expect(validatePrepaidMinutes(120)).toBeNull();
+    expect(validatePrepaidMinutes(1200)).toBeNull();
+  });
+});
 
 describe("IST window conversion", () => {
   it("maps a calendar date to IST start/end instants", () => {

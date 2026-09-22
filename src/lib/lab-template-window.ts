@@ -4,7 +4,9 @@
  * Persistent templates run between a Start date and an End date (end > start).
  * End date means end-of-day IST — the soft-expiry job deallocates + notifies at
  * that point; it never silently terminates, and a disconnect is not a deallocate.
- * Non-persistent templates keep Total minutes only and carry no window.
+ * Persistent labs still carry prepaid Total minutes — the IST window controls
+ * WHEN the lab may be used, the wallet controls HOW MUCH. There is no infinite
+ * allocation. Non-persistent templates keep Total minutes only, with no window.
  */
 
 export const IST_TZ = "Asia/Kolkata";
@@ -58,6 +60,17 @@ export function endDateFromDuration(startDate: string, durationDays: number): st
   if (Number.isNaN(base.getTime())) return "";
   base.setUTCDate(base.getUTCDate() + Math.floor(durationDays) - 1);
   return toIstDateInput(base.toISOString());
+}
+
+/**
+ * Every lab template is prepaid: Total minutes must be a positive number,
+ * persistent or not. Returns an admin-facing error string, or null when valid.
+ */
+export function validatePrepaidMinutes(minutes: unknown): string | null {
+  const value = typeof minutes === "number" ? minutes : Number(minutes);
+  if (!Number.isFinite(value)) return "Enter prepaid Total minutes for this lab.";
+  if (value <= 0) return "Total minutes must be greater than 0 — persistent labs are prepaid too.";
+  return null;
 }
 
 export type TemplateWindowInput = {

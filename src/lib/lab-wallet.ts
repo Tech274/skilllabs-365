@@ -5,7 +5,8 @@
  * never by merely being assigned a grant. A grant unlocks the lab; the wallet
  * tracks the minutes.
  *
- * Persistent labs additionally carry a start/end date window (Asia/Kolkata).
+ * Persistent labs are prepaid too — they keep the same allocated minutes and
+ * additionally carry an IST access window (start/end date, Asia/Kolkata).
  * Soft-expiry fires at end_date EOD IST, or when remaining minutes hit zero —
  * always deallocate + notify, never a silent terminate.
  */

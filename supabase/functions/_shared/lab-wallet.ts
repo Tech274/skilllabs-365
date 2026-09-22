@@ -1,6 +1,8 @@
 /**
  * Lab wallet (edge): allocated − used = remaining.
  * Minutes come from real session usage only. Soft-stop / Leave never deletes the VM.
+ * Persistent labs are prepaid too: the IST window says WHEN the lab may run,
+ * the wallet says HOW MUCH. There is no infinite allocation.
  */
 
 export type WalletSessionRow = {
