@@ -71,20 +71,16 @@ export function buildWalletSnapshot(args: {
 export const LAB_MINUTES_EXHAUSTED = "LAB_MINUTES_EXHAUSTED";
 export const LAB_WINDOW_ENDED = "LAB_WINDOW_ENDED";
 
+export const LAB_MINUTES_EXHAUSTED_TOAST = "No minute quota available. Please contact admin.";
+export const LAB_WINDOW_ENDED_TOAST =
+  "This lab's access period has ended (end date passed). It can no longer be started — please contact admin for an extension.";
+
 export function walletBlockMessage(snapshot: WalletSnapshot): { code: string; error: string } | null {
   if (snapshot.windowEnded) {
-    return {
-      code: LAB_WINDOW_ENDED,
-      error:
-        "This lab’s date window has ended. Start is blocked. Your lab machine is held (not deleted) — contact Ops if you need an extension.",
-    };
+    return { code: LAB_WINDOW_ENDED, error: LAB_WINDOW_ENDED_TOAST };
   }
   if (snapshot.exhausted) {
-    return {
-      code: LAB_MINUTES_EXHAUSTED,
-      error:
-        `Lab minutes used up (${snapshot.allocatedMinutes} allocated, ${snapshot.usedMinutes} used, 0 remaining). Start is blocked until more minutes are granted. Your lab machine is held (not deleted).`,
-    };
+    return { code: LAB_MINUTES_EXHAUSTED, error: LAB_MINUTES_EXHAUSTED_TOAST };
   }
   return null;
 }

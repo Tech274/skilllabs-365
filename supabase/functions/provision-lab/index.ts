@@ -496,19 +496,54 @@ Deno.serve(async (req) => {
       throw new Error(`Lab template not found: ${templateError?.message || lab_template_id}`);
     }
 
+    // --- 15i: resolve wallet owner + existing persistent allocation --------
+    // Admin Start / barge-in may pass vm_id to remint a learner's EXISTING VM.
+    // The wallet (minutes + date window) is always the VM owner's.
+    const { data: adminFlag } = await supabase.rpc("is_platform_admin", { _user_id: userId });
+    const isAdminCaller = adminFlag === true;
+    let walletOwnerId = userId;
+    const targetVmId = typeof body.vm_id === "string" ? body.vm_id : null;
+    if (targetVmId && isAdminCaller) {
+      const { data: tvm } = await supabase
+        .from("virtual_machines")
+        .select("id, user_id, lab_template_id")
+        .eq("id", targetVmId)
+        .maybeSingle();
+      if (!tvm || tvm.lab_template_id !== template.id) {
+        return new Response(
+          JSON.stringify({ error: "VM not found for this lab.", code: "VM_NOT_FOUND", correlation_id: correlationId }),
+          { status: 404, headers: traceHeaders },
+        );
+      }
+      if (!template.is_persistent) {
+        return new Response(
+          JSON.stringify({ error: "Start is only available for persistent labs.", code: "NOT_PERSISTENT", correlation_id: correlationId }),
+          { status: 400, headers: traceHeaders },
+        );
+      }
+      walletOwnerId = tvm.user_id;
+    }
+    const existingVm = template.is_persistent
+      ? await findResumableVm(supabase, { userId: walletOwnerId, labTemplateId: lab_template_id })
+      : null;
+    if (targetVmId && isAdminCaller && !existingVm) {
+      return new Response(
+        JSON.stringify({ error: "This VM is not in a resumable state (no new VM is created by Admin Start).", code: "NOT_RESUMABLE", correlation_id: correlationId }),
+        { status: 409, headers: traceHeaders },
+      );
+    }
+
     // --- Lab wallet Start gate --------------------------------------------
-    // Exhausted minutes (or ended date window) block Start/Launch with a clear
-    // message. Do NOT delete the VM — soft-stop / Leave already held it.
-    // Platform admin / service-role skips the wallet gate (same as start-vm).
-    // Learners still need prepaid template duration − session usage > 0.
+    // SoT 15i: remint (Connect or Admin Start) ONLY while grant window active
+    // AND minutes remain — admins included. Admin skip applies only to fresh
+    // (non-remint) launches. Never delete here.
     {
-      const { data: adminFlag } = await supabase.rpc("is_platform_admin", { _user_id: userId });
-      const skipWalletGate = adminFlag === true;
+      const skipWalletGate = isAdminCaller && !existingVm;
       if (!skipWalletGate) {
         const { data: usage } = await supabase
           .from("sessions")
           .select("started_at, ended_at")
-          .eq("user_id", userId)
+          .eq("user_id", walletOwnerId)
           .eq("lab_template_id", template.id)
           .limit(500);
         const snap = buildWalletSnapshot({
@@ -543,7 +578,7 @@ Deno.serve(async (req) => {
           return new Response(JSON.stringify(failure), { status: 403, headers: traceHeaders });
         }
       } else {
-        await trace.skipped(SOURCE, "wallet-gate", "Platform admin Launch skips wallet gate (mirrors start-vm)", {
+        await trace.skipped(SOURCE, "wallet-gate", "Platform admin fresh Launch skips wallet gate", {
           user_id: userId,
           lab_template_id: template.id,
         });
@@ -553,10 +588,7 @@ Deno.serve(async (req) => {
     // --- Persistent lab REMINT --------------------------------------------
     // Leave / soft-stop deallocates compute but keeps the allocation. Inside the
     // grant/template window a Start after Leave must hand back the SAME VM.
-    // Soft-expiry (end_date EOD IST) or exhausted minutes still deallocate + notify;
-    // Start is blocked above when the wallet is empty — never delete here.
     if (template.is_persistent) {
-      const existingVm = await findResumableVm(supabase, { userId, labTemplateId: lab_template_id });
       if (existingVm) {
         trace.attach({ vmId: existingVm.id });
         const needsStart = (RESUMABLE_VM_STATUSES as readonly string[]).includes(existingVm.status);
