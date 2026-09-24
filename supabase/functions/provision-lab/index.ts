@@ -27,7 +27,7 @@ import {
   readNicPublicIpRef,
 } from "../_shared/azure-public-ip.ts";
 import { checkConnectivity } from "../_shared/connectivity-check.ts";
-import { findResumableVm, RESUMABLE_VM_STATUSES, startCloudVm } from "../_shared/cloud-providers/vm-resume.ts";
+import { findResumableVm, RESUMABLE_VM_STATUSES, resolveRemintProvider, startCloudVm, waitForRunningAndIps } from "../_shared/cloud-providers/vm-resume.ts";
 import { buildWalletSnapshot, walletBlockMessage } from "../_shared/lab-wallet.ts";
 
 const SOURCE = "provision-lab";
@@ -601,25 +601,39 @@ Deno.serve(async (req) => {
         let remintDetail: string | null = null;
         let remintAwsState: string | null = null;
         let remintGhost = false;
+        let remintMismatch = false;
+        let resolvedProvider: "aws" | "azure" = "azure";
+        let finalStatus: string = existingVm.status;
+        let freshPublicIp: string | null = null;
+        let freshPrivateIp: string | null = existingVm.private_ip;
         if (needsStart) {
           await trace.start(SOURCE, "remint", "Resuming your existing persistent lab VM (no new machine)");
           try {
-            // Prefer the VM's provider account (same as Admin start-vm) so remint
-            // never hits Azure Start against an AWS i-* allocation.
-            let remintProvider = (template.provider || "azure") as string;
+            // 15i.1 resolve order: account → template → cloud id. Never a lone vm.provider stamp.
+            let accountProvider: string | null = null;
             if (existingVm.provider_account_id) {
               const { data: acct } = await supabase
                 .from("cloud_provider_accounts")
                 .select("provider")
                 .eq("id", existingVm.provider_account_id)
                 .maybeSingle();
-              if (acct?.provider) remintProvider = String(acct.provider);
+              accountProvider = acct?.provider ? String(acct.provider) : null;
             }
-            const startResult = await startCloudVm(supabase, remintProvider, existingVm);
+            const resolved = resolveRemintProvider({
+              accountProvider,
+              templateProvider: template.provider ?? null,
+              cloudId: existingVm.azure_vm_id,
+            });
+            resolvedProvider = resolved.provider;
+            console.log(JSON.stringify({ event: "remint_provider_resolved", vm_id: existingVm.id, ...resolved }));
+            const startResult = resolved.mismatch
+              ? { ok: false, mismatch: true, detail: `REMINT_PROVIDER_MISMATCH: ${existingVm.azure_vm_id} is EC2 but resolved ${resolved.provider} via ${resolved.source}` } as const
+              : await startCloudVm(supabase, resolvedProvider, existingVm);
             started = startResult.ok;
             remintDetail = startResult.detail ?? null;
-            remintAwsState = startResult.awsState ?? null;
-            remintGhost = startResult.ghost === true || startResult.awsState === "not-found";
+            remintAwsState = (startResult as { awsState?: string }).awsState ?? null;
+            remintMismatch = (startResult as { mismatch?: boolean }).mismatch === true;
+            remintGhost = (startResult as { ghost?: boolean }).ghost === true || remintAwsState === "not-found";
             if (!started) {
               console.error("persistent remint start rejected", remintDetail, remintAwsState, remintGhost);
               // Ghost Hub: mark failed so Admin Start never retries StartInstances.
@@ -637,18 +651,46 @@ Deno.serve(async (req) => {
             remintDetail = e instanceof Error ? e.message : String(e);
           }
           if (started) {
-            await supabase
-              .from("virtual_machines")
-              .update({ status: "starting", ended_at: null, ended_by: null, ended_reason: null })
-              .eq("id", existingVm.id);
+            // Heal the provider stamp so later paths (Leave, cleanup) hit the right cloud.
+            // Drop the deallocated-era public_ip immediately — never mint Guac on it.
+            const baseUpdate: Record<string, unknown> = {
+              status: "starting",
+              provider: resolvedProvider,
+              ended_at: null,
+              ended_by: null,
+              ended_reason: null,
+            };
+            if (resolvedProvider === "aws") baseUpdate.public_ip = null;
+            await supabase.from("virtual_machines").update(baseUpdate).eq("id", existingVm.id);
+            finalStatus = "starting";
+            try {
+              const w = await waitForRunningAndIps(supabase, resolvedProvider, existingVm);
+              if (w.running) {
+                freshPublicIp = w.publicIp;
+                if (w.privateIp) freshPrivateIp = w.privateIp;
+                await supabase.from("virtual_machines").update({
+                  status: "running",
+                  public_ip: w.publicIp,
+                  ...(w.privateIp ? { private_ip: w.privateIp } : {}),
+                  ended_at: null, ended_by: null, ended_reason: null,
+                }).eq("id", existingVm.id);
+                finalStatus = "running";
+              } else if (resolvedProvider === "aws") {
+                console.warn("remint: not Running within timeout", w.state);
+              }
+            } catch (e) {
+              console.error("remint: post-start poll failed (status stays starting)", e);
+            }
           }
           if (!started) {
             await trace.failed(SOURCE, "remint", "Could not power the existing lab VM back on");
             const failure = {
               error: remintGhost
                 ? "Cloud instance no longer exists (ghost Hub row reconciled to failed). It was NOT terminated by this Start."
+                : remintMismatch
+                ? "This lab machine is registered to the wrong cloud provider, so it was not started. It has NOT been deleted — please contact support."
                 : "Your persistent lab machine could not be powered back on. It has NOT been deleted — please retry in a minute or contact support.",
-              code: remintGhost ? "GHOST_INSTANCE" : "REMINT_START_FAILED",
+              code: remintGhost ? "GHOST_INSTANCE" : remintMismatch ? "REMINT_PROVIDER_MISMATCH" : "REMINT_START_FAILED",
               vm_id: existingVm.id,
               detail: remintDetail,
               aws_state: remintAwsState,
@@ -663,8 +705,10 @@ Deno.serve(async (req) => {
         const resumed = {
           vm_id: existingVm.id,
           azure_vm_id: existingVm.azure_vm_id,
-          private_ip: existingVm.private_ip,
-          status: needsStart ? "starting" : existingVm.status,
+          private_ip: freshPrivateIp,
+          public_ip: needsStart ? freshPublicIp : undefined,
+          provider: needsStart ? resolvedProvider : undefined,
+          status: needsStart ? finalStatus : existingVm.status,
           reused_existing: true,
           reminted: needsStart,
           persistent: true,
