@@ -64,9 +64,14 @@ const MAX_GUAC_CHROME_RETRIES = 1;
  * Readiness comes ONLY from the server (guacamole-proxy connection-health):
  * guac.* is cross-origin, so its DOM is opaque and must never be inspected.
  */
+/** 15j.3: Guac tunnels can be short-lived — poll fast from the moment src is set. */
+const GUAC_DESKTOP_FAST_POLL_MS = 500;
+const GUAC_DESKTOP_FAST_WINDOW_MS = 30_000;
 const GUAC_DESKTOP_POLL_MS = 1_000;
-const GUAC_DESKTOP_CLEAN_TICKS = 3;
-const GUAC_DESKTOP_CONFIRM_TIMEOUT_MS = 30_000;
+const GUAC_DESKTOP_CLEAN_TICKS = 2;
+const GUAC_DESKTOP_CONFIRM_TIMEOUT_MS = 90_000;
+/** On confirm timeout: ONE fresh create-session (no end-session), then calm error. */
+const MAX_CONFIRM_TIMEOUT_REMINTS = 1;
 /** Gateway says the lab port is not answering yet — calm Hub wait, then retry. */
 const MAX_PORT_WAIT_RETRIES = 6;
 const PORT_WAIT_RETRY_MS = 10_000;
@@ -222,6 +227,8 @@ export default function LabSession() {
       setConnectionState("error");
       setLastError("secure_desktop_frame_timeout");
     }, 20000);
+    // 15j.3: start connection-health on the SAME tick src is set — never wait for onLoad.
+    startDesktopPollRef.current?.(data.iframe_url, data.session_id ?? null);
   }, []);
 
   /**
