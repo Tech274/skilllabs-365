@@ -455,7 +455,7 @@ export default function LabSession() {
     return () => {
       cancelled = true;
     };
-  }, [vmId, vmFactsLoaded, vmStatus, labTemplateId, createGuacSession]);
+  }, [vmId, vmFactsLoaded, vmStatus, labTemplateId, isPersistentLab, createGuacSession]);
 
   // Idle activity tracking: detect mouse/keyboard near iframe and update last_activity_at
   useEffect(() => {
