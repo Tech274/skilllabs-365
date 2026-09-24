@@ -300,13 +300,18 @@ Deno.serve(async (req) => {
 
     // Policy v1: any active manual_access_grants row unlocks published labs.
     // Cert-scoped matching (SKU / certification_slug) comes later.
+    // 15i: platform admins (Admin Start / barge-in) are not learners — skip the
+    // learner grant check; the VM owner's wallet is still enforced below.
+    const { data: earlyAdminFlag } = await supabase.rpc("is_platform_admin", { _user_id: userId });
     await trace.start(SOURCE, "manual-grant-check", "Verifying active Lab Grant for this user");
-    const { data: activeGrants, error: grantError } = await supabase
-      .from("manual_access_grants")
-      .select("id")
-      .eq("user_id", userId)
-      .eq("active", true)
-      .limit(1);
+    const { data: activeGrants, error: grantError } = earlyAdminFlag === true
+      ? { data: [{ id: "platform-admin" }], error: null }
+      : await supabase
+        .from("manual_access_grants")
+        .select("id")
+        .eq("user_id", userId)
+        .eq("active", true)
+        .limit(1);
     if (grantError) {
       console.error("provision-lab manual grant check failed:", grantError);
       await trace.failed(SOURCE, "manual-grant-check", grantError.message);
