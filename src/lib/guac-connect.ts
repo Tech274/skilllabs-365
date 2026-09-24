@@ -132,11 +132,20 @@ export type GuacConnectResult = {
   };
 };
 
-/** Confirm that Guacamole has a live remote tunnel before revealing its frame. */
-export async function checkGuacSessionReady(sessionId: string): Promise<boolean> {
-  const { data, error } = await supabase.functions.invoke("guacamole-proxy", {
-    body: { action: "connection-health", session_id: sessionId },
-  });
+/**
+ * Confirm that Guacamole has a live remote tunnel before revealing its frame.
+ * sessionId must be the DB session id from create-session (never a route param);
+ * when it is not known yet, poll by vm_id only.
+ */
+export async function checkGuacSessionReady(
+  sessionId: string | null | undefined,
+  vmId?: string | null,
+): Promise<boolean> {
+  if (!sessionId && !vmId) return false;
+  const body: Record<string, string> = { action: "connection-health" };
+  if (sessionId) body.session_id = sessionId;
+  if (vmId) body.vm_id = vmId;
+  const { data, error } = await supabase.functions.invoke("guacamole-proxy", { body });
   if (error || data?.error) {
     throw new Error(await readFunctionError(error, data));
   }
