@@ -88,6 +88,6 @@ describe("wallet start gate", () => {
       NOW,
     );
     expect(isStartBlocked(w)).toBe(true);
-    expect(startBlockedMessage(w)).toContain("date window has ended");
+    expect(startBlockedMessage(w)).toContain("access period has ended");
   });
 });
