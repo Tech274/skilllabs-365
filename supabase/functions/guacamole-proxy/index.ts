@@ -381,10 +381,10 @@ Deno.serve(async (req) => {
           .order("started_at", { ascending: false }).limit(1);
         if (own?.[0]) { sess = own[0]; resolvedVia = "vm_id_own"; }
         else if (await isAdmin()) {
-          const { data: any } = await supabase.from("sessions").select(SESS_COLS)
+          const { data: anyRows } = await supabase.from("sessions").select(SESS_COLS)
             .eq("vm_id", healthVmId).not("guac_connection_id", "is", null)
             .order("started_at", { ascending: false }).limit(1);
-          if (any?.[0]) { sess = any[0]; resolvedVia = "vm_id_admin"; }
+          if (anyRows?.[0]) { sess = anyRows[0]; resolvedVia = "vm_id_admin"; }
         }
       }
       if (!sess) {
@@ -462,13 +462,15 @@ Deno.serve(async (req) => {
         ]
           .filter((v) => v !== undefined && v !== null)
           .map((v) => String(v).trim());
-      const ready = actives.some((entry) => idFieldsOf(entry).includes(wanted));
+      const sameId = (a: string) => a === wanted || (/^\d+$/.test(a) && /^\d+$/.test(wanted) && Number(a) === Number(wanted));
+      const ready = actives.some((entry) => idFieldsOf(entry).some(sameId));
 
       if (!ready) {
         // No secrets: only counts and id shapes, to explain a persistent false.
         console.log(
           JSON.stringify({
             scope: "connection-health",
+            resolved_via: resolvedVia,
             probe: actives.length === 0 ? "no_tunnel" : "id_mismatch",
             active_count: actives.length,
             wanted_id: wanted,
@@ -774,7 +776,7 @@ Deno.serve(async (req) => {
         correlation_id: correlationId,
       };
       timeline.attach({ sessionId: session.id });
-      await timeline.success(SOURCE, "guacamole-connect", "Remote desktop connection ready", { protocol: protocol.toUpperCase() });
+      await timeline.success(SOURCE, "guacamole-connect", "Secure link created", { protocol: protocol.toUpperCase() });
       await completeIdempotency(supabase, { key: sessionKey, userId: user.id, action: "guac-create-session", response: created });
       pendingClaim = null;
 
