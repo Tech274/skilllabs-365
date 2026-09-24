@@ -33,7 +33,9 @@ import {
   remintAndWaitRunning,
   REMINT_CALM_COPY,
   REMINT_FAIL_CODE,
+  WalletBlockedError,
 } from "@/lib/lab-remint";
+import { fetchVmWalletBlock } from "@/lib/lab-wallet";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 import { LearnerProvisioningPanel } from "@/components/LearnerProvisioningPanel";
