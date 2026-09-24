@@ -23,6 +23,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import { readFunctionError } from "@/lib/function-error";
+import { remintAndWaitRunning, WalletBlockedError, REMINT_FAIL_CODE, REMINT_CALM_COPY } from "@/lib/lab-remint";
+import { fetchVmWalletBlock } from "@/lib/lab-wallet";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -366,32 +368,48 @@ export default function VirtualMachines() {
     }
   };
 
-  /** Admin Start: resume the SAME Stopped/Deallocated allocation (never provision new). */
+  /**
+   * 15i Admin Start: persistent Stopped/Deallocated only. Uses the SAME remint
+   * path as learner Connect (provision-lab → startCloudVm on the EXISTING vm).
+   * Never creates or deletes a VM. Wallet (owner's minutes + date window) enforced.
+   */
   const handleStartVM = async (vm: VMRow) => {
+    if (!vm.templateIsPersistent || !vm.lab_template_id) return;
     setActionLoading(vm.id);
     try {
-      const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
-        body: { action: "start-vm", vm_id: vm.id, reason: "admin_start" },
-      });
-      // Non-2xx hides JSON in FunctionsHttpError.context — unwrap like LabManagement/remint.
-      if (error || data?.error) {
-        // P0a: ghost reconcile may have marked Hub failed — reflect in UI.
-        const msg = await readFunctionError(error, data);
-        if (/GHOST_INSTANCE|ghost|not-found|InvalidInstanceID/i.test(msg)) {
-          setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "failed" } : row)));
-        }
-        throw new Error(msg);
-      }
+      const block = await fetchVmWalletBlock(vm.id);
+      if (block) throw new WalletBlockedError(block.code, block.message);
       toast({
         title: "VM Starting",
         description: `Machine ${vm.instanceName || vm.id.slice(0, 8)}… is powering on (same allocation).`,
       });
       setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "starting" } : row)));
+      await remintAndWaitRunning({
+        vmId: vm.id,
+        labTemplateId: vm.lab_template_id,
+        isPersistent: true,
+      });
+      setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "running" } : row)));
+      toast({ title: "VM Running", description: "Same machine is back on. Connect is available." });
     } catch (err: unknown) {
-      // P0b: always show detail/code/aws_state from unwrapped edge body.
+      const msg = err instanceof Error ? err.message : "Unknown error";
+      if (err instanceof WalletBlockedError) {
+        setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: vm.status } : row)));
+        toast({
+          title: err.code === "LAB_WINDOW_ENDED" ? "Lab access period ended" : "No minutes left",
+          description: err.message,
+          variant: "destructive",
+        });
+        return;
+      }
+      if (/GHOST_INSTANCE|ghost|not-found|InvalidInstanceID/i.test(msg)) {
+        setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "failed" } : row)));
+      } else {
+        setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: vm.status } : row)));
+      }
       toast({
-        title: "Failed to start VM",
-        description: err instanceof Error ? err.message : "Unknown error",
+        title: "Could not start VM",
+        description: msg.startsWith(REMINT_FAIL_CODE) || msg === REMINT_FAIL_CODE ? `${REMINT_CALM_COPY} (${msg})` : msg,
         variant: "destructive",
       });
     } finally {
@@ -639,10 +657,11 @@ export default function VirtualMachines() {
               PR #24). No edge change required.
             </p>
             <p>
-              Actions: <span className="font-medium text-foreground">Start / Stop / Connect / Delete</span>{" "}
-              via <code className="text-[10px]">cleanup-idle-labs</code>. Start resumes the same
-              Stopped/Deallocated allocation. Soft Stop only on Running/Idle (deallocate, never purge).
-              Connect barge on Running/Idle.
+              Actions: <span className="font-medium text-foreground">Start / Stop / Connect / Delete</span>.
+              Start (persistent labs only) remints the same Stopped/Deallocated VM via{" "}
+              <code className="text-[10px]">provision-lab</code> — only while the date window is open and
+              minutes remain. Soft Stop only on Running/Idle (deallocate, never purge). Connect barge on
+              Running/Idle. Reset / Heartbeat are not supported.
             </p>
           </div>
         </div>
@@ -897,13 +916,13 @@ export default function VirtualMachines() {
                       </td>
                       <td className="px-5 py-3">
                         <div className="flex gap-1">
-                          {isResumableStatus(vm.status) && (
+                          {isResumableStatus(vm.status) && vm.templateIsPersistent === true && (
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <button
                                   className="p-1.5 rounded hover:bg-success/10 text-success transition-colors disabled:opacity-40"
                                   title="Start (resume same VM)"
-                                  disabled={actionLoading === vm.id || !vm.azure_vm_id}
+                                  disabled={actionLoading === vm.id || !vm.azure_vm_id || !vm.lab_template_id}
                                   onClick={() => handleStartVM(vm)}
                                 >
                                   {actionLoading === vm.id ? (
