@@ -77,8 +77,7 @@ describe("wallet start gate", () => {
       NOW,
     );
     expect(isStartBlocked(w)).toBe(true);
-    expect(startBlockedMessage(w)).toContain("Start is blocked");
-    expect(startBlockedMessage(w)).toContain("not deleted");
+    expect(startBlockedMessage(w)).toBe("No minute quota available. Please contact admin.");
   });
 
   it("blocks Start when the date window ended", () => {
@@ -88,6 +87,6 @@ describe("wallet start gate", () => {
       NOW,
     );
     expect(isStartBlocked(w)).toBe(true);
-    expect(startBlockedMessage(w)).toContain("date window has ended");
+    expect(startBlockedMessage(w)).toContain("access period has ended");
   });
 });

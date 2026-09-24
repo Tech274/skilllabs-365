@@ -110,11 +110,41 @@ export function walletEquation(wallet: LabWallet): string {
 }
 
 export function startBlockedMessage(wallet: LabWallet): string {
-  if (wallet.windowEnded) {
-    return "This lab’s date window has ended. Start is blocked. Your machine is held (not deleted) — contact Ops for an extension.";
-  }
-  if (wallet.exhausted) {
-    return `Lab minutes used up (${walletEquation(wallet)}). Start is blocked until more minutes are granted. Your machine is held (not deleted).`;
-  }
+  if (wallet.windowEnded) return LAB_WINDOW_ENDED_TOAST;
+  if (wallet.exhausted) return LAB_MINUTES_EXHAUSTED_TOAST;
   return "";
+}
+
+/** 15i SoT exact copy (mirrors supabase/functions/_shared/lab-wallet.ts). */
+export const LAB_MINUTES_EXHAUSTED_TOAST = "No minute quota available. Please contact admin.";
+export const LAB_WINDOW_ENDED_TOAST =
+  "This lab's access period has ended (end date passed). It can no longer be started — please contact admin for an extension.";
+
+export type VmWalletBlock = { code: "LAB_MINUTES_EXHAUSTED" | "LAB_WINDOW_ENDED"; message: string };
+
+/**
+ * 15i: wallet gate for a specific VM, computed against the VM OWNER's usage
+ * (so Admin Start / barge-in sees the learner's minutes). Returns null when
+ * remint/connect is allowed. Date window is checked before minutes.
+ */
+export async function fetchVmWalletBlock(vmId: string): Promise<VmWalletBlock | null> {
+  const { supabase } = await import("@/integrations/supabase/client");
+  const { data: vm } = await supabase
+    .from("virtual_machines")
+    .select("user_id, lab_template_id, lab_templates(id, duration, is_persistent, start_date, end_date)")
+    .eq("id", vmId)
+    .maybeSingle();
+  if (!vm?.lab_template_id) return null;
+  const tpl = (Array.isArray(vm.lab_templates) ? vm.lab_templates[0] : vm.lab_templates) as WalletTemplate | null;
+  if (!tpl) return null;
+  const { data: sessions } = await supabase
+    .from("sessions")
+    .select("lab_template_id, started_at, ended_at")
+    .eq("user_id", vm.user_id)
+    .eq("lab_template_id", vm.lab_template_id)
+    .limit(500);
+  const wallet = buildLabWallet({ ...tpl, id: vm.lab_template_id }, (sessions ?? []) as WalletSession[]);
+  if (wallet.windowEnded) return { code: "LAB_WINDOW_ENDED", message: LAB_WINDOW_ENDED_TOAST };
+  if (wallet.exhausted) return { code: "LAB_MINUTES_EXHAUSTED", message: LAB_MINUTES_EXHAUSTED_TOAST };
+  return null;
 }

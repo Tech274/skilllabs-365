@@ -42,7 +42,7 @@ Deno.test("exhausted minutes block Start without implying delete", () => {
   assertEquals(snap.exhausted, true);
   const blocked = walletBlockMessage(snap);
   assertEquals(blocked?.code, LAB_MINUTES_EXHAUSTED);
-  if (!blocked?.error.includes("not deleted")) {
-    throw new Error(`expected not-deleted copy, got: ${blocked?.error}`);
+  if (blocked?.error !== "No minute quota available. Please contact admin.") {
+    throw new Error(`expected exact minutes toast, got: ${blocked?.error}`);
   }
 });

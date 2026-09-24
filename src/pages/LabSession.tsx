@@ -33,7 +33,9 @@ import {
   remintAndWaitRunning,
   REMINT_CALM_COPY,
   REMINT_FAIL_CODE,
+  WalletBlockedError,
 } from "@/lib/lab-remint";
+import { fetchVmWalletBlock } from "@/lib/lab-wallet";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 import { LearnerProvisioningPanel } from "@/components/LearnerProvisioningPanel";
@@ -367,7 +369,29 @@ export default function LabSession() {
     }
     if (!vmFactsLoaded) return;
     let cancelled = false;
+    const showWalletBlock = (code: string, message: string) => {
+      setReminting(false);
+      setLastError(message);
+      setConnectionState("error");
+      toast({
+        title: code === "LAB_WINDOW_ENDED" ? "Lab access period ended" : "No minutes left",
+        description: message,
+        variant: "destructive",
+      });
+    };
     (async () => {
+      // 15i C1: wallet gate BEFORE any remint or Guac mint — even when the VM is
+      // still Running from a prior session. Never claim Connected when refused.
+      try {
+        const block = await fetchVmWalletBlock(vmId);
+        if (cancelled) return;
+        if (block) {
+          showWalletBlock(block.code, block.message);
+          return;
+        }
+      } catch (e) {
+        console.warn("[wallet] pre-check failed; server gate still enforces", e);
+      }
       if (needsRemint(vmStatus)) {
         setReminting(true);
         setConnectionState("connecting");
@@ -375,11 +399,16 @@ export default function LabSession() {
           await remintAndWaitRunning({
             vmId,
             labTemplateId,
+            isPersistent: isPersistentLab,
             alreadyStarting: vmStatus === "starting",
           });
         } catch (err) {
           console.error("[remint] failed:", err);
           if (cancelled) return;
+          if (err instanceof WalletBlockedError) {
+            showWalletBlock(err.code, err.message);
+            return;
+          }
           setReminting(false);
           const detail = err instanceof Error ? err.message : REMINT_FAIL_CODE;
           setLastError(detail);
@@ -426,7 +455,7 @@ export default function LabSession() {
     return () => {
       cancelled = true;
     };
-  }, [vmId, vmFactsLoaded, vmStatus, labTemplateId, createGuacSession]);
+  }, [vmId, vmFactsLoaded, vmStatus, labTemplateId, isPersistentLab, createGuacSession]);
 
   // Idle activity tracking: detect mouse/keyboard near iframe and update last_activity_at
   useEffect(() => {
