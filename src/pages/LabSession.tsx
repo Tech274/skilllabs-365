@@ -166,6 +166,8 @@ export default function LabSession() {
   const guacChromeRetryRef = useRef(0);
   const iframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const desktopSettleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startDesktopPollRef = useRef<((url: string, sessionId: string | null) => void) | null>(null);
+  const confirmRemintRef = useRef(0);
   const guacAttemptRef = useRef(0);
   const guacFailureInFlightRef = useRef(false);
   const portWaitRetryRef = useRef(0);
@@ -600,20 +602,37 @@ export default function LabSession() {
   };
 
   /**
-   * onLoad alone is NOT proof of a desktop: Guac error pages and the native
-   * login wall fire it too. The gateway frame is cross-origin, so its DOM is
-   * never read. The ONLY ready signal is the server tunnel check
-   * (guacamole-proxy connection-health), which reports ready:true only while a
-   * live remote connection exists for this session.
+   * 15j.3 confirm timeout: the tunnel may still be live (short Guac window), so
+   * NEVER end-session here. Blank the frame under the calm cover and mint ONE
+   * fresh create-session; the proxy reuses the live session instead of deleting it.
    */
-  const handleIframeLoad = () => {
+  const handleConfirmTimeout = async () => {
     if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
-    if (!isTokenizedGuacUrl(guacamoleUrl) || !/#\/client\//.test(guacamoleUrl)) {
-      void handleGuacChromeFailure();
+    if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
+    iframeRef.current?.removeAttribute("src");
+    setGuacIframeUrl("");
+    setDesktopConfirmed(false);
+    if (vmId && confirmRemintRef.current < MAX_CONFIRM_TIMEOUT_REMINTS) {
+      confirmRemintRef.current += 1;
+      setAwaitingDesktop(true);
+      setConnectionState("connecting");
+      setLastError(null);
+      await createGuacSession(vmId);
       return;
     }
-    setIframeLoadFailed(false);
-    setAwaitingDesktop(true);
+    setAwaitingDesktop(false);
+    setIframeLoadFailed(true);
+    setConnectionState("error");
+    setLastError("secure_desktop_login_wall");
+  };
+
+  /**
+   * Server tunnel check is the ONLY ready signal (guac.* is cross-origin).
+   * Started on the same tick the iframe src is set — not on onLoad — at
+   * ≤500ms cadence for the first 30s, then 1s, up to 90s.
+   * Body: { session_id: DB session id from create-session, vm_id } — never the route param.
+   */
+  const startDesktopPoll = (url: string, sessionId: string | null) => {
     if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
     const attempt = guacAttemptRef.current;
     const startedAt = Date.now();
@@ -621,14 +640,13 @@ export default function LabSession() {
 
     const pollDesktop = async () => {
       if (attempt !== guacAttemptRef.current) return;
-      if (!isTokenizedGuacUrl(guacamoleUrl) || !/#\/client\//.test(guacamoleUrl)) {
+      if (!isTokenizedGuacUrl(url) || !/#\/client\//.test(url)) {
         void handleGuacChromeFailure();
         return;
       }
-
       let tunnelReady = false;
       try {
-        tunnelReady = dbSessionIdRef.current ? await checkGuacSessionReady(dbSessionIdRef.current) : false;
+        tunnelReady = await checkGuacSessionReady(sessionId ?? dbSessionIdRef.current, vmId ?? null);
       } catch {
         tunnelReady = false;
       }
@@ -636,20 +654,35 @@ export default function LabSession() {
 
       cleanTicks = tunnelReady ? cleanTicks + 1 : 0;
       if (cleanTicks >= GUAC_DESKTOP_CLEAN_TICKS) {
+        if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
+        setIframeLoadFailed(false);
         setDesktopConfirmed(true);
         setConnectionState("connected");
         setAwaitingDesktop(false);
         guacChromeRetryRef.current = 0;
+        confirmRemintRef.current = 0;
         return;
       }
-      // Never ready within the window == login wall / dead tunnel: remint calmly.
-      if (Date.now() - startedAt >= GUAC_DESKTOP_CONFIRM_TIMEOUT_MS) {
-        void handleGuacChromeFailure();
+      const elapsed = Date.now() - startedAt;
+      if (elapsed >= GUAC_DESKTOP_CONFIRM_TIMEOUT_MS) {
+        void handleConfirmTimeout();
         return;
       }
-      desktopSettleRef.current = setTimeout(() => { void pollDesktop(); }, GUAC_DESKTOP_POLL_MS);
+      const delay = elapsed < GUAC_DESKTOP_FAST_WINDOW_MS ? GUAC_DESKTOP_FAST_POLL_MS : GUAC_DESKTOP_POLL_MS;
+      desktopSettleRef.current = setTimeout(() => { void pollDesktop(); }, delay);
     };
     void pollDesktop();
+  };
+  startDesktopPollRef.current = startDesktopPoll;
+
+  /** onLoad is only a shell signal; the poll is already running from src-set. */
+  const handleIframeLoad = () => {
+    if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
+    if (!isTokenizedGuacUrl(guacamoleUrl) || !/#\/client\//.test(guacamoleUrl)) {
+      void handleGuacChromeFailure();
+      return;
+    }
+    setIframeLoadFailed(false);
   };
 
   /**
