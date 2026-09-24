@@ -158,7 +158,7 @@ const LEARNER_HOLD =
 export function learnerConnectHoldCopy(raw?: string | null): string {
   if (!raw) return LEARNER_HOLD;
   // Wallet / window blocks are learner-safe product copy — never scrub them.
-  if (/lab minutes used up|date window has ended|start is blocked|minutes are granted/i.test(raw)) {
+  if (/no minute quota available|access period has ended|lab minutes used up|date window has ended|start is blocked|minutes are granted/i.test(raw)) {
     return raw;
   }
   // Never surface Guac / Azure / RDP / SSH / provider strings to learners
