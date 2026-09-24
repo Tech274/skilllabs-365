@@ -27,7 +27,7 @@ import {
   readNicPublicIpRef,
 } from "../_shared/azure-public-ip.ts";
 import { checkConnectivity } from "../_shared/connectivity-check.ts";
-import { findResumableVm, RESUMABLE_VM_STATUSES, startCloudVm } from "../_shared/cloud-providers/vm-resume.ts";
+import { findResumableVm, RESUMABLE_VM_STATUSES, resolveRemintProvider, startCloudVm, waitForRunningAndIps } from "../_shared/cloud-providers/vm-resume.ts";
 import { buildWalletSnapshot, walletBlockMessage } from "../_shared/lab-wallet.ts";
 
 const SOURCE = "provision-lab";
