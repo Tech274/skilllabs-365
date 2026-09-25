@@ -373,6 +373,7 @@ Deno.serve(async (req) => {
         deleted: false,
         cloud_stop_ok: stopped,
         stop_detail: stopDetail,
+        ...(leaveCode ? { code: leaveCode } : {}),
         wallet,
         correlation_id: correlationId,
       });
