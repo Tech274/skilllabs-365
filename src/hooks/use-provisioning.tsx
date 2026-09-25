@@ -153,8 +153,13 @@ export function ProvisioningProvider({ children }: { children: React.ReactNode }
         body: { action: "cancel-provisioning", vm_id: state.vmId },
         headers: idempotencyHeaders(`cancel:${state.vmId}`),
       });
-      if (error || data?.error) throw new Error(await readFunctionError(error, data));
-      toast({ title: "Provisioning Cancelled", description: "Your VM has been removed." });
+      if (error || data?.error) {
+        const msg = await readFunctionError(error, data);
+        const code = (data as { code?: string } | null)?.code
+          ?? (error ? (await readFunctionErrorPayload(error))?.code : undefined);
+        throw new Error(code && !msg.includes(code) ? `${code}: ${msg}` : msg);
+      }
+      toast({ title: "Provisioning cancelled — machine stopped" });
       if (state.labId) resetIdempotency(`provision:${state.labId}`);
     } catch (err) {
       toast({
