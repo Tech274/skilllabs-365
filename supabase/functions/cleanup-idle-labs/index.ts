@@ -15,11 +15,14 @@ import {
   extractVmName,
   isSweepExempt,
   makeAzureResolver,
+  markStopPending,
   markVmGone,
   newDryRunReport,
+  newStopPollBudget,
   parseOnlyVmIds,
   protectedVmIds,
   providerOf,
+  stopAuditResult,
   stopVmHonest,
   type SweepVm,
 } from "../_shared/vm-stop.ts";
@@ -108,6 +111,8 @@ Deno.serve(async (req) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
     const azureFor = makeAzureResolver(supabase);
+    // G2: ONE shared stop-poll budget per invocation (90s total, 30s per VM).
+    const stopBudget = newStopPollBudget();
     const protectedIds = protectedVmIds({ log: true });
     const isProtected = (id: string) => protectedIds.has(String(id).toLowerCase());
     const actorType = isCron || authCtx.isServiceRole ? "cron" : "user";
@@ -192,7 +197,10 @@ Deno.serve(async (req) => {
             finalStatus: "failed",
             reason: cancelReason,
             endedBy: auth.userId,
-          });
+          }, stopBudget);
+        if ((result as { pending?: boolean }).pending) {
+          await markStopPending(supabase, targetVmId, { reason: cancelReason, by: auth.userId });
+        }
 
         await auditSweep(supabase, {
           actorId: auth.userId,
@@ -200,7 +208,7 @@ Deno.serve(async (req) => {
           source: SOURCE,
           vm: vm as SweepVm,
           action: "vm.stop",
-          result: result.ok ? "stopped" : "failed",
+          result: stillPending ? "failed" : stopAuditResult(result),
           reason: cancelReason,
           priorStatus,
           cloudState: result.cloudState,
@@ -300,7 +308,8 @@ Deno.serve(async (req) => {
           finalStatus: "deallocated",
           reason: "learner_leave",
           endedBy: auth.userId,
-        });
+        }, stopBudget);
+        if (res.pending) await markStopPending(supabase, vm.id, { reason: "learner_leave", by: auth.userId });
         stopped = res.ok;
         stopDetail = res.ok ? `cloud state=${res.cloudState}` : (res.error ?? `cloud state=${res.cloudState}`);
         if (!res.ok) {
@@ -314,7 +323,7 @@ Deno.serve(async (req) => {
         }
         await auditSweep(supabase, {
           actorId: auth.userId, actorType: "user", source: SOURCE, vm: vm as SweepVm,
-          action: "vm.stop", result: res.ok ? "stopped" : "failed", reason: "learner_leave",
+          action: "vm.stop", result: stopAuditResult(res), reason: "learner_leave",
           priorStatus, cloudState: res.cloudState, error: res.error ?? null, correlationId,
         });
       }
@@ -531,13 +540,10 @@ Deno.serve(async (req) => {
           // never leave Admin Start retrying StartInstances on a missing EC2.
           // Does NOT call TerminateInstances (Guacs / live fleet untouched).
           if (started.ghost || started.awsState === "not-found") {
-            const endedAt = new Date().toISOString();
-            await supabase.from("virtual_machines").update({
-              status: "failed",
-              ended_at: endedAt,
-              ended_by: auth.userId,
-              ended_reason: "ghost_instance_not_found",
-            }).eq("id", targetVmId);
+            // G1: routed through the shared vm-stop helper (no direct status write).
+            await markVmGone(supabase, vm as SweepVm, {
+              cloudState: "not-found", reason: "ghost_instance_not_found", endedBy: auth.userId,
+            });
             console.log(JSON.stringify({
               event: "vm_ghost_reconciled",
               vm_id: targetVmId,
@@ -582,13 +588,9 @@ Deno.serve(async (req) => {
             // If describe races into NotFound after Start accepted, reconcile ghost —
             // never leave Hub as "starting" on a missing EC2.
             if (desc.state === "not-found") {
-              const endedAt = new Date().toISOString();
-              await supabase.from("virtual_machines").update({
-                status: "failed",
-                ended_at: endedAt,
-                ended_by: auth.userId,
-                ended_reason: "ghost_instance_not_found",
-              }).eq("id", targetVmId);
+              await markVmGone(supabase, vm as SweepVm, {
+                cloudState: "not-found", reason: "ghost_instance_not_found", endedBy: auth.userId,
+              });
               return new Response(JSON.stringify({
                 error: "Cloud instance no longer exists (ghost Hub row reconciled to failed)",
                 code: "GHOST_INSTANCE",
@@ -679,10 +681,11 @@ Deno.serve(async (req) => {
           finalStatus: "deallocated",
           reason: stopReason,
           endedBy: auth.userId,
-        });
+        }, stopBudget);
+        if (res.pending) await markStopPending(supabase, vm.id, { reason: stopReason, by: auth.userId });
         await auditSweep(supabase, {
           actorId: auth.userId, actorType: "user", source: SOURCE, vm: vm as SweepVm,
-          action: "vm.stop", result: res.ok ? "stopped" : "failed", reason: stopReason,
+          action: "vm.stop", result: stopAuditResult(res), reason: stopReason,
           priorStatus: vm.status, cloudState: res.cloudState, error: res.error ?? null, correlationId,
         });
         console.log(JSON.stringify({ event: "vm_stop", vm_id: targetVmId, actor: auth.userId, reason: stopReason, ok: res.ok, cloud_state: res.cloudState }));
@@ -835,10 +838,11 @@ Deno.serve(async (req) => {
         report.would_stop.push({ vm_id: vm.id, reason });
         return false;
       }
-      const res = await stopVmHonest(supabase, azureFor, vm, { finalStatus, reason, endedBy: SOURCE });
+      const res = await stopVmHonest(supabase, azureFor, vm, { finalStatus, reason, endedBy: SOURCE }, stopBudget);
+      if (res.pending) await markStopPending(supabase, vm.id, { reason, by: SOURCE });
       await auditSweep(supabase, {
         actorType: actorType as "cron" | "user", actorId: isCron ? null : auth.userId, source: SOURCE, vm,
-        action: "vm.stop", result: res.ok ? "stopped" : "failed", reason,
+        action: "vm.stop", result: stopAuditResult(res), reason,
         priorStatus: vm.status, cloudState: res.cloudState, error: res.error ?? null, correlationId,
       });
       if (!res.ok) {
@@ -1101,6 +1105,18 @@ Deno.serve(async (req) => {
         continue;
       }
       let promoted = false;
+      if (vm.azure_vm_id && dryRun) {
+        // G7: Describe first (read-only) so would_stop matches the real run.
+        try {
+          const st = await describeCloudState(supabase, azureFor, vm);
+          if (st === "running") { report.would_skip.push({ vm_id: vm.id, reason: "cloud_running_would_promote" }); continue; }
+          if (["terminated", "shutting-down", "not-found", "failed"].includes(st)) {
+            report.would_skip.push({ vm_id: vm.id, reason: `cloud_${st}_would_mark_failed` }); continue;
+          }
+        } catch (e) {
+          report.would_skip.push({ vm_id: vm.id, reason: `describe_failed: ${e instanceof Error ? e.message : e}` }); continue;
+        }
+      }
       if (vm.azure_vm_id && !dryRun) {
         try {
           const provider = await providerOf(supabase, vm.provider_account_id, vm.azure_vm_id);
@@ -1161,6 +1177,13 @@ Deno.serve(async (req) => {
         ...report,
       });
     }
+    // G4: scoped runs (only_vm_ids) skip fleet sections 5–7.
+    if (onlyVmIds) {
+      return jsonResponse({
+        success: true, scoped: true, only_vm_ids: onlyVmIds, actions_taken: results.length,
+        details: results, protected_ids_count: protectedIds.size, skipped_sections: ["quota_notify", "guac_orphan_cleanup", "access_sessions_expiry"],
+      });
+    }
     // 5. Check Azure quota and send notifications to admins if > 80%
     try {
       const az = await azureFor(null);
@@ -1204,7 +1227,7 @@ Deno.serve(async (req) => {
     try {
       const { data: orphanGuacSessions } = await supabase
         .from("sessions")
-        .select("id, guac_connection_id, guac_username")
+        .select("id, vm_id, guac_connection_id, guac_username")
         .neq("status", "active")
         .or("guac_connection_id.not.is.null,guac_username.not.is.null")
         .limit(200);
@@ -1239,8 +1262,19 @@ Deno.serve(async (req) => {
               dataSource = sources.find((s) => s === "postgresql") || sources[0] || "postgresql";
             }
 
+            // G5: never remove Guac state for protected VMs or VMs with an active Hub session.
+            const orphanVmIds = [...new Set(orphanGuacSessions.map((s: { vm_id: string | null }) => s.vm_id).filter(Boolean))];
+            const activeVmIds = new Set<string>();
+            if (orphanVmIds.length) {
+              const { data: act } = await supabase.from("sessions").select("vm_id").eq("status", "active").in("vm_id", orphanVmIds);
+              for (const a of act ?? []) if (a.vm_id) activeVmIds.add(a.vm_id);
+            }
             let cleaned = 0;
+            let keptProtected = 0;
+            let keptActive = 0;
             for (const s of orphanGuacSessions) {
+              if (s.vm_id && isProtected(s.vm_id)) { keptProtected++; continue; }
+              if (s.vm_id && activeVmIds.has(s.vm_id)) { keptActive++; continue; }
               if (s.guac_connection_id) {
                 await fetch(`${guacBase}/api/session/data/${dataSource}/connections/${s.guac_connection_id}?token=${guacToken}`, { method: "DELETE" }).catch(() => {});
               }
@@ -1254,6 +1288,7 @@ Deno.serve(async (req) => {
             }
             // Revoke admin token
             await fetch(`${guacBase}/api/tokens/${guacToken}`, { method: "DELETE" }).catch(() => {});
+            console.log(JSON.stringify({ event: "guac_orphan_cleanup", removed: cleaned, kept_protected: keptProtected, kept_active: keptActive }));
             if (cleaned) results.push(`Guacamole cleanup: removed ${cleaned} orphan session(s)`);
           }
         }
