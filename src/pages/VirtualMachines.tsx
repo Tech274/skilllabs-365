@@ -22,7 +22,10 @@ import type { VMStatus } from "@/lib/types";
 import { motion, AnimatePresence } from "framer-motion";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
-import { readFunctionError } from "@/lib/function-error";
+import { readFunctionError, readFunctionErrorPayload } from "@/lib/function-error";
+
+/** P2a-0: stop-only platform — row Delete and Bulk Delete are hidden. */
+const DELETE_ENABLED = false;
 import { remintAndWaitRunning, WalletBlockedError, REMINT_FAIL_CODE, REMINT_CALM_COPY } from "@/lib/lab-remint";
 import { fetchVmWalletBlock } from "@/lib/lab-wallet";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -347,16 +350,25 @@ export default function VirtualMachines() {
     setLoading(false);
   }, []);
 
+  /** P2a-0: call stop-vm and report the honest backend outcome (no optimistic status). */
+  const invokeStop = async (vmId: string): Promise<{ result: "stopped" | "failed" | "protected"; message: string }> => {
+    const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
+      body: { action: "stop-vm", vm_id: vmId },
+    });
+    if (!error && !data?.error) return { result: "stopped", message: "" };
+    const payload = error ? await readFunctionErrorPayload(error) : (data as { code?: string; error?: string; detail?: string });
+    if (payload?.code === "VM_PROTECTED") return { result: "protected", message: "Protected VM — stop blocked" };
+    const code = payload?.code ?? "VM_STOP_FAILED";
+    return { result: "failed", message: `${code}: ${payload?.detail ?? payload?.error ?? (error instanceof Error ? error.message : "unknown")}` };
+  };
+
   const handleStopVM = async (vmId: string) => {
     setActionLoading(vmId);
     try {
-      const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
-        body: { action: "stop-vm", vm_id: vmId },
-      });
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
-      toast({ title: "VM Stopped", description: `Machine ${vmId.slice(0, 8)}… is being deallocated.` });
-      setVms((prev) => prev.map((vm) => (vm.id === vmId ? { ...vm, status: "deallocated" } : vm)));
+      const r = await invokeStop(vmId);
+      if (r.result === "stopped") toast({ title: "VM stopped" });
+      else if (r.result === "protected") toast({ title: "Protected VM — stop blocked", variant: "destructive" });
+      else toast({ title: "Failed to stop VM", description: r.message, variant: "destructive" });
     } catch (err: unknown) {
       toast({
         title: "Failed to stop VM",
@@ -365,6 +377,7 @@ export default function VirtualMachines() {
       });
     } finally {
       setActionLoading(null);
+      void fetchVMs();
     }
   };
 
@@ -452,19 +465,26 @@ export default function VirtualMachines() {
     setBulkLoading(true);
     const ids = Array.from(selectedIds);
     let stopped = 0;
+    let failed = 0;
+    let protectedCount = 0;
     for (const vmId of ids) {
       try {
-        const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
-          body: { action: "stop-vm", vm_id: vmId },
-        });
-        if (!error && !data?.error) stopped++;
+        const r = await invokeStop(vmId);
+        if (r.result === "stopped") stopped++;
+        else if (r.result === "protected") protectedCount++;
+        else failed++;
       } catch {
-        /* continue */
+        failed++;
       }
     }
-    toast({ title: "Bulk Stop Complete", description: `${stopped} of ${ids.length} VMs deallocated.` });
+    toast({
+      title: "Bulk Stop Complete",
+      description: `${stopped} stopped · ${failed} failed · ${protectedCount} protected`,
+      variant: failed > 0 ? "destructive" : undefined,
+    });
     setSelectedIds(new Set());
     setBulkLoading(false);
+    void fetchVMs();
   };
 
   const handleBulkDelete = async () => {
@@ -662,7 +682,7 @@ export default function VirtualMachines() {
               PR #24). No edge change required.
             </p>
             <p>
-              Actions: <span className="font-medium text-foreground">Start / Stop / Connect / Delete</span>.
+              Actions: <span className="font-medium text-foreground">Start / Stop / Connect</span> (delete is disabled — stop-only).
               Start (persistent labs only) remints the same Stopped/Deallocated VM via{" "}
               <code className="text-[10px]">provision-lab</code> — only while the date window is open and
               minutes remain. Soft Stop only on Running/Idle (deallocate, never purge). Connect barge on
@@ -720,7 +740,7 @@ export default function VirtualMachines() {
                 {bulkLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <StopCircle className="h-3.5 w-3.5" />}
                 Stop All
               </Button>
-              <AlertDialog
+              {DELETE_ENABLED && <AlertDialog
                 open={showBulkDeleteConfirm}
                 onOpenChange={(open) => {
                   setShowBulkDeleteConfirm(open);
@@ -766,7 +786,7 @@ export default function VirtualMachines() {
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
-              </AlertDialog>
+              </AlertDialog>}
               <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setSelectedIds(new Set())}>
                 <X className="h-3.5 w-3.5" />
               </Button>
@@ -984,7 +1004,7 @@ export default function VirtualMachines() {
                             </TooltipTrigger>
                             <TooltipContent>Soft Stop — deallocate only (Running/Idle)</TooltipContent>
                           </Tooltip>
-                          <AlertDialog
+                          {DELETE_ENABLED && <AlertDialog
                             open={deleteConfirmVmId === vm.id}
                             onOpenChange={(open) => {
                               if (open) {
@@ -1037,7 +1057,7 @@ export default function VirtualMachines() {
                                 </AlertDialogAction>
                               </AlertDialogFooter>
                             </AlertDialogContent>
-                          </AlertDialog>
+                          </AlertDialog>}
                         </div>
                       </td>
                     </tr>
