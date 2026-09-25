@@ -123,7 +123,7 @@ Deno.serve(async (req) => {
         .maybeSingle();
       if (!vm) return errorResponse("VM not found", 404);
 
-      const forbidden = await requireOwnerOrAdmin(auth, vm.user_id);
+      const forbidden = await requireOwnerOrAdmin(authCtx, vm.user_id);
       if (forbidden) return forbidden;
 
       const timeline = new ProvisioningTimeline(supabase, {
@@ -207,7 +207,7 @@ Deno.serve(async (req) => {
         .maybeSingle();
       if (!vm) return errorResponse("VM not found", 404);
 
-      const forbidden = await requireOwnerOrAdmin(auth, vm.user_id);
+      const forbidden = await requireOwnerOrAdmin(authCtx, vm.user_id);
       if (forbidden) return forbidden;
 
       const nowIso = new Date().toISOString();
@@ -367,7 +367,7 @@ Deno.serve(async (req) => {
       // Start-from-deallocated: power the SAME allocation back on (never provision a new VM).
       // Learner (owner) may resume when wallet allows; admin may start any VM.
       if (action === "start-vm") {
-        const forbidden = await requireOwnerOrAdmin(auth, (vm as { user_id?: string | null }).user_id);
+        const forbidden = await requireOwnerOrAdmin(authCtx, (vm as { user_id?: string | null }).user_id);
         if (forbidden) return forbidden;
 
         const status = String(vm.status || "").toLowerCase();
