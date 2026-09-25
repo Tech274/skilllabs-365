@@ -118,7 +118,7 @@ Deno.serve(async (req) => {
 
       const { data: vm } = await supabase
         .from("virtual_machines")
-        .select("id, azure_vm_id, status, user_id, lab_template_id, provider_account_id")
+        .select("id, azure_vm_id, status, user_id, lab_template_id, provider_account_id, region")
         .eq("id", targetVmId)
         .maybeSingle();
       if (!vm) return errorResponse("VM not found", 404);
@@ -158,7 +158,66 @@ Deno.serve(async (req) => {
       }
 
       try {
-        await timeline.start(SOURCE, "cancel", "Cancelling lab and releasing Azure resources");
+        await timeline.start(SOURCE, "cancel", "Cancelling lab — stopping the machine (stop-only)");
+        const priorStatus = String(vm.status ?? "");
+        const cancelReason = "cancel_provisioning";
+
+        // Describe first; while EC2 is still pending, wait (5s poll, 90s max) for running.
+        let cloudState = "no_instance";
+        try {
+          cloudState = await describeCloudState(supabase, azureFor, vm as SweepVm);
+          const deadline = Date.now() + CANCEL_PENDING_WAIT_MS;
+          while ((cloudState === "pending" || cloudState === "creating") && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, CANCEL_PENDING_POLL_MS));
+            cloudState = await describeCloudState(supabase, azureFor, vm as SweepVm);
+          }
+        } catch (e) {
+          console.error("cancel-provisioning: describe failed", e);
+        }
+
+        const stillPending = cloudState === "no_instance" || cloudState === "pending" || cloudState === "creating";
+        const result = stillPending
+          ? { ok: false, cloudState, error: "pending" }
+          : await stopVmHonest(supabase, azureFor, vm as SweepVm, {
+            finalStatus: "failed",
+            reason: cancelReason,
+            endedBy: auth.userId,
+          });
+
+        await auditSweep(supabase, {
+          actorId: auth.userId,
+          actorType: "user",
+          source: SOURCE,
+          vm: vm as SweepVm,
+          action: "vm.stop",
+          result: result.ok ? "stopped" : "failed",
+          reason: cancelReason,
+          priorStatus,
+          cloudState: result.cloudState,
+          error: result.error ?? null,
+          correlationId,
+        });
+
+        if (!result.ok) {
+          if (stillPending) {
+            const { data: cur } = await supabase
+              .from("virtual_machines").select("network_info").eq("id", targetVmId).maybeSingle();
+            const ni = (cur?.network_info && typeof cur.network_info === "object") ? cur.network_info : {};
+            await supabase.from("virtual_machines").update({
+              network_info: { ...ni, cancel_requested_at: new Date().toISOString() },
+            }).eq("id", targetVmId);
+          }
+          await releaseIdempotency(supabase, { key: cancelKey, userId: auth.userId, action: "cancel-provisioning" });
+          await timeline.failed(SOURCE, "cancel", `Stop not confirmed (${result.cloudState ?? "unknown"})`);
+          return new Response(JSON.stringify({
+            error: "Could not stop the machine yet",
+            code: "VM_STOP_FAILED",
+            detail: stillPending ? "pending" : (result.error ?? "unknown"),
+            vm_id: targetVmId,
+            cancel_requested: stillPending,
+            correlation_id: correlationId,
+          }), { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        }
 
         await supabase
           .from("sessions")
@@ -166,28 +225,14 @@ Deno.serve(async (req) => {
           .eq("vm_id", targetVmId)
           .eq("status", "active");
 
-        if (vm.azure_vm_id) {
-          try {
-            await deleteCloudVm(supabase, azureFor, vm);
-          } catch (e) {
-            console.error("cancel-provisioning: cloud delete failed", e);
-            await timeline.failed(SOURCE, "cloud-delete", e instanceof Error ? e.message : "Cloud delete failed");
-          }
-        }
-
-        await markVmEnded(supabase, targetVmId, {
-          status: "terminated",
-          ended_by: auth.userId,
-          ended_reason: actionReason || "cancel_provisioning",
-        });
-        const response = { success: true, action: "cancelled", vm_id: targetVmId, correlation_id: correlationId };
+        const response = { success: true, action: "cancelled", stopped: true, vm_id: targetVmId, correlation_id: correlationId };
         await completeIdempotency(supabase, {
           key: cancelKey,
           userId: auth.userId,
           action: "cancel-provisioning",
           response,
         });
-        await timeline.success(SOURCE, "cancel", "Lab cancelled and Azure resources released");
+        await timeline.success(SOURCE, "cancel", "Lab cancelled — machine stopped");
         return jsonResponse(response);
       } catch (e) {
         await releaseIdempotency(supabase, { key: cancelKey, userId: auth.userId, action: "cancel-provisioning" });
