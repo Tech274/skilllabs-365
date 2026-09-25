@@ -77,16 +77,29 @@ Deno.serve(async (req) => {
         : null;
     } catch { /* no body = scheduled run */ }
     const correlationId = correlationIdFrom(req);
+    const dryRun = rawBody.dry_run === true;
+    let onlyVmIds: string[] | null = null;
+    try {
+      onlyVmIds = parseOnlyVmIds(rawBody.only_vm_ids);
+    } catch (e) {
+      return errorResponse(e instanceof Error ? e.message : "invalid only_vm_ids", 400);
+    }
 
     // Student-callable actions (scoped to the caller's own VM):
-    //   cancel-provisioning — hard cancel while provisioning
+    //   cancel-provisioning — stop while provisioning (stop-only, never delete)
     //   learner-leave       — Leave / soft-stop: end session (wallet deduct) + deallocate, never delete
     //   start-vm            — Start-from-deallocated: resume SAME allocation (owner + wallet gate)
-    // Everything else stays admin / service-role only.
-    const auth = (action === "cancel-provisioning" || action === "learner-leave" || action === "start-vm")
+    // Everything else stays admin / service-role only (auto-cleanup also accepts the cron secret).
+    const cronSecret = Deno.env.get("CRON_SHARED_SECRET");
+    const isCron = action === "auto-cleanup" && !!cronSecret && req.headers.get("x-cron-secret") === cronSecret;
+    const auth = isCron
+      ? { userId: "00000000-0000-0000-0000-000000000000", isServiceRole: true, email: null, supabase: null as unknown }
+      : (action === "cancel-provisioning" || action === "learner-leave" || action === "start-vm")
       ? await requireUser(req)
       : await requireAdmin(req);
     if (auth instanceof Response) return auth;
+    // deno-lint-ignore no-explicit-any
+    const authCtx = auth as any;
 
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 
@@ -95,6 +108,9 @@ Deno.serve(async (req) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
     const azureFor = makeAzureResolver(supabase);
+    const protectedIds = protectedVmIds({ log: true });
+    const isProtected = (id: string) => protectedIds.has(String(id).toLowerCase());
+    const actorType = isCron || authCtx.isServiceRole ? "cron" : "user";
 
     // Student-owned cancellation of a provisioning / running VM
     if (action === "cancel-provisioning") {
