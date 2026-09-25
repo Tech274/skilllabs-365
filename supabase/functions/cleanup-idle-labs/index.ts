@@ -643,55 +643,51 @@ Deno.serve(async (req) => {
         });
       }
 
-      await supabase
-        .from("sessions")
-        .update({ ended_at: new Date().toISOString(), status: "completed" })
-        .eq("vm_id", targetVmId)
-        .eq("status", "active");
-
-      if (action === "stop-vm") {
-        if (vm.azure_vm_id) {
-          await stopCloudVm(supabase, azureFor, vm);
-        }
-        await markVmEnded(supabase, targetVmId, {
-          status: "deallocated",
-          ended_by: auth.userId,
-          ended_reason: actionReason || "admin_stop",
+      if (action === "delete-vm") {
+        await auditSweep(supabase, {
+          actorId: auth.userId, actorType: "user", source: SOURCE, vm: vm as SweepVm,
+          action: "vm.terminate_blocked", result: "blocked", reason: actionReason || "admin_delete",
+          priorStatus: vm.status, correlationId,
         });
-        console.log(JSON.stringify({
-          event: "vm_stop",
-          vm_id: targetVmId,
-          actor: auth.userId,
-          reason: actionReason || "admin_stop",
-        }));
-        return new Response(JSON.stringify({ success: true, action: "stopped", vm_id: targetVmId }), {
-          status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        return new Response(JSON.stringify({ ...TERMINATE_DISABLED, vm_id: targetVmId }), {
+          status: 410, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
 
-      if (action === "delete-vm") {
-        const deleteReason = actionReason || "admin_delete";
-        if (vm.azure_vm_id) {
-          await deleteCloudVm(supabase, azureFor, vm);
+      if (action === "stop-vm") {
+        const stopReason = actionReason || "admin_stop";
+        if (isProtected(vm.id)) {
+          await auditSweep(supabase, {
+            actorId: auth.userId, actorType: "user", source: SOURCE, vm: vm as SweepVm,
+            action: "vm.stop_skipped", result: "skipped", reason: "protected", priorStatus: vm.status, correlationId,
+          });
+          return new Response(JSON.stringify({
+            error: "Protected VM — stop blocked", code: "VM_PROTECTED", vm_id: targetVmId,
+          }), { status: 423, headers: { ...corsHeaders, "Content-Type": "application/json" } });
         }
-        await markVmEnded(supabase, targetVmId, {
-          status: "terminated",
-          ended_by: auth.userId,
-          ended_reason: deleteReason,
+        const res = await stopVmHonest(supabase, azureFor, vm as SweepVm, {
+          finalStatus: "deallocated",
+          reason: stopReason,
+          endedBy: auth.userId,
         });
-        console.log(JSON.stringify({
-          event: "vm_admin_delete",
-          vm_id: targetVmId,
-          actor: auth.userId,
-          reason: deleteReason,
-        }));
-        return new Response(JSON.stringify({
-          success: true,
-          action: "deleted",
-          vm_id: targetVmId,
-          ended_by: auth.userId,
-          ended_reason: deleteReason,
-        }), {
+        await auditSweep(supabase, {
+          actorId: auth.userId, actorType: "user", source: SOURCE, vm: vm as SweepVm,
+          action: "vm.stop", result: res.ok ? "stopped" : "failed", reason: stopReason,
+          priorStatus: vm.status, cloudState: res.cloudState, error: res.error ?? null, correlationId,
+        });
+        console.log(JSON.stringify({ event: "vm_stop", vm_id: targetVmId, actor: auth.userId, reason: stopReason, ok: res.ok, cloud_state: res.cloudState }));
+        if (!res.ok) {
+          return new Response(JSON.stringify({
+            error: "Cloud stop not confirmed", code: "VM_STOP_FAILED", vm_id: targetVmId,
+            detail: res.error ?? `cloud state=${res.cloudState}`, cloud_state: res.cloudState,
+          }), { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        }
+        await supabase
+          .from("sessions")
+          .update({ ended_at: new Date().toISOString(), status: "completed" })
+          .eq("vm_id", targetVmId)
+          .eq("status", "active");
+        return new Response(JSON.stringify({ success: true, action: "stopped", vm_id: targetVmId, cloud_state: res.cloudState }), {
           status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
