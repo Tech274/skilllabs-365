@@ -2,219 +2,37 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { corsHeadersFor, corsHeaders, requireAdmin, requireUser, requireOwnerOrAdmin, errorResponse, jsonResponse } from "../_shared/auth.ts";
 import { correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
 import { claimIdempotency, completeIdempotency, idempotencyKeyFrom, releaseIdempotency } from "../_shared/idempotency.ts";
-import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
 import {
   reconcileProvisioningAgainstAzure,
   applyPromoteToRunning,
-  fetchInstanceViewStatuses,
 } from "../_shared/azure-reconcile.ts";
-import { azureStatusToVmStatus } from "../_shared/vm-state.ts";
-import {
-  resolveAwsRuntime, stopAwsInstance, terminateAwsInstance, describeAwsInstance,
-} from "../_shared/cloud-providers/aws-runtime.ts";
+import { resolveAwsRuntime, describeAwsInstance } from "../_shared/cloud-providers/aws-runtime.ts";
 import { startCloudVm, RESUMABLE_VM_STATUSES } from "../_shared/cloud-providers/vm-resume.ts";
 import { buildWalletSnapshot, walletBlockMessage } from "../_shared/lab-wallet.ts";
-
-/**
- * Azure credentials always come from the Resource Providers registry — one VM
- * may belong to a different subscription than the next, so contexts are
- * resolved (and cached) per provider account for the lifetime of a request.
- */
-interface AzureCtx { token: string; subscriptionId: string; resourceGroup: string }
-
-function makeAzureResolver(
-  // deno-lint-ignore no-explicit-any -- service client, untyped in the edge runtime
-  supabase: any,
-) {
-  const cache = new Map<string, Promise<AzureCtx>>();
-  return (accountId?: string | null): Promise<AzureCtx> => {
-    const key = accountId ?? "__default__";
-    let entry = cache.get(key);
-    if (!entry) {
-      entry = (async () => {
-        const rt = await resolveAzureRuntime(supabase, accountId ?? null);
-        const token = await getAzureToken(rt.tenantId, rt.clientId, rt.clientSecret);
-        return { token, subscriptionId: rt.subscriptionId, resourceGroup: rt.resourceGroup };
-      })();
-      cache.set(key, entry);
-    }
-    return entry;
-  };
-}
+import {
+  auditSweep,
+  describeCloudState,
+  extractVmName,
+  isSweepExempt,
+  makeAzureResolver,
+  markVmGone,
+  newDryRunReport,
+  parseOnlyVmIds,
+  protectedVmIds,
+  providerOf,
+  stopVmHonest,
+  type SweepVm,
+} from "../_shared/vm-stop.ts";
 
 const SOURCE = "cleanup-idle-labs";
 
 const IDLE_TIMEOUT_MINUTES = 15;
 const STUCK_PROVISIONING_MINUTES = 10;
+const CANCEL_PENDING_WAIT_MS = 90_000;
+const CANCEL_PENDING_POLL_MS = 5_000;
+const VM_SWEEP_COLS = "id, azure_vm_id, status, user_id, lab_template_id, provider_account_id, region";
 
-/** Get Azure access token */
-async function getAzureToken(tenantId: string, clientId: string, clientSecret: string): Promise<string> {
-  const res = await fetch(
-    `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "client_credentials",
-        client_id: clientId,
-        client_secret: clientSecret,
-        scope: "https://management.azure.com/.default",
-      }),
-    }
-  );
-  if (!res.ok) throw new Error(`Azure auth failed: ${await res.text()}`);
-  return (await res.json()).access_token;
-}
-
-/** Deallocate an Azure VM */
-async function deallocateAzureVM(
-  token: string,
-  subscriptionId: string,
-  resourceGroup: string,
-  vmName: string
-): Promise<boolean> {
-  const apiVersion = "2024-03-01";
-  const res = await fetch(
-    `https://management.azure.com/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.Compute/virtualMachines/${vmName}/deallocate?api-version=${apiVersion}`,
-    {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
-    }
-  );
-  if (!res.ok) {
-    console.error(`Failed to deallocate VM ${vmName}: ${await res.text()}`);
-    return false;
-  }
-  return true;
-}
-
-/** Delete Azure VM and its resources */
-async function deleteAzureVM(
-  token: string,
-  subscriptionId: string,
-  resourceGroup: string,
-  vmName: string
-): Promise<boolean> {
-  const apiVersion = "2024-03-01";
-  // Delete VM. NIC and OS disk use deleteOption=Delete. The lab public IP is
-  // deleteOption=Delete on the NIC ipConfiguration, so it follows the NIC.
-  const res = await fetch(
-    `https://management.azure.com/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.Compute/virtualMachines/${vmName}?api-version=${apiVersion}&forceDeletion=true`,
-    {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${token}` },
-    }
-  );
-  if (!res.ok && res.status !== 204 && res.status !== 202) {
-    console.error(`Failed to delete VM ${vmName}: ${await res.text()}`);
-    return false;
-  }
-  return true;
-}
-
-/** Extract VM name from azure_vm_id (could be full resource path or just name) */
-function extractVmName(azureVmId: string): string {
-  if (azureVmId.includes("/")) {
-    const parts = azureVmId.split("/");
-    return parts[parts.length - 1];
-  }
-  return azureVmId;
-}
-
-async function providerOf(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
-  accountId?: string | null,
-): Promise<"azure" | "aws" | string> {
-  if (!accountId) return "azure";
-  const { data } = await supabase
-    .from("cloud_provider_accounts")
-    .select("provider")
-    .eq("id", accountId)
-    .maybeSingle();
-  return (data?.provider as string) || "azure";
-}
-
-/** Stop (deallocate / StopInstances) a lab VM on its home cloud. */
-async function stopCloudVm(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
-  azureFor: (accountId?: string | null) => Promise<AzureCtx>,
-  vm: { azure_vm_id: string; provider_account_id?: string | null; region?: string | null },
-): Promise<boolean> {
-  const provider = await providerOf(supabase, vm.provider_account_id);
-  if (provider === "aws") {
-    const aws = await resolveAwsRuntime(supabase, vm.provider_account_id);
-    if (vm.region) aws.defaultRegion = String(vm.region);
-    await stopAwsInstance(aws, vm.azure_vm_id);
-    return true;
-  }
-  const az = await azureFor(vm.provider_account_id);
-  return await deallocateAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
-}
-
-/**
- * After a failed StopInstances/deallocate, describe the cloud VM.
- * If it is already soft-stopped (AWS stopped / Azure stopped|deallocated),
- * callers may mark Hub deallocated with cloud_stop_ok via reconcile.
- */
-async function isCloudAlreadySoftStopped(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
-  azureFor: (accountId?: string | null) => Promise<AzureCtx>,
-  vm: { azure_vm_id: string; provider_account_id?: string | null; region?: string | null },
-): Promise<{ softStopped: boolean; detail: string }> {
-  const provider = await providerOf(supabase, vm.provider_account_id);
-  if (provider === "aws") {
-    const aws = await resolveAwsRuntime(supabase, vm.provider_account_id);
-    if (vm.region) aws.defaultRegion = String(vm.region);
-    const desc = await describeAwsInstance(aws, vm.azure_vm_id);
-    // Only terminal soft-stop states — "stopping" is still transitional.
-    const softStopped = desc.state === "stopped";
-    return { softStopped, detail: `aws state=${desc.state}` };
-  }
-  const az = await azureFor(vm.provider_account_id);
-  const statuses = await fetchInstanceViewStatuses(az, extractVmName(vm.azure_vm_id));
-  if (!statuses) return { softStopped: false, detail: "azure instanceView unavailable" };
-  const mapped = azureStatusToVmStatus(statuses);
-  const softStopped = mapped === "deallocated" || mapped === "stopped";
-  return { softStopped, detail: `azure mapped=${mapped ?? "null"}` };
-}
-
-/** Delete / terminate a lab VM on its home cloud. */
-async function deleteCloudVm(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
-  azureFor: (accountId?: string | null) => Promise<AzureCtx>,
-  vm: { azure_vm_id: string; provider_account_id?: string | null; region?: string | null },
-): Promise<boolean> {
-  const provider = await providerOf(supabase, vm.provider_account_id);
-  if (provider === "aws") {
-    const aws = await resolveAwsRuntime(supabase, vm.provider_account_id);
-    if (vm.region) aws.defaultRegion = String(vm.region);
-    await terminateAwsInstance(aws, vm.azure_vm_id);
-    return true;
-  }
-  const az = await azureFor(vm.provider_account_id);
-  return await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, extractVmName(vm.azure_vm_id));
-}
-
-
-/** Persist end metadata on virtual_machines (deallocate / terminate / fail paths). */
-async function markVmEnded(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
-  vmId: string,
-  patch: { status: string; ended_by: string; ended_reason: string; ended_at?: string },
-) {
-  const ended_at = patch.ended_at ?? new Date().toISOString();
-  await supabase.from("virtual_machines").update({
-    status: patch.status,
-    ended_by: patch.ended_by,
-    ended_reason: patch.ended_reason,
-    ended_at,
-  }).eq("id", vmId);
-}
+const TERMINATE_DISABLED = { code: "TERMINATE_DISABLED", error: "VM delete is disabled (stop-only). Use Stop." };
 
 /** Notify learner (if any) + all admins via notifications table. */
 async function notifyLearnerAndAdmins(
