@@ -27,7 +27,7 @@ import {
   readNicPublicIpRef,
 } from "../_shared/azure-public-ip.ts";
 import { checkConnectivity } from "../_shared/connectivity-check.ts";
-import { findResumableVm, RESUMABLE_VM_STATUSES, resolveRemintProvider, startCloudVm, waitForRunningAndIps } from "../_shared/cloud-providers/vm-resume.ts";
+import { findResumableVm, LIVE_VM_STATUSES, RESUMABLE_VM_STATUSES, resolveRemintProvider, startCloudVm, waitForRunningAndIps } from "../_shared/cloud-providers/vm-resume.ts";
 import { buildWalletSnapshot, walletBlockMessage } from "../_shared/lab-wallet.ts";
 
 const SOURCE = "provision-lab";
@@ -348,6 +348,9 @@ Deno.serve(async (req) => {
 
     const body = await req.json();
     const { lab_template_id } = body;
+    // 15i.2: explicit remint/Start of THIS allocation when vm_id is present.
+    const requestedVmId: string | null =
+      typeof body.vm_id === "string" && body.vm_id.trim() ? body.vm_id.trim() : null;
     if (!lab_template_id) throw new Error("lab_template_id is required");
     trace.attach({ labTemplateId: lab_template_id });
 
@@ -384,7 +387,10 @@ Deno.serve(async (req) => {
 
     // 2. Key-independent guard: one in-flight VM per user per lab template, so
     //    a double click with two different keys still cannot create two VMs.
-    const inFlight = await findInFlightVm(supabase, { userId, labTemplateId: lab_template_id });
+    //    15i.2: skipped entirely when vm_id is set — never return a different VM.
+    const inFlight = requestedVmId
+      ? null
+      : await findInFlightVm(supabase, { userId, labTemplateId: lab_template_id });
     if (inFlight) {
       const reuse = {
         vm_id: inFlight.id,
@@ -507,17 +513,32 @@ Deno.serve(async (req) => {
     const { data: adminFlag } = await supabase.rpc("is_platform_admin", { _user_id: userId });
     const isAdminCaller = adminFlag === true;
     let walletOwnerId = userId;
-    const targetVmId = typeof body.vm_id === "string" ? body.vm_id : null;
-    if (targetVmId && isAdminCaller) {
+    const targetVmId = requestedVmId;
+    let pinnedVm: (Awaited<ReturnType<typeof findResumableVm>> & { user_id?: string }) | null = null;
+    if (targetVmId) {
+      // 15i.2: load THAT allocation by id — never key on user+template.
       const { data: tvm } = await supabase
         .from("virtual_machines")
-        .select("id, user_id, lab_template_id")
+        .select("id, user_id, lab_template_id, status, azure_vm_id, private_ip, provider_account_id, expires_at, region")
         .eq("id", targetVmId)
         .maybeSingle();
-      if (!tvm || tvm.lab_template_id !== template.id) {
+      if (!tvm) {
         return new Response(
-          JSON.stringify({ error: "VM not found for this lab.", code: "VM_NOT_FOUND", correlation_id: correlationId }),
+          JSON.stringify({ error: "VM not found.", code: "VM_NOT_FOUND", vm_id: targetVmId, correlation_id: correlationId }),
           { status: 404, headers: traceHeaders },
+        );
+      }
+      if (tvm.lab_template_id !== template.id) {
+        return new Response(
+          JSON.stringify({ error: "VM does not belong to this lab template.", code: "REMINT_VM_TEMPLATE_MISMATCH", vm_id: targetVmId, correlation_id: correlationId }),
+          { status: 400, headers: traceHeaders },
+        );
+      }
+      // Super Admin barge-in may Start another user's VM; learners only their own.
+      if (!isAdminCaller && tvm.user_id !== userId) {
+        return new Response(
+          JSON.stringify({ error: "You do not own this VM.", code: "FORBIDDEN", correlation_id: correlationId }),
+          { status: 403, headers: traceHeaders },
         );
       }
       if (!template.is_persistent) {
@@ -526,17 +547,21 @@ Deno.serve(async (req) => {
           { status: 400, headers: traceHeaders },
         );
       }
+      const st = String(tvm.status ?? "").toLowerCase();
+      if (![...LIVE_VM_STATUSES, ...RESUMABLE_VM_STATUSES].includes(st as never)) {
+        return new Response(
+          JSON.stringify({ error: "This VM is not in a resumable state (no new VM is created by Start).", code: "NOT_RESUMABLE", vm_id: targetVmId, status: st, correlation_id: correlationId }),
+          { status: 409, headers: traceHeaders },
+        );
+      }
       walletOwnerId = tvm.user_id;
+      pinnedVm = tvm as never;
     }
-    const existingVm = template.is_persistent
+    const existingVm = targetVmId
+      ? pinnedVm
+      : template.is_persistent
       ? await findResumableVm(supabase, { userId: walletOwnerId, labTemplateId: lab_template_id })
       : null;
-    if (targetVmId && isAdminCaller && !existingVm) {
-      return new Response(
-        JSON.stringify({ error: "This VM is not in a resumable state (no new VM is created by Admin Start).", code: "NOT_RESUMABLE", correlation_id: correlationId }),
-        { status: 409, headers: traceHeaders },
-      );
-    }
 
     // --- Lab wallet Start gate --------------------------------------------
     // SoT 15i: remint (Connect or Admin Start) ONLY while grant window active
@@ -722,6 +747,13 @@ Deno.serve(async (req) => {
             : "Existing persistent lab VM is still allocated — reconnecting to it",
           { vm_id: existingVm.id, status: resumed.status },
         );
+        // 15i.2 fail-closed: never soft-success a different VM.
+        if (requestedVmId && String(resumed.vm_id) !== requestedVmId) {
+          const mismatch = { error: "Start targeted a different machine — refused.", code: "REMINT_VM_MISMATCH", requested_vm_id: requestedVmId, vm_id: resumed.vm_id, correlation_id: correlationId };
+          await releaseIdempotency(supabase, { key: idemKey, userId }).catch(() => {});
+          idem = null;
+          return new Response(JSON.stringify(mismatch), { status: 500, headers: traceHeaders });
+        }
         await completeIdempotency(supabase, { key: idemKey, userId, action: "provision-lab", response: resumed });
         idem = null;
         return new Response(JSON.stringify(resumed), { status: 200, headers: traceHeaders });
