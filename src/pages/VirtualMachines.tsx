@@ -379,15 +379,20 @@ export default function VirtualMachines() {
     try {
       const block = await fetchVmWalletBlock(vm.id);
       if (block) throw new WalletBlockedError(block.code, block.message);
-      toast({
-        title: "VM Starting",
-        description: `Machine ${vm.instanceName || vm.id.slice(0, 8)}… is powering on (same allocation).`,
-      });
-      setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "starting" } : row)));
+      // 15i.2: provision-lab receives { lab_template_id, vm_id: vm.id }; "Starting"
+      // is shown only after the backend confirms the SAME vm_id.
       await remintAndWaitRunning({
         vmId: vm.id,
         labTemplateId: vm.lab_template_id,
         isPersistent: true,
+        onPhase: (phase) => {
+          if (phase !== "waiting-running") return;
+          toast({
+            title: "VM Starting",
+            description: `Machine ${vm.instanceName || vm.id.slice(0, 8)}… is powering on (same allocation).`,
+          });
+          setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "starting" } : row)));
+        },
       });
       setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "running" } : row)));
       toast({ title: "VM Running", description: "Same machine is back on. Connect is available." });
