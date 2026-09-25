@@ -271,15 +271,29 @@ Deno.serve(async (req) => {
 
       const priorStatus = String(vm.status || "running");
       const live = ["running", "provisioning", "starting", "idle"].includes(priorStatus.toLowerCase());
-      let stopped = !live;
+      const leaveProtected = isProtected(vm.id);
+      let stopped = !live && !leaveProtected;
       let stopDetail: string | null = null;
-      let reconciled = false;
-      if (live && vm.azure_vm_id) {
-        try {
-          stopped = await stopCloudVm(supabase, azureFor, vm);
-          if (!stopped) stopDetail = "cloud soft-stop returned false";
-        } catch (e) {
-          stopDetail = e instanceof Error ? e.message : String(e);
+      const reconciled = false;
+      let leaveCode: string | null = null;
+      if (leaveProtected) {
+        // Protected VM: no cloud call, status unchanged.
+        stopped = false;
+        leaveCode = "VM_PROTECTED";
+        stopDetail = "protected VM — stop blocked";
+        await auditSweep(supabase, {
+          actorId: auth.userId, actorType: "user", source: SOURCE, vm: vm as SweepVm,
+          action: "vm.stop_skipped", result: "skipped", reason: "protected", priorStatus, correlationId,
+        });
+      } else if (live) {
+        const res = await stopVmHonest(supabase, azureFor, vm as SweepVm, {
+          finalStatus: "deallocated",
+          reason: "learner_leave",
+          endedBy: auth.userId,
+        });
+        stopped = res.ok;
+        stopDetail = res.ok ? `cloud state=${res.cloudState}` : (res.error ?? `cloud state=${res.cloudState}`);
+        if (!res.ok) {
           console.error(JSON.stringify({
             event: "learner_leave_stop_failed",
             vm_id: targetVmId,
@@ -287,47 +301,16 @@ Deno.serve(async (req) => {
             region: vm.region ?? null,
             detail: stopDetail,
           }));
-          stopped = false;
         }
-        // Optional reconcile: Stop may have failed while cloud is already soft-stopped.
-        if (!stopped) {
-          try {
-            const recon = await isCloudAlreadySoftStopped(supabase, azureFor, vm);
-            if (recon.softStopped) {
-              stopped = true;
-              reconciled = true;
-              stopDetail = stopDetail
-                ? `${stopDetail}; reconciled: ${recon.detail}`
-                : `reconciled: ${recon.detail}`;
-            } else if (!stopDetail) {
-              stopDetail = recon.detail;
-            } else {
-              stopDetail = `${stopDetail}; ${recon.detail}`;
-            }
-          } catch (e) {
-            const reconDetail = e instanceof Error ? e.message : String(e);
-            console.error(JSON.stringify({
-              event: "learner_leave_reconcile_failed",
-              vm_id: targetVmId,
-              instance_id: vm.azure_vm_id,
-              detail: reconDetail,
-            }));
-            stopDetail = stopDetail ? `${stopDetail}; reconcile failed: ${reconDetail}` : `reconcile failed: ${reconDetail}`;
-          }
-        }
-      }
-
-      // Honesty gate: Hub deallocated ONLY when cloud soft-stop (or reconcile) succeeded.
-      // Session/wallet close still proceed for Leave UX; power state stays truthful.
-      const hubStatus = live ? (stopped ? "deallocated" : priorStatus) : priorStatus;
-      if (live && stopped) {
-        await markVmEnded(supabase, targetVmId, {
-          status: "deallocated",
-          ended_by: auth.userId,
-          ended_reason: "learner_leave",
-          ended_at: nowIso,
+        await auditSweep(supabase, {
+          actorId: auth.userId, actorType: "user", source: SOURCE, vm: vm as SweepVm,
+          action: "vm.stop", result: res.ok ? "stopped" : "failed", reason: "learner_leave",
+          priorStatus, cloudState: res.cloudState, error: res.error ?? null, correlationId,
         });
       }
+
+      // Honesty gate: status is written by stopVmHonest only when the cloud confirmed.
+      const hubStatus = live && stopped ? "deallocated" : priorStatus;
 
       let wallet = {
         allocated_minutes: 0,
