@@ -1,107 +1,35 @@
-// Orphan/expiry watchdog.
+// Orphan/expiry watchdog — STOP-ONLY (P2a-0).
 //
-// Scans for labs and sessions that are past their expires_at (or hopelessly
-// stuck) and triggers an idempotent soft cleanup for each one.
-// Soft-expiry policy (Atlas GO): deallocate + DB deallocated + notify —
-// NEVER silently hard-delete Azure VMs on lab window expiry.
-// Hard delete only when ALLOW_AUTO_TERMINATE=true (off by default) or via
-// admin delete-vm / cancel-provisioning / purge-failed in cleanup-idle-labs.
-// Safe to run every minute: every action is guarded by a deterministic
-// idempotency key so repeated runs never double-act or double-log.
+// Scans for labs past expires_at (or stuck provisioning) and soft-stops them
+// through _shared/vm-stop.ts (stopVmHonest). Never terminates or deletes.
+// Protected VMs (env VM_PROTECTED_IDS) and persistent labs inside their wallet
+// window are exempt; exemption is checked before any claim/session/notify/cloud call.
+// Idempotent: every action is guarded by a deterministic idempotency key.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { corsHeadersFor, requireAdmin, jsonResponse, errorResponse } from "../_shared/auth.ts";
 import { correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
 import { claimIdempotency, completeIdempotency, releaseIdempotency } from "../_shared/idempotency.ts";
-import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
-import {
-  resolveAwsRuntime,
-  describeAwsInstance,
-  stopAwsInstance,
-  terminateAwsInstance,
-} from "../_shared/cloud-providers/aws-runtime.ts";
+import { resolveAwsRuntime, describeAwsInstance } from "../_shared/cloud-providers/aws-runtime.ts";
 import {
   reconcileProvisioningAgainstAzure,
   applyPromoteToRunning,
 } from "../_shared/azure-reconcile.ts";
+import {
+  auditSweep,
+  extractVmName,
+  isSweepExempt,
+  makeAzureResolver,
+  newDryRunReport,
+  parseOnlyVmIds,
+  protectedVmIds,
+  providerOf,
+  stopVmHonest,
+} from "../_shared/vm-stop.ts";
 
 const SOURCE = "labs-watchdog";
 const WATCHDOG_USER = "00000000-0000-0000-0000-000000000000";
 const STUCK_PROVISIONING_MINUTES = 20;
 const MAX_PER_RUN = 50;
-
-/** When true, expiry/stuck paths may hard-delete Azure VMs. Default: off. */
-function allowAutoTerminate(): boolean {
-  const v = (Deno.env.get("ALLOW_AUTO_TERMINATE") || "").trim().toLowerCase();
-  return v === "1" || v === "true" || v === "yes";
-}
-
-async function getAzureToken(tenantId: string, clientId: string, clientSecret: string): Promise<string> {
-  const res = await fetch(`https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "client_credentials",
-      client_id: clientId,
-      client_secret: clientSecret,
-      scope: "https://management.azure.com/.default",
-    }),
-  });
-  if (!res.ok) throw new Error(`Azure auth failed: ${await res.text()}`);
-  return (await res.json()).access_token;
-}
-
-async function deallocateAzureVM(
-  token: string,
-  subscriptionId: string,
-  resourceGroup: string,
-  vmName: string,
-): Promise<boolean> {
-  const res = await fetch(
-    `https://management.azure.com/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.Compute/virtualMachines/${vmName}/deallocate?api-version=2024-03-01`,
-    { method: "POST", headers: { Authorization: `Bearer ${token}` } },
-  );
-  if (!res.ok) {
-    console.error(`watchdog: deallocate VM ${vmName} failed: ${await res.text()}`);
-    return false;
-  }
-  return true;
-}
-
-async function deleteAzureVM(
-  token: string,
-  subscriptionId: string,
-  resourceGroup: string,
-  vmName: string,
-): Promise<boolean> {
-  // NIC + OS disk deleteOption=Delete. Lab PIP is deleteOption=Delete on the NIC ipConfiguration.
-  const res = await fetch(
-    `https://management.azure.com/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.Compute/virtualMachines/${vmName}?api-version=2024-03-01&forceDeletion=true`,
-    { method: "DELETE", headers: { Authorization: `Bearer ${token}` } },
-  );
-  if (!res.ok && res.status !== 202 && res.status !== 204) {
-    console.error(`watchdog: delete VM ${vmName} failed: ${await res.text()}`);
-    return false;
-  }
-  return true;
-}
-
-function extractVmName(azureVmId: string): string {
-  return azureVmId.includes("/") ? azureVmId.split("/").pop()! : azureVmId;
-}
-
-async function markVmEnded(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
-  vmId: string,
-  patch: { status: string; ended_by: string; ended_reason: string; ended_at: string },
-) {
-  await supabase.from("virtual_machines").update({
-    status: patch.status,
-    ended_by: patch.ended_by,
-    ended_reason: patch.ended_reason,
-    ended_at: patch.ended_at,
-  }).eq("id", vmId);
-}
 
 async function notifyLearnerAndAdmins(
   // deno-lint-ignore no-explicit-any
@@ -133,20 +61,6 @@ interface WatchdogVm {
   provider_account_id: string | null;
   region?: string | null;
   created_at?: string | null;
-}
-
-async function providerOf(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
-  accountId?: string | null,
-): Promise<"azure" | "aws" | string> {
-  if (!accountId) return "azure";
-  const { data } = await supabase
-    .from("cloud_provider_accounts")
-    .select("provider")
-    .eq("id", accountId)
-    .maybeSingle();
-  return (data?.provider as string) || "azure";
 }
 
 Deno.serve(async (req) => {
