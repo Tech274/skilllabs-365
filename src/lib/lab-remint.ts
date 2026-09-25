@@ -91,9 +91,14 @@ export async function remintAndWaitRunning(opts: RemintOptions): Promise<void> {
       throw new Error(msg || REMINT_FAIL_CODE);
     }
     // Guard: must return the SAME vm_id (never a new allocation).
+    // 15i.2: persistent remint must echo the requested vm_id exactly.
+    if (usePersistentRemint && !data?.vm_id) {
+      console.error("[remint] provision-lab returned no vm_id", opts.vmId);
+      throw new Error("REMINT_VM_MISMATCH: no vm_id in response");
+    }
     if (data?.vm_id && String(data.vm_id) !== String(opts.vmId)) {
       console.error("[remint] start returned different vm_id", data.vm_id, opts.vmId);
-      throw new Error(REMINT_FAIL_CODE);
+      throw new Error(`REMINT_VM_MISMATCH: requested ${opts.vmId}, got ${data.vm_id}`);
     }
   }
 

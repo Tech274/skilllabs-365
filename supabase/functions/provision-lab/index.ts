@@ -750,7 +750,7 @@ Deno.serve(async (req) => {
         // 15i.2 fail-closed: never soft-success a different VM.
         if (requestedVmId && String(resumed.vm_id) !== requestedVmId) {
           const mismatch = { error: "Start targeted a different machine — refused.", code: "REMINT_VM_MISMATCH", requested_vm_id: requestedVmId, vm_id: resumed.vm_id, correlation_id: correlationId };
-          await releaseIdempotency(supabase, { key: idemKey, userId }).catch(() => {});
+          await releaseIdempotency(supabase, { key: idemKey, userId, action: "provision-lab" }).catch(() => {});
           idem = null;
           return new Response(JSON.stringify(mismatch), { status: 500, headers: traceHeaders });
         }
