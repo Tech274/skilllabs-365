@@ -242,6 +242,18 @@ Deno.serve(async (req) => {
         continue;
       }
       if (dryRun) {
+        // G7: stuck rows — Describe first (read-only) so would_stop matches the real run.
+        if (endedReason === "stuck_provisioning" && vm.azure_vm_id) {
+          try {
+            const st = await describeCloudState(supabase, azureFor, vm);
+            if (st === "running") { report.would_skip.push({ vm_id: vm.id, reason: "cloud_running_would_promote" }); continue; }
+            if (["terminated", "shutting-down", "not-found", "failed"].includes(st)) {
+              report.would_skip.push({ vm_id: vm.id, reason: `cloud_${st}_would_mark_failed` }); continue;
+            }
+          } catch (e) {
+            report.would_skip.push({ vm_id: vm.id, reason: `describe_failed: ${e instanceof Error ? e.message : e}` }); continue;
+          }
+        }
         report.would_stop.push({ vm_id: vm.id, reason: endedReason });
         continue;
       }
