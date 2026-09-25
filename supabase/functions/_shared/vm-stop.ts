@@ -147,7 +147,7 @@ export interface SweepAudit {
   source: string;
   vm: SweepVm;
   action: "vm.stop" | "vm.stop_skipped" | "vm.terminate_blocked";
-  result: "stopped" | "skipped" | "failed" | "blocked";
+  result: "stopped" | "skipped" | "failed" | "blocked" | "pending";
   reason: string;
   priorStatus?: string | null;
   cloudState?: string | null;
@@ -161,7 +161,7 @@ const THROTTLE_MS = 60 * 60 * 1000;
 export async function auditSweep(admin: Admin, a: SweepAudit): Promise<void> {
   if (a.dryRun) return;
   try {
-    if (a.result === "skipped" || a.result === "failed") {
+    if (a.result === "skipped" || a.result === "failed" || a.result === "pending") {
       const since = new Date(Date.now() - THROTTLE_MS).toISOString();
       const { data: recent } = await admin
         .from("admin_audit_logs")
@@ -191,7 +191,7 @@ export async function auditSweep(admin: Admin, a: SweepAudit): Promise<void> {
       entityType: "virtual_machine",
       entityId: a.vm.id,
       entityLabel: a.vm.azure_vm_id ?? null,
-      outcome: a.result === "stopped" ? "success" : a.result === "failed" ? "failed" : "blocked",
+      outcome: a.result === "stopped" ? "success" : a.result === "failed" ? "failed" : "blocked", // pending → blocked (neutral, throttled)
       changes,
       message: a.reason,
       correlationId: a.correlationId ?? null,
