@@ -178,7 +178,7 @@ export async function auditSweep(admin: Admin, a: SweepAudit): Promise<void> {
       source: a.source,
       vm_id: a.vm.id,
       provider_id: a.vm.azure_vm_id ?? null,
-      result: a.result,
+      result: a.result === "pending" ? "stopping" : a.result,
       reason: a.reason,
       prior_status: a.priorStatus ?? a.vm.status ?? null,
       cloud_state: a.cloudState ?? null,
@@ -191,7 +191,8 @@ export async function auditSweep(admin: Admin, a: SweepAudit): Promise<void> {
       entityType: "virtual_machine",
       entityId: a.vm.id,
       entityLabel: a.vm.azure_vm_id ?? null,
-      outcome: a.result === "stopped" ? "success" : a.result === "failed" ? "failed" : "blocked", // pending → blocked (neutral, throttled)
+      // deno-lint-ignore no-explicit-any -- "pending" is a valid outcome value (no DB check constraint)
+      outcome: (a.result === "stopped" ? "success" : a.result === "failed" ? "failed" : a.result === "pending" ? "pending" : "blocked") as any,
       changes,
       message: a.reason,
       correlationId: a.correlationId ?? null,
@@ -344,9 +345,37 @@ export async function stopVmHonest(
     ended_at: new Date().toISOString(),
   };
   if (provider === "aws") patch.public_ip = null;
+  // H1: any successful stop clears a leftover stop_pending marker.
+  const { data: cur } = await admin.from("virtual_machines").select("network_info").eq("id", vm.id).maybeSingle();
+  if (cur?.network_info && typeof cur.network_info === "object" && cur.network_info.stop_pending) {
+    const ni = { ...cur.network_info };
+    delete ni.stop_pending;
+    patch.network_info = ni;
+  }
   const { error } = await admin.from("virtual_machines").update(patch).eq("id", vm.id);
   if (error) return { ok: false, cloudState, error: `db write failed: ${error.message}` };
   return { ok: true, cloudState };
+}
+
+/**
+ * H1: stop accepted but not confirmed. Merge network_info.stop_pending so
+ * vm-reconcile finalises it as the Hub stop (not an external stop). No status write.
+ */
+export async function markStopPending(admin: Admin, vmId: string, sp: { reason: string; by: string | null }): Promise<void> {
+  try {
+    const { data: cur } = await admin.from("virtual_machines").select("network_info").eq("id", vmId).maybeSingle();
+    const ni = cur?.network_info && typeof cur.network_info === "object" ? cur.network_info : {};
+    await admin.from("virtual_machines").update({
+      network_info: { ...ni, stop_pending: { at: new Date().toISOString(), reason: sp.reason, by: sp.by } },
+    }).eq("id", vmId);
+  } catch (e) {
+    console.error("markStopPending failed:", e instanceof Error ? e.message : e);
+  }
+}
+
+/** G3: audit result for a stopVmHonest outcome. pending never audits as failed. */
+export function stopAuditResult(res: { ok: boolean; pending?: boolean }): "stopped" | "pending" | "failed" {
+  return res.ok ? "stopped" : res.pending ? "pending" : "failed";
 }
 
 /**
