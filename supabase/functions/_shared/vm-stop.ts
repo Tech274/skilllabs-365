@@ -1,0 +1,332 @@
+// P2a-0 — Sweep guard. The ONLY place that writes a stop status to
+// public.virtual_machines. Stop-only: no TerminateInstances / Azure DELETE.
+//
+//   protectedVmIds()  — env VM_PROTECTED_IDS (comma UUIDs). Never hardcoded.
+//   isSweepExempt()   — protected | persistent_in_window (one helper, no copies).
+//   auditSweep()      — admin_audit_logs + provisioning_events, throttled.
+//   stopVmHonest()    — cloud stop → describe → write status ONLY when the
+//                       cloud confirms stopping/stopped/deallocating/deallocated.
+
+import { resolveAzureRuntime } from "./cloud-providers/azure-runtime.ts";
+import { resolveAwsRuntime, stopAwsInstance, describeAwsInstance } from "./cloud-providers/aws-runtime.ts";
+import { fetchInstanceViewStatuses } from "./azure-reconcile.ts";
+import { buildWalletSnapshot } from "./lab-wallet.ts";
+import { recordAudit } from "./admin-audit.ts";
+
+// deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
+type Admin = any;
+
+export interface AzureCtx { token: string; subscriptionId: string; resourceGroup: string }
+export type AzureResolver = (accountId?: string | null) => Promise<AzureCtx>;
+
+export interface SweepVm {
+  id: string;
+  azure_vm_id?: string | null;
+  status?: string | null;
+  user_id?: string | null;
+  lab_template_id?: string | null;
+  provider_account_id?: string | null;
+  region?: string | null;
+}
+
+// ---------------------------------------------------------------- cloud utils
+
+export async function getAzureToken(tenantId: string, clientId: string, clientSecret: string): Promise<string> {
+  const res = await fetch(`https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: clientId,
+      client_secret: clientSecret,
+      scope: "https://management.azure.com/.default",
+    }),
+  });
+  if (!res.ok) throw new Error(`Azure auth failed: ${await res.text()}`);
+  return (await res.json()).access_token;
+}
+
+/** Per-request cache of Azure contexts keyed by provider account. */
+export function makeAzureResolver(admin: Admin): AzureResolver {
+  const cache = new Map<string, Promise<AzureCtx>>();
+  return (accountId?: string | null) => {
+    const key = accountId ?? "__default__";
+    let entry = cache.get(key);
+    if (!entry) {
+      entry = (async () => {
+        const rt = await resolveAzureRuntime(admin, accountId ?? null);
+        const token = await getAzureToken(rt.tenantId, rt.clientId, rt.clientSecret);
+        return { token, subscriptionId: rt.subscriptionId, resourceGroup: rt.resourceGroup };
+      })();
+      cache.set(key, entry);
+    }
+    return entry;
+  };
+}
+
+export function extractVmName(azureVmId: string): string {
+  return azureVmId.includes("/") ? azureVmId.split("/").pop()! : azureVmId;
+}
+
+/** Provider for a VM: account provider first, then EC2 "i-" id heuristic, else azure. */
+export async function providerOf(
+  admin: Admin,
+  accountId?: string | null,
+  azureVmId?: string | null,
+): Promise<"azure" | "aws" | string> {
+  if (accountId) {
+    const { data } = await admin.from("cloud_provider_accounts").select("provider").eq("id", accountId).maybeSingle();
+    if (data?.provider) return String(data.provider);
+  }
+  if (azureVmId && /^i-[0-9a-f]+$/i.test(azureVmId)) return "aws";
+  return "azure";
+}
+
+// ------------------------------------------------------------ protected list
+
+let emptyLoggedAt = 0;
+
+/**
+ * Protected VM ids from env VM_PROTECTED_IDS (comma-separated UUIDs, trimmed).
+ * Pass `{ log: true }` once at the start of a run: logs VM_PROTECTED_IDS_EMPTY
+ * (at most once per run) when the list is empty/unset.
+ */
+export function protectedVmIds(opts: { log?: boolean } = {}): Set<string> {
+  const raw = Deno.env.get("VM_PROTECTED_IDS") ?? "";
+  const ids = new Set(
+    raw.split(",").map((s) => s.trim().toLowerCase()).filter((s) => /^[0-9a-f-]{36}$/.test(s)),
+  );
+  if (opts.log && ids.size === 0) {
+    const now = Date.now();
+    if (now - emptyLoggedAt > 1000) {
+      console.error("VM_PROTECTED_IDS_EMPTY");
+      emptyLoggedAt = now;
+    }
+  }
+  return ids;
+}
+
+export type SweepExempt = { exempt: boolean; reason?: "protected" | "persistent_in_window" };
+
+/** One exemption helper for every automatic sweep path. Call it FIRST. */
+export async function isSweepExempt(admin: Admin, vm: SweepVm, nowMs: number = Date.now()): Promise<SweepExempt> {
+  if (protectedVmIds().has(String(vm.id).toLowerCase())) return { exempt: true, reason: "protected" };
+  if (!vm.lab_template_id) return { exempt: false };
+  const { data: tpl } = await admin
+    .from("lab_templates")
+    .select("id, duration, is_persistent, end_date")
+    .eq("id", vm.lab_template_id)
+    .maybeSingle();
+  if (!tpl?.is_persistent) return { exempt: false };
+  let sessions: Array<{ started_at?: string | null; ended_at?: string | null }> = [];
+  if (vm.user_id) {
+    const { data } = await admin
+      .from("sessions")
+      .select("started_at, ended_at")
+      .eq("user_id", vm.user_id)
+      .eq("lab_template_id", vm.lab_template_id)
+      .limit(500);
+    sessions = data ?? [];
+  }
+  const snap = buildWalletSnapshot({
+    duration: tpl.duration,
+    endDate: tpl.end_date,
+    isPersistent: tpl.is_persistent,
+    sessions,
+    nowMs,
+  });
+  if (!snap.windowEnded && !snap.exhausted) return { exempt: true, reason: "persistent_in_window" };
+  return { exempt: false };
+}
+
+// ------------------------------------------------------------------- audit
+
+export interface SweepAudit {
+  actorId?: string | null;
+  actorType: "cron" | "watchdog" | "user" | "system";
+  source: string;
+  vm: SweepVm;
+  action: "vm.stop" | "vm.stop_skipped" | "vm.terminate_blocked";
+  result: "stopped" | "skipped" | "failed" | "blocked";
+  reason: string;
+  priorStatus?: string | null;
+  cloudState?: string | null;
+  error?: string | null;
+  correlationId?: string | null;
+  dryRun?: boolean;
+}
+
+const THROTTLE_MS = 60 * 60 * 1000;
+
+export async function auditSweep(admin: Admin, a: SweepAudit): Promise<void> {
+  if (a.dryRun) return;
+  try {
+    if (a.result === "skipped" || a.result === "failed") {
+      const since = new Date(Date.now() - THROTTLE_MS).toISOString();
+      const { data: recent } = await admin
+        .from("admin_audit_logs")
+        .select("id")
+        .eq("entity_id", a.vm.id)
+        .eq("action", a.action)
+        .filter("changes->>reason", "eq", a.reason)
+        .gte("created_at", since)
+        .order("created_at", { ascending: false })
+        .limit(1);
+      if (recent && recent.length) return;
+    }
+    const changes = {
+      source: a.source,
+      vm_id: a.vm.id,
+      provider_id: a.vm.azure_vm_id ?? null,
+      result: a.result,
+      reason: a.reason,
+      prior_status: a.priorStatus ?? a.vm.status ?? null,
+      cloud_state: a.cloudState ?? null,
+      error: a.error ? String(a.error).slice(0, 500) : null,
+    };
+    await recordAudit(admin, {
+      actorId: a.actorId ?? null,
+      actorType: a.actorType,
+      action: a.action,
+      entityType: "virtual_machine",
+      entityId: a.vm.id,
+      entityLabel: a.vm.azure_vm_id ?? null,
+      outcome: a.result === "stopped" ? "success" : a.result === "failed" ? "failed" : "blocked",
+      changes,
+      message: a.reason,
+      correlationId: a.correlationId ?? null,
+    });
+    await admin.from("provisioning_events").insert({
+      correlation_id: a.correlationId ?? `sweep_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`,
+      vm_id: a.vm.id,
+      user_id: a.vm.user_id ?? null,
+      lab_template_id: a.vm.lab_template_id ?? null,
+      source: a.source,
+      step: "sweep-stop",
+      status: a.result === "stopped" ? "success" : a.result === "failed" ? "failed" : "skipped",
+      message: a.reason,
+      detail: changes,
+    });
+  } catch (e) {
+    console.error("auditSweep failed:", e instanceof Error ? e.message : e);
+  }
+}
+
+// -------------------------------------------------------------- honest stop
+
+const AWS_OK = new Set(["stopping", "stopped"]);
+const AZURE_OK = new Set(["deallocating", "deallocated", "stopping", "stopped"]);
+
+/** Describe the cloud power state without changing it. */
+export async function describeCloudState(admin: Admin, azureFor: AzureResolver, vm: SweepVm): Promise<string> {
+  if (!vm.azure_vm_id) return "no_instance";
+  const provider = await providerOf(admin, vm.provider_account_id, vm.azure_vm_id);
+  if (provider === "aws") {
+    const aws = await resolveAwsRuntime(admin, vm.provider_account_id);
+    if (vm.region) aws.defaultRegion = String(vm.region);
+    return (await describeAwsInstance(aws, vm.azure_vm_id)).state;
+  }
+  const az = await azureFor(vm.provider_account_id);
+  const statuses = await fetchInstanceViewStatuses(az, extractVmName(vm.azure_vm_id));
+  if (!statuses) return "unavailable";
+  const power = statuses.map((s) => s.code || "").find((c) => c.startsWith("PowerState/"));
+  if (power) return power.slice("PowerState/".length);
+  const prov = statuses.map((s) => s.code || "").find((c) => c.startsWith("ProvisioningState/"));
+  return prov ? prov.slice("ProvisioningState/".length) : "unknown";
+}
+
+export async function stopVmHonest(
+  admin: Admin,
+  azureFor: AzureResolver,
+  vm: SweepVm,
+  opts: { finalStatus: "deallocated" | "failed"; reason: string; endedBy: string },
+): Promise<{ ok: boolean; cloudState: string | null; error?: string }> {
+  if (!vm.azure_vm_id) return { ok: false, cloudState: "no_instance", error: "VM has no cloud instance id" };
+  const provider = await providerOf(admin, vm.provider_account_id, vm.azure_vm_id);
+  let stopError: string | undefined;
+  let cloudState: string | null = null;
+
+  try {
+    if (provider === "aws") {
+      const aws = await resolveAwsRuntime(admin, vm.provider_account_id);
+      if (vm.region) aws.defaultRegion = String(vm.region);
+      try {
+        await stopAwsInstance(aws, vm.azure_vm_id);
+      } catch (e) {
+        stopError = e instanceof Error ? e.message : String(e);
+      }
+      cloudState = (await describeAwsInstance(aws, vm.azure_vm_id)).state;
+    } else {
+      const az = await azureFor(vm.provider_account_id);
+      const name = extractVmName(vm.azure_vm_id);
+      const res = await fetch(
+        `https://management.azure.com/subscriptions/${az.subscriptionId}/resourceGroups/${az.resourceGroup}/providers/Microsoft.Compute/virtualMachines/${name}/deallocate?api-version=2024-03-01`,
+        { method: "POST", headers: { Authorization: `Bearer ${az.token}` } },
+      );
+      if (!res.ok) stopError = `azure deallocate ${res.status}: ${(await res.text()).slice(0, 300)}`;
+      else await res.body?.cancel();
+      cloudState = await describeCloudState(admin, azureFor, vm);
+    }
+  } catch (e) {
+    return { ok: false, cloudState, error: stopError ?? (e instanceof Error ? e.message : String(e)) };
+  }
+
+  const ok = provider === "aws" ? AWS_OK.has(String(cloudState)) : AZURE_OK.has(String(cloudState));
+  if (!ok) {
+    return { ok: false, cloudState, error: stopError ?? `cloud state after stop: ${cloudState}` };
+  }
+
+  const patch: Record<string, unknown> = {
+    status: opts.finalStatus,
+    ended_by: opts.endedBy,
+    ended_reason: opts.reason,
+    ended_at: new Date().toISOString(),
+  };
+  if (provider === "aws") patch.public_ip = null;
+  const { error } = await admin.from("virtual_machines").update(patch).eq("id", vm.id);
+  if (error) return { ok: false, cloudState, error: `db write failed: ${error.message}` };
+  return { ok: true, cloudState };
+}
+
+/**
+ * Ghost reconcile: the cloud CONFIRMS the instance is gone (terminated /
+ * not-found). Writes failed without any cloud call. Kept here so vm-stop.ts
+ * stays the only writer of stop statuses.
+ */
+export async function markVmGone(
+  admin: Admin,
+  vm: SweepVm,
+  opts: { cloudState: string; reason: string; endedBy: string },
+): Promise<boolean> {
+  if (!["terminated", "shutting-down", "not-found", "failed"].includes(opts.cloudState)) return false;
+  const { error } = await admin.from("virtual_machines").update({
+    status: "failed",
+    ended_by: opts.endedBy,
+    ended_reason: opts.reason,
+    ended_at: new Date().toISOString(),
+  }).eq("id", vm.id);
+  return !error;
+}
+
+// ---------------------------------------------------------------- scoping
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Parse only_vm_ids: uuid[] (null when absent). Throws on invalid input. */
+export function parseOnlyVmIds(raw: unknown): string[] | null {
+  if (raw === undefined || raw === null) return null;
+  if (!Array.isArray(raw) || raw.some((v) => typeof v !== "string" || !UUID.test(v))) {
+    throw new Error("only_vm_ids must be an array of UUIDs");
+  }
+  return raw as string[];
+}
+
+export interface DryRunReport {
+  would_stop: Array<{ vm_id: string; reason: string }>;
+  would_skip: Array<{ vm_id: string; reason: string }>;
+  would_fail_select: Array<{ path: string; error: string }>;
+}
+
+export function newDryRunReport(): DryRunReport {
+  return { would_stop: [], would_skip: [], would_fail_select: [] };
+}

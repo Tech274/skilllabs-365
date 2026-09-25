@@ -34,6 +34,9 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { NetworkHealthPanel } from "@/components/NetworkHealthPanel";
 
+/** P2a-0: stop-only platform — Purge failed VMs is hidden. */
+const PURGE_ENABLED = false;
+
 
 /** Extract VM / instance name from azure_vm_id (full ARM path or bare name). */
 function extractInstanceName(azureVmId: string | null | undefined): string | null {
@@ -224,7 +227,8 @@ const Index = () => {
             <h1 className="text-2xl font-semibold text-foreground">Dashboard</h1>
             <p className="text-sm text-muted-foreground mt-1">Real-time platform overview</p>
           </div>
-          {purgeableCount > 0 && (
+          {/* P2a-0: stop-only platform — Purge hidden (backend returns 410 TERMINATE_DISABLED). */}
+          {PURGE_ENABLED && purgeableCount > 0 && (
             <AlertDialog>
               <AlertDialogTrigger asChild>
                 <Button variant="outline" size="sm" className="gap-2 text-destructive border-destructive/30 hover:bg-destructive/10" disabled={purging}>
