@@ -19,12 +19,16 @@ import {
   extractVmName,
   isSweepExempt,
   makeAzureResolver,
+  markStopPending,
   newDryRunReport,
+  newStopPollBudget,
   parseOnlyVmIds,
   protectedVmIds,
   providerOf,
+  stopAuditResult,
   stopVmHonest,
 } from "../_shared/vm-stop.ts";
+import { reconcileVms, VM_RECONCILE_COLS, type ReconcileVm } from "../_shared/vm-reconcile.ts";
 
 const SOURCE = "labs-watchdog";
 const WATCHDOG_USER = "00000000-0000-0000-0000-000000000000";
@@ -110,6 +114,8 @@ Deno.serve(async (req) => {
   const report = newDryRunReport();
   const azureFor = makeAzureResolver(supabase);
   const nowMs = now.getTime();
+  // G2: ONE shared stop-poll budget per invocation (90s total, 30s per VM).
+  const stopBudget = newStopPollBudget();
 
   // deno-lint-ignore no-explicit-any
   const skipAudit = async (vm: any, reason: string) => {
@@ -150,80 +156,30 @@ Deno.serve(async (req) => {
       }
     }
 
-    // 0b. Reconcile DB status=provisioning|starting → running when the cloud instance is Running.
-    // Rows with network_info.cancel_requested_at are NEVER promoted (cleanup-idle-labs stops them).
+    // 0b. P2a: reconcile provisioning|starting rows against provider truth via the
+    // shared reconcileVms (promote via applyPromoteToRunning, cancel rows never
+    // promoted, protected rows read-only, idempotent). Fleet sweep = vm-reconcile.
+    // Watchdog dry_run keeps its P2a-0 zero-write contract, so 0b is skipped.
     if (!dryRun) {
       const { data: provisioningVms } = await scope(
         supabase
           .from("virtual_machines")
-          .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id, private_ip, region, created_at, network_info")
+          .select(VM_RECONCILE_COLS)
           .in("status", ["provisioning", "starting"])
           .not("azure_vm_id", "is", null)
           .limit(MAX_PER_RUN),
       );
-
-      for (const vm of provisioningVms ?? []) {
-        if (isProtected(vm.id)) continue;
-        if (vm.network_info && typeof vm.network_info === "object" && vm.network_info.cancel_requested_at) {
-          skipped.push(`vm ${vm.id.slice(0, 8)}: cancel requested — no promote`);
-          continue;
+      try {
+        const recon = await reconcileVms(supabase, (provisioningVms ?? []) as ReconcileVm[], {
+          source: SOURCE, azureFor,
+        });
+        for (const r of recon) {
+          if (r.changed) actions.push(`vm ${r.vm_id.slice(0, 8)}: reconciled ${r.before.status}→${r.after.status} (${r.cloud_state})`);
+          else if (r.code) skipped.push(`vm ${r.vm_id.slice(0, 8)}: ${r.code}`);
         }
-        try {
-          const provider = await providerOf(supabase, vm.provider_account_id, vm.azure_vm_id);
-          if (provider === "aws") {
-            const aws = await resolveAwsRuntime(supabase, vm.provider_account_id);
-            if (vm.region) aws.defaultRegion = String(vm.region);
-            const desc = await describeAwsInstance(aws, vm.azure_vm_id);
-            if (desc.state === "running") {
-              await applyPromoteToRunning(supabase, vm.id, desc.privateIp, desc.publicIp);
-              actions.push(`vm ${vm.id.slice(0, 8)}: reconciled aws ${vm.status}→running`);
-            } else if (
-              desc.state === "terminated" ||
-              desc.state === "shutting-down" ||
-              desc.state === "not-found"
-            ) {
-              await supabase.from("virtual_machines").update({
-                status: "failed",
-                ended_reason: desc.state === "not-found"
-                  ? "ghost_instance_not_found"
-                  : "watchdog_aws_terminated",
-                ended_at: new Date().toISOString(),
-              }).eq("id", vm.id);
-              actions.push(`vm ${vm.id.slice(0, 8)}: reconciled aws ${vm.status}→failed (${desc.state})`);
-            } else if (desc.state === "stopped" || desc.state === "stopping") {
-              if (vm.status === "starting") {
-                actions.push(`vm ${vm.id.slice(0, 8)}: aws still stopped during starting — hold`);
-              } else {
-                await supabase.from("virtual_machines").update({ status: "stopped" }).eq("id", vm.id);
-                actions.push(`vm ${vm.id.slice(0, 8)}: reconciled aws ${vm.status}→stopped`);
-              }
-            }
-            continue;
-          }
-
-          const az = await azureFor(vm.provider_account_id);
-          const outcome = await reconcileProvisioningAgainstAzure(az, {
-            azureVmId: vm.azure_vm_id,
-            currentPrivateIp: vm.private_ip ?? null,
-          });
-          if (outcome.kind === "promoted") {
-            await applyPromoteToRunning(supabase, vm.id, outcome.private_ip, outcome.public_ip);
-            actions.push(`vm ${vm.id.slice(0, 8)}: reconciled ${vm.status}→running`);
-          } else if (outcome.kind === "mapped" && (outcome.status === "failed" || outcome.status === "deallocated" || outcome.status === "stopped")) {
-            if (
-              vm.status === "starting" &&
-              (outcome.status === "stopped" || outcome.status === "deallocated")
-            ) {
-              actions.push(`vm ${vm.id.slice(0, 8)}: azure ${outcome.status} during starting — hold`);
-            } else {
-              await supabase.from("virtual_machines").update({ status: outcome.status }).eq("id", vm.id);
-              actions.push(`vm ${vm.id.slice(0, 8)}: reconciled ${vm.status}→${outcome.status}`);
-            }
-          }
-        } catch (e) {
-          console.error(`watchdog reconcile ${vm.id}:`, e);
-          skipped.push(`vm ${vm.id.slice(0, 8)}: reconcile-error`);
-        }
+      } catch (e) {
+        console.error("watchdog reconcile failed:", e);
+        skipped.push("reconcile-error");
       }
     }
 
@@ -267,42 +223,10 @@ Deno.serve(async (req) => {
       }
     }
 
-    // 2. Active sessions whose expiry passed. Protected VMs: sessions untouched.
-    const { data: expiredSessions, error: sessErr } = await scope(
-      supabase
-        .from("sessions")
-        .select("id, vm_id, user_id, expires_at")
-        .eq("status", "active")
-        .not("expires_at", "is", null)
-        .lt("expires_at", nowIso)
-        .limit(MAX_PER_RUN),
-      "vm_id",
-    );
-    if (sessErr) report.would_fail_select.push({ path: "expired_sessions", error: sessErr.message });
-
-    for (const s of expiredSessions ?? []) {
-      if (isProtected(s.vm_id)) continue;
-      if (!dryRun) {
-        await supabase
-          .from("sessions")
-          .update({ status: "completed", ended_at: nowIso })
-          .eq("id", s.id)
-          .eq("status", "active");
-        actions.push(`session ${s.id.slice(0, 8)}: closed (expired)`);
-      }
-      if (s.vm_id && !targets.has(s.vm_id)) {
-        const { data: vm } = await supabase
-          .from("virtual_machines")
-          .select(cols)
-          .eq("id", s.vm_id)
-          .not("status", "in", "(terminated,failed,deallocated)")
-          .maybeSingle();
-        if (vm) {
-          targets.set(vm.id, vm as WatchdogVm);
-          reasons.set(vm.id, "lab_window_expired");
-        }
-      }
-    }
+    // 2. (H6) Removed: the old loop selected sessions.expires_at, which does not
+    // exist (public.sessions has no expiry column), so it never ran. The real
+    // expiry column is public.virtual_machines.expires_at, already swept by
+    // section 1 above; active sessions of those VMs are closed after the stop.
 
     for (const vm of targets.values()) {
       const endedReason = reasons.get(vm.id) || "lab_window_expired";
@@ -384,12 +308,13 @@ Deno.serve(async (req) => {
           finalStatus: "deallocated",
           reason: endedReason,
           endedBy: SOURCE,
-        });
+        }, stopBudget);
         await auditSweep(supabase, {
           actorType: "watchdog", source: SOURCE, vm, action: "vm.stop",
-          result: res.ok ? "stopped" : "failed", reason: endedReason,
+          result: stopAuditResult(res), reason: endedReason,
           priorStatus: vm.status, cloudState: res.cloudState, error: res.error ?? null, correlationId,
         });
+        if (res.pending) await markStopPending(supabase, vm.id, { reason: endedReason, by: SOURCE });
 
         if (!res.ok) {
           // Honest: status untouched; release the claim so the next run retries.
@@ -445,8 +370,8 @@ Deno.serve(async (req) => {
         ...report,
       });
     }
-    // Expire stale public-cloud access sessions too.
-    const { data: expiredAccess } = await supabase
+    // Expire stale public-cloud access sessions too. G4: scoped runs skip this.
+    const { data: expiredAccess } = onlyVmIds ? { data: [] } : await supabase
       .from("access_sessions")
       .select("id")
       .in("status", ["created", "active"])
