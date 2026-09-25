@@ -163,6 +163,7 @@ Deno.serve(async (req) => {
       );
 
       for (const vm of provisioningVms ?? []) {
+        if (isProtected(vm.id)) continue;
         if (vm.network_info && typeof vm.network_info === "object" && vm.network_info.cancel_requested_at) {
           skipped.push(`vm ${vm.id.slice(0, 8)}: cancel requested — no promote`);
           continue;

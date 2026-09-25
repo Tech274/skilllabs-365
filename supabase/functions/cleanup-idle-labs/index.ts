@@ -126,6 +126,16 @@ Deno.serve(async (req) => {
       const forbidden = await requireOwnerOrAdmin(authCtx, vm.user_id);
       if (forbidden) return forbidden;
 
+      // Protected VMs: no cloud call, no DB write, no cancel_requested_at stamp.
+      if (isProtected(vm.id)) {
+        await auditSweep(supabase, {
+          actorId: auth.userId, actorType: "user", source: SOURCE, vm: vm as SweepVm,
+          action: "vm.stop_skipped", result: "skipped", reason: "protected", priorStatus: vm.status, correlationId,
+        });
+        return jsonResponse({ error: "VM_PROTECTED", vm_id: vm.id }, 423);
+      }
+
+
       const timeline = new ProvisioningTimeline(supabase, {
         correlationId,
         userId: vm.user_id,
