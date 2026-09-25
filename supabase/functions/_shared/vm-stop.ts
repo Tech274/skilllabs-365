@@ -292,7 +292,7 @@ export async function stopVmHonest(
   azureFor: AzureResolver,
   vm: SweepVm,
   opts: { finalStatus: "deallocated" | "failed"; reason: string; endedBy: string },
-  budget: StopPollBudget = newStopPollBudget(0), // default: single Describe, no wait
+  budget: StopPollBudget = newStopPollBudget(), // default: full poll budget per call
 ): Promise<{ ok: boolean; pending?: boolean; cloudState: string | null; error?: string }> {
   if (!vm.azure_vm_id) return { ok: false, cloudState: "no_instance", error: "VM has no cloud instance id" };
   const provider = await providerOf(admin, vm.provider_account_id, vm.azure_vm_id);
