@@ -34,6 +34,9 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { NetworkHealthPanel } from "@/components/NetworkHealthPanel";
 
+/** P2a-0: stop-only platform — Purge failed VMs is hidden. */
+const PURGE_ENABLED = false;
+
 
 /** Extract VM / instance name from azure_vm_id (full ARM path or bare name). */
 function extractInstanceName(azureVmId: string | null | undefined): string | null {
