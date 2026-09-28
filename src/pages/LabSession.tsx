@@ -31,11 +31,14 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   needsRemint,
   remintAndWaitRunning,
+  shouldEndOnCountdown,
+  WalletBlockedError,
+  AlreadyStartingError,
   REMINT_CALM_COPY,
   REMINT_FAIL_CODE,
-  WalletBlockedError,
 } from "@/lib/lab-remint";
-import { fetchVmWalletBlock } from "@/lib/lab-wallet";
+import { fetchVmWalletBlock, shouldRunClientWalletPrecheck } from "@/lib/lab-wallet";
+import { learnerLeaveNotice } from "@/lib/learner-leave";
 import { idempotencyHeaders, resetIdempotency } from "@/lib/idempotency";
 import { ProvisioningTimeline } from "@/components/ProvisioningTimeline";
 import { LearnerProvisioningPanel } from "@/components/LearnerProvisioningPanel";
@@ -380,14 +383,14 @@ export default function LabSession() {
       });
     };
     (async () => {
-      // 15i C1: wallet gate BEFORE any remint or Guac mint — even when the VM is
-      // still Running from a prior session. Never claim Connected when refused.
       try {
-        const block = await fetchVmWalletBlock(vmId);
-        if (cancelled) return;
-        if (block) {
-          showWalletBlock(block.code, block.message);
-          return;
+        if (shouldRunClientWalletPrecheck(isAdmin || isSuperAdmin)) {
+          const block = await fetchVmWalletBlock(vmId);
+          if (cancelled) return;
+          if (block) {
+            showWalletBlock(block.code, block.message);
+            return;
+          }
         }
       } catch (e) {
         console.warn("[wallet] pre-check failed; server gate still enforces", e);
@@ -403,12 +406,20 @@ export default function LabSession() {
             alreadyStarting: vmStatus === "starting",
           });
         } catch (err) {
-          console.error("[remint] failed:", err);
           if (cancelled) return;
           if (err instanceof WalletBlockedError) {
             showWalletBlock(err.code, err.message);
             return;
           }
+          if (err instanceof AlreadyStartingError) {
+            setReminting(false);
+            toast({
+              title: "Already starting",
+              description: err.message,
+            });
+            return;
+          }
+          console.error("[remint] failed:", err);
           setReminting(false);
           const detail = err instanceof Error ? err.message : REMINT_FAIL_CODE;
           setLastError(detail);
@@ -424,9 +435,15 @@ export default function LabSession() {
           return;
         }
         if (cancelled) return;
-        setReminting(false);
-        setVmStatus("running");
+        // SCRUM-21: refresh expires_at BEFORE flipping vmStatus. setVmStatus
+        // re-runs this effect (cancelling this pass), which used to drop the
+        // refresh and leave the pre-Leave expires_at on screen, so the countdown
+        // flipped to "Expired"/disconnected right after a successful remint.
         // P0c: refresh expires_at after remint reset on the server.
+        // Review follow-up: if the refresh fails, never keep the pre-Leave value
+        // (it would flip to "Expired"/disconnect right after a good remint).
+        // Unknown → "—"; the server-side sweep still enforces the real expiry.
+        let expiresRefreshed = false;
         try {
           const { data: refreshed } = await supabase
             .from("virtual_machines")
@@ -445,17 +462,28 @@ export default function LabSession() {
                 isPersistent: Boolean((tpl as { is_persistent?: boolean } | null)?.is_persistent),
               }),
             }));
+            expiresRefreshed = true;
           }
         } catch (e) {
           console.warn("[remint] expires_at refresh failed", e);
         }
+        if (cancelled) return;
+        if (!expiresRefreshed) {
+          console.warn("[remint] expires_at not refreshed — hiding stale countdown");
+          setSession((prev) => ({ ...prev, expiresAt: "" }));
+        }
+        setReminting(false);
+        // vmStatus → running re-runs this effect, and that pass mints the fresh
+        // Guac session. Minting here as well would race two create-session calls.
+        setVmStatus("running");
+        return;
       }
       if (!cancelled) await createGuacSession(vmId);
     })();
     return () => {
       cancelled = true;
     };
-  }, [vmId, vmFactsLoaded, vmStatus, labTemplateId, isPersistentLab, createGuacSession]);
+  }, [vmId, vmFactsLoaded, vmStatus, labTemplateId, isPersistentLab, createGuacSession, isAdmin, isSuperAdmin]);
 
   // Idle activity tracking: detect mouse/keyboard near iframe and update last_activity_at
   useEffect(() => {
@@ -508,6 +536,8 @@ export default function LabSession() {
   }, []);
 
   // Countdown timer — wait for real expiresAt (never fake module-load 2h).
+  // SCRUM-21: a pre-remint expires_at is stale. While the machine is powered off
+  // or waking up, never end the session on it — Start resets it server-side.
   useEffect(() => {
     if (!session.expiresAt) {
       setTimeRemaining("—");
@@ -515,6 +545,10 @@ export default function LabSession() {
     }
     const interval = setInterval(() => {
       const remaining = new Date(session.expiresAt).getTime() - Date.now();
+      if (remaining <= 0 && !shouldEndOnCountdown({ remainingMs: remaining, reminting, vmStatus })) {
+        setTimeRemaining("—");
+        return;
+      }
       if (remaining <= 0) {
         setTimeRemaining("Expired");
         setConnectionState("disconnected");
@@ -527,7 +561,7 @@ export default function LabSession() {
       setTimeRemaining(`${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`);
     }, 1000);
     return () => clearInterval(interval);
-  }, [session.expiresAt]);
+  }, [session.expiresAt, reminting, vmStatus]);
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -631,9 +665,15 @@ export default function LabSession() {
   };
 
   /**
-   * 15j.3 confirm timeout: the tunnel may still be live (short Guac window), so
-   * NEVER end-session here. Blank the frame under the calm cover and mint ONE
-   * fresh create-session; the proxy reuses the live session instead of deleting it.
+   * onLoad alone is NOT proof of a desktop: Guac error pages and the native
+   * login wall fire it too. The gateway frame is cross-origin, so its DOM is
+   * never read. The ONLY ready signal is the server tunnel check
+   * (guacamole-proxy connection-health), which reports ready:true only while a
+   * live remote connection exists for this session.
+   */
+  /**
+   * 15j.3 confirm timeout: the tunnel may still be live, so NEVER end-session
+   * here. Blank the frame and mint ONE fresh create-session.
    */
   const handleConfirmTimeout = async () => {
     if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
@@ -655,12 +695,6 @@ export default function LabSession() {
     setLastError("secure_desktop_login_wall");
   };
 
-  /**
-   * Server tunnel check is the ONLY ready signal (guac.* is cross-origin).
-   * Started on the same tick the iframe src is set — not on onLoad — at
-   * ≤500ms cadence for the first 30s, then 1s, up to 90s.
-   * Body: { session_id: DB session id from create-session, vm_id } — never the route param.
-   */
   const startDesktopPoll = (url: string, sessionId: string | null) => {
     if (desktopSettleRef.current) clearTimeout(desktopSettleRef.current);
     const attempt = guacAttemptRef.current;
@@ -728,9 +762,7 @@ export default function LabSession() {
         return;
       }
       try {
-        const tunnelReady = dbSessionIdRef.current
-          ? await checkGuacSessionReady(dbSessionIdRef.current)
-          : false;
+        const tunnelReady = await checkGuacSessionReady(dbSessionIdRef.current, vmId ?? null);
         if (!tunnelReady) void handleGuacChromeFailure();
       } catch {
         void handleGuacChromeFailure();
@@ -780,27 +812,19 @@ export default function LabSession() {
     setDesktopConfirmed(false);
     setAwaitingDesktop(false);
 
-    let walletNote = "Machine soft-stopped (not deleted). Start resumes the same lab when minutes remain.";
+    let notice = learnerLeaveNotice(null);
     if (vmId) {
       try {
-        const { data } = await supabase.functions.invoke("cleanup-idle-labs", {
+        const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
           body: { action: "learner-leave", vm_id: vmId, reason: "learner_leave" },
         });
-        const w = data?.wallet as
-          | { allocated_minutes?: number; used_minutes?: number; remaining_minutes?: number }
-          | undefined;
-        if (w && typeof w.remaining_minutes === "number" && typeof w.allocated_minutes === "number") {
-          const used = typeof w.used_minutes === "number" ? w.used_minutes : w.allocated_minutes - w.remaining_minutes;
-          walletNote = `${w.allocated_minutes} − ${used} = ${w.remaining_minutes} minutes remaining. Machine soft-stopped (not deleted).`;
-        }
+        if (error) console.error("Leave soft-stop did not confirm:", error);
+        notice = learnerLeaveNotice(error ? null : data);
       } catch (err) {
-        console.error("Failed to soft-stop lab on Leave:", err);
+        console.error("Leave soft-stop did not confirm:", err);
       }
     }
-    toast({
-      title: "Left the lab",
-      description: walletNote,
-    });
+    toast(notice);
     navigate("/labs");
   };
 

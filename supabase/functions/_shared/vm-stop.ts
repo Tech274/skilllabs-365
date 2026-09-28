@@ -1,17 +1,21 @@
 // P2a-0 — Sweep guard. The ONLY place that writes a stop status to
 // public.virtual_machines. Stop-only: no TerminateInstances / Azure DELETE.
 //
-//   protectedVmIds()  — env VM_PROTECTED_IDS (comma UUIDs). Never hardcoded.
+//   protectedVmIds()  — VM_PROTECTED_IDS, matched with the same rules as the
+//                       held list (prefix, cloud id, Azure name). Never hardcoded.
 //   isSweepExempt()   — protected | persistent_in_window (one helper, no copies).
 //   auditSweep()      — admin_audit_logs + provisioning_events, throttled.
-//   stopVmHonest()    — cloud stop → describe → write status ONLY when the
-//                       cloud confirms stopping/stopped/deallocating/deallocated.
+//   stopVmHonest()    — refuses a guarded VM before any cloud call. Otherwise
+//                       cloud stop → describe → write status ONLY when the
+//                       cloud is FINAL: AWS "stopped", Azure "deallocated".
+//                       Azure "stopped" is still allocated and stays pending.
 
 import { resolveAzureRuntime } from "./cloud-providers/azure-runtime.ts";
 import { resolveAwsRuntime, stopAwsInstance, describeAwsInstance } from "./cloud-providers/aws-runtime.ts";
 import { fetchInstanceViewStatuses } from "./azure-reconcile.ts";
 import { buildWalletSnapshot } from "./lab-wallet.ts";
 import { recordAudit } from "./admin-audit.ts";
+import { isVmGuarded, loadVmGuardLists } from "./lab-expiry.ts";
 
 // deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
 type Admin = any;
@@ -87,30 +91,35 @@ export async function providerOf(
 let emptyLoggedAt = 0;
 
 /**
- * Protected VM ids from env VM_PROTECTED_IDS (comma-separated UUIDs, trimmed).
+ * Protected + held guard. Matching is the shared union helper (UUID, 8+ hex
+ * prefix, cloud id, Azure name) against BOTH `VM_PROTECTED_IDS` and
+ * `CLEANUP_HELD_VM_IDS`, plus the built-in smoke prefix.
+ *
  * Pass `{ log: true }` once at the start of a run: logs VM_PROTECTED_IDS_EMPTY
- * (at most once per run) when the list is empty/unset.
+ * (at most once per run) when VM_PROTECTED_IDS is empty/unset. The held list
+ * and built-in smoke id still guard VMs in that case.
  */
 export function protectedVmIds(opts: { log?: boolean } = {}): Set<string> {
-  const raw = Deno.env.get("VM_PROTECTED_IDS") ?? "";
-  const ids = new Set(
-    raw.split(",").map((s) => s.trim().toLowerCase()).filter((s) => /^[0-9a-f-]{36}$/.test(s)),
-  );
-  if (opts.log && ids.size === 0) {
+  const lists = loadVmGuardLists();
+  if (opts.log && lists.protectedEntries.length === 0) {
     const now = Date.now();
     if (now - emptyLoggedAt > 1000) {
       console.error("VM_PROTECTED_IDS_EMPTY");
       emptyLoggedAt = now;
     }
   }
-  return ids;
+  return new Set(lists.protectedEntries);
+}
+
+export function vmIsGuarded(vm: { id?: string | null; azure_vm_id?: string | null }): boolean {
+  return isVmGuarded(vm);
 }
 
 export type SweepExempt = { exempt: boolean; reason?: "protected" | "persistent_in_window" };
 
 /** One exemption helper for every automatic sweep path. Call it FIRST. */
 export async function isSweepExempt(admin: Admin, vm: SweepVm, nowMs: number = Date.now()): Promise<SweepExempt> {
-  if (protectedVmIds().has(String(vm.id).toLowerCase())) return { exempt: true, reason: "protected" };
+  if (isVmGuarded(vm)) return { exempt: true, reason: "protected" };
   if (!vm.lab_template_id) return { exempt: false };
   const { data: tpl } = await admin
     .from("lab_templates")
@@ -146,7 +155,7 @@ export interface SweepAudit {
   actorType: "cron" | "watchdog" | "user" | "system";
   source: string;
   vm: SweepVm;
-  action: "vm.stop" | "vm.stop_skipped" | "vm.terminate_blocked";
+  action: "vm.stop" | "vm.stop_skipped" | "vm.delete_skipped" | "vm.terminate_blocked";
   result: "stopped" | "skipped" | "failed" | "blocked" | "pending";
   reason: string;
   priorStatus?: string | null;
@@ -218,14 +227,45 @@ export async function auditSweep(admin: Admin, a: SweepAudit): Promise<void> {
 // FINAL states only — a stop is confirmed (and the Hub status written) ONLY
 // when the cloud reports one of these. "stopping"/"deallocating" = accepted,
 // NOT confirmed: keep polling.
-const AWS_FINAL = new Set(["stopped"]);
-const AZURE_FINAL = new Set(["deallocated", "stopped"]);
-const AWS_PENDING = new Set(["stopping"]);
-const AZURE_PENDING = new Set(["deallocating", "stopping"]);
+export const AWS_FINAL = new Set(["stopped"]);
+// Azure "stopped" is PowerState/stopped: the guest is down but the VM is still
+// allocated and still billing. Only "deallocated" confirms a deallocate.
+export const AZURE_FINAL = new Set(["deallocated"]);
+export const AWS_PENDING = new Set(["stopping"]);
+export const AZURE_PENDING = new Set(["deallocating", "stopping", "stopped"]);
 
-const POLL_INTERVAL_MS = 3_000;
-const PER_VM_POLL_CAP_MS = 30_000;
-const INVOCATION_POLL_BUDGET_MS = 90_000;
+export const POLL_INTERVAL_MS = 3_000;
+export const PER_VM_POLL_CAP_MS = 30_000;
+export const INVOCATION_POLL_BUDGET_MS = 90_000;
+
+export function isFinalStopState(provider: string, state: string | null | undefined): boolean {
+  const finals = provider === "aws" ? AWS_FINAL : AZURE_FINAL;
+  return finals.has(String(state));
+}
+
+export function isPendingStopState(provider: string, state: string | null | undefined): boolean {
+  const pendings = provider === "aws" ? AWS_PENDING : AZURE_PENDING;
+  return pendings.has(String(state));
+}
+
+/**
+ * A stop is confirmed ONLY for a final cloud state. Transitional states
+ * (stopping / deallocating) are pending — never success. Anything else is a
+ * failure (also not success).
+ */
+export function interpretStopConfirm(
+  provider: string,
+  cloudState: string | null,
+  stopError?: string,
+): { ok: boolean; pending?: boolean; cloudState: string | null; error?: string } {
+  if (isFinalStopState(provider, cloudState)) {
+    return { ok: true, cloudState };
+  }
+  if (!stopError && isPendingStopState(provider, cloudState)) {
+    return { ok: false, pending: true, cloudState, error: `cloud state after stop: ${cloudState} (pending)` };
+  }
+  return { ok: false, cloudState, error: stopError ?? `cloud state after stop: ${cloudState}` };
+}
 
 /**
  * Shared polling budget for one function invocation. Create once per run and
@@ -260,6 +300,37 @@ export async function describeCloudState(admin: Admin, azureFor: AzureResolver, 
 }
 
 /**
+ * Poll until a FINAL state, the per-VM cap (30s), or the shared invocation
+ * budget runs out. Returns the last seen state. Injectable clock/sleep/describe
+ * so tests can prove a timeout stays pending and never looks like success.
+ */
+export async function pollCloudUntilFinal(args: {
+  provider: string;
+  budget: StopPollBudget;
+  describe: () => Promise<string | null>;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}): Promise<string | null> {
+  const now = args.now ?? Date.now;
+  const sleepFn = args.sleep ?? sleep;
+  const startedAt = now();
+  let state: string | null = null;
+  for (;;) {
+    try {
+      state = await args.describe();
+    } catch {
+      return state;
+    }
+    if (isFinalStopState(args.provider, state)) return state;
+    const elapsed = now() - startedAt;
+    const wait = Math.min(POLL_INTERVAL_MS, PER_VM_POLL_CAP_MS - elapsed, args.budget.remainingMs);
+    if (wait <= 0) return state;
+    args.budget.remainingMs -= wait;
+    await sleepFn(wait);
+  }
+}
+
+/**
  * Poll the cloud state every 3s until a FINAL state, the per-VM cap (30s), or
  * the shared invocation budget runs out. Returns the last seen state.
  */
@@ -270,22 +341,11 @@ async function pollCloudStateUntilFinal(
   provider: string,
   budget: StopPollBudget,
 ): Promise<string | null> {
-  const finals = provider === "aws" ? AWS_FINAL : AZURE_FINAL;
-  const startedAt = Date.now();
-  let state: string | null = null;
-  for (;;) {
-    try {
-      state = await describeCloudState(admin, azureFor, vm);
-    } catch {
-      return state; // describe error → caller treats as failed with last state
-    }
-    if (finals.has(String(state))) return state;
-    const elapsed = Date.now() - startedAt;
-    const wait = Math.min(POLL_INTERVAL_MS, PER_VM_POLL_CAP_MS - elapsed, budget.remainingMs);
-    if (wait <= 0) return state; // per-VM cap hit or invocation budget spent
-    budget.remainingMs -= wait;
-    await sleep(wait);
-  }
+  return pollCloudUntilFinal({
+    provider,
+    budget,
+    describe: () => describeCloudState(admin, azureFor, vm),
+  });
 }
 
 export async function stopVmHonest(
@@ -294,7 +354,11 @@ export async function stopVmHonest(
   vm: SweepVm,
   opts: { finalStatus: "deallocated" | "failed"; reason: string; endedBy: string },
   budget: StopPollBudget = newStopPollBudget(), // default: full poll budget per call
-): Promise<{ ok: boolean; pending?: boolean; cloudState: string | null; error?: string }> {
+): Promise<{ ok: boolean; pending?: boolean; cloudState: string | null; error?: string; code?: "VM_PROTECTED" }> {
+  // Inside the writer, not only at the call site, so no caller can bypass it.
+  if (isVmGuarded(vm)) {
+    return { ok: false, cloudState: null, error: "VM_PROTECTED", code: "VM_PROTECTED" };
+  }
   if (!vm.azure_vm_id) return { ok: false, cloudState: "no_instance", error: "VM has no cloud instance id" };
   const provider = await providerOf(admin, vm.provider_account_id, vm.azure_vm_id);
   let stopError: string | undefined;
@@ -325,17 +389,12 @@ export async function stopVmHonest(
 
   cloudState = await pollCloudStateUntilFinal(admin, azureFor, vm, provider, budget);
 
-  const finals = provider === "aws" ? AWS_FINAL : AZURE_FINAL;
-  const pendings = provider === "aws" ? AWS_PENDING : AZURE_PENDING;
-  const confirmed = finals.has(String(cloudState));
-
-  if (!confirmed) {
-    if (!stopError && pendings.has(String(cloudState))) {
-      // Accepted but not confirmed at the cap: NO status write. The next
-      // sweep re-stops idempotently and writes on final.
-      return { ok: false, pending: true, cloudState, error: `cloud state after stop: ${cloudState} (pending)` };
-    }
-    return { ok: false, cloudState, error: stopError ?? `cloud state after stop: ${cloudState}` };
+  const verdict = interpretStopConfirm(provider, cloudState, stopError);
+  if (!verdict.ok) {
+    // Pending (stopping/deallocating, or the poll budget ran out on a
+    // transitional state): NO status write. The next sweep re-stops
+    // idempotently and writes only on a final state.
+    return verdict;
   }
 
   const patch: Record<string, unknown> = {

@@ -134,7 +134,7 @@ export type GuacConnectResult = {
 
 /**
  * Confirm that Guacamole has a live remote tunnel before revealing its frame.
- * sessionId must be the DB session id from create-session (never a route param);
+ * sessionId is the DB session id from create-session (never a route param);
  * when it is not known yet, poll by vm_id only.
  */
 export async function checkGuacSessionReady(
@@ -157,9 +157,9 @@ const LEARNER_HOLD =
 
 export function learnerConnectHoldCopy(raw?: string | null): string {
   if (!raw) return LEARNER_HOLD;
-  // Wallet / window blocks are learner-safe product copy — never scrub them.
+  // Wallet / Start-gate messages are intentional learner copy — keep them.
   if (/no minute quota available|access period has ended|lab minutes used up|date window has ended|start is blocked|minutes are granted/i.test(raw)) {
-    return raw;
+    return raw.length > 280 ? raw.slice(0, 277) + "…" : raw;
   }
   // Never surface Guac / Azure / RDP / SSH / provider strings to learners
   if (

@@ -3,7 +3,7 @@
 // Auth: platform admin, service role, or x-cron-secret == CRON_SHARED_SECRET.
 import { corsHeadersFor, requireAdmin, jsonResponse, errorResponse } from "../_shared/auth.ts";
 import { serviceClient } from "../_shared/cloud-providers/accounts.ts";
-import { envDryRun, reconcileVms, VM_RECONCILE_COLS, type ReconcileVm } from "../_shared/vm-reconcile.ts";
+import { effectiveReconcileDryRun, reconcileVms, VM_RECONCILE_COLS, type ReconcileVm } from "../_shared/vm-reconcile.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX = 100;
@@ -23,7 +23,9 @@ Deno.serve(async (req) => {
 
   let body: Record<string, unknown> = {};
   try { body = await req.json(); } catch { /* empty body */ }
-  const dryRun = body.dry_run === true || envDryRun();
+  // Default dry-run. Body dry_run:true forces a report. Body dry_run:false does
+  // not enable writes; that requires VM_RECONCILE_MODE=apply or VM_RECONCILE_DRY_RUN=false.
+  const dryRun = effectiveReconcileDryRun({ bodyDryRun: body.dry_run === true });
 
   const vmIds = body.vm_ids;
   if (vmIds !== undefined && (!Array.isArray(vmIds) || vmIds.some((v) => typeof v !== "string" || !UUID.test(v)))) {
