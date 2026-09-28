@@ -1,3 +1,6 @@
+import { coalesceRuns, debounceWithMaxWait, dedupeBy, fetchAllForIds, fetchAllPages, type PageResult } from "@/lib/paged-query";
+import { parseStopRetry, stopRetryBadge } from "@/lib/stop-retry";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Input } from "@/components/ui/input";
@@ -16,18 +19,15 @@ import {
   Info,
   Monitor,
   Play,
+  AlertTriangle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VMStatus } from "@/lib/types";
 import { motion, AnimatePresence } from "framer-motion";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
-import { readFunctionError, readFunctionErrorPayload } from "@/lib/function-error";
-
-/** P2a-0: stop-only platform — row Delete and Bulk Delete are hidden. */
-const DELETE_ENABLED = false;
-import { remintAndWaitRunning, WalletBlockedError, REMINT_FAIL_CODE, REMINT_CALM_COPY } from "@/lib/lab-remint";
-import { fetchVmWalletBlock } from "@/lib/lab-wallet";
+import { adminStartVm, AlreadyStartingError, WalletBlockedError, REMINT_CALM_COPY, REMINT_FAIL_CODE } from "@/lib/lab-remint";
+import { fetchVmWalletBlock, shouldRunClientWalletPrecheck } from "@/lib/lab-wallet";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -72,6 +72,8 @@ interface VMRow {
   labUsername?: string | null;
   instanceName?: string | null;
   labName?: string | null;
+  /** Cleanup stop-retry marker lives here (see src/lib/stop-retry.ts). */
+  ended_reason?: string | null;
   /** Template duration / window snapshot for wallet + expiry display. */
   templateDuration?: number | null;
   templateIsPersistent?: boolean | null;
@@ -153,6 +155,15 @@ function statusLabel(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/** Realtime INSERT bursts (e.g. load tests) collapse into one fleet reload. */
+const INSERT_RELOAD_DEBOUNCE_MS = 2000;
+/** ...but a steady stream of INSERTs still reloads at least this often (Riley #59). */
+const INSERT_RELOAD_MAX_WAIT_MS = 10_000;
+
+function formatClock(d: Date): string {
+  return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
 export default function VirtualMachines() {
   const navigate = useNavigate();
   const { isSuperAdmin } = useAuth();
@@ -168,6 +179,12 @@ export default function VirtualMachines() {
   const [bulkDeleteConfirmText, setBulkDeleteConfirmText] = useState("");
   const [deleteConfirmVmId, setDeleteConfirmVmId] = useState<string | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  /** Last successful fleet load; shown in the stale banner. */
+  const [lastLoadedAt, setLastLoadedAt] = useState<Date | null>(null);
+  /** Set when the latest refresh failed and the list on screen is older. */
+  const [staleError, setStaleError] = useState<string | null>(null);
+  /** Wallet usage failed on the latest load → Available Mins shown as unknown. */
+  const [usageUnavailable, setUsageUnavailable] = useState(false);
 
   // Honor Overview KPI deep-links: /vms?status=running|idle|active|...
   useEffect(() => {
@@ -189,28 +206,47 @@ export default function VirtualMachines() {
     [vms],
   );
 
-  const fetchVMs = useCallback(async () => {
+  const loadVMsOnce = useCallback(async () => {
     setLoading(true);
     // No virtual_machines → profiles FK in schema (types.ts Relationships).
     // Join profiles separately like Sessions actor / User Admin / SessionAuditLog.
-    const { data: vmData, error } = await supabase
-      .from("virtual_machines")
-      .select(
-        "*, lab_templates(name, duration, is_persistent, start_date, end_date)",
-      )
-      .order("created_at", { ascending: false });
+    // SCRUM-107: page past the 1000-row PostgREST cap (stable order: created_at, id).
+    const { data: vmData, error, truncated: vmTruncated } = await fetchAllPages<Record<string, unknown>>(
+      (from, to) =>
+        supabase
+          .from("virtual_machines")
+          .select(
+            "*, lab_templates(name, duration, is_persistent, start_date, end_date)",
+          )
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
+          .range(from, to) as unknown as PromiseLike<PageResult<Record<string, unknown>>>,
+    );
+    if (vmTruncated) {
+      console.warn(`virtual_machines: showing first ${vmData.length} rows (hard cap reached)`);
+    }
 
     let rows: VMRow[] = [];
 
     if (error) {
+      // Review follow-up: keep the last good list (a failed page used to blank
+      // the whole fleet with a console-only error).
       console.error("Failed to load virtual_machines:", error.message);
-      setVms([]);
+      // Inline banner (stays until the next good load) + a toast for attention.
+      setStaleError(error.message);
+      toast({
+        title: "Could not refresh the VM list",
+        description: `${error.message} — showing the last loaded list.`,
+        variant: "destructive",
+      });
       setLoading(false);
       return;
     }
 
     if (vmData) {
-      rows = vmData.map((vm: Record<string, unknown>) => {
+      // Offset paging is not snapshot-consistent: an insert between pages can
+      // repeat a row. Dedupe by id (duplicate keys, double counts, bulk ids).
+      rows = dedupeBy(vmData, (vm) => vm.id).map((vm: Record<string, unknown>) => {
         const labs = vm.lab_templates as TemplateJoin | null;
         const azureVmId = (vm.azure_vm_id as string | null) ?? null;
         return {
@@ -245,30 +281,43 @@ export default function VirtualMachines() {
         ended_at: string | null;
       };
 
-      const profilesQuery =
-        userIds.length > 0
-          ? supabase.from("profiles").select("user_id, display_name, email").in("user_id", userIds)
-          : Promise.resolve({ data: [] as ProfileRow[] });
+      type GuacRow = { vm_id: string | null; guac_username: string | null; started_at: string | null };
 
-      const guacQuery = supabase
-        .from("sessions")
-        .select("vm_id, guac_username, started_at")
-        .in("vm_id", vmIds)
-        .not("guac_username", "is", null)
-        .order("started_at", { ascending: false });
+      // SCRUM-107: chunk id lists (URL size) and page each chunk (1000-row cap),
+      // so owner names, lab usernames and wallet minutes cover the whole fleet.
+      const profilesQuery = fetchAllForIds<ProfileRow, string>(userIds, (ids, from, to) =>
+        supabase
+          .from("profiles")
+          .select("user_id, display_name, email")
+          .in("user_id", ids)
+          .order("user_id", { ascending: true })
+          .range(from, to) as unknown as PromiseLike<PageResult<ProfileRow>>,
+      );
 
-      const usageQuery =
-        userIds.length > 0
-          ? supabase
-              .from("sessions")
-              .select("user_id, lab_template_id, started_at, ended_at")
-              .in("user_id", userIds)
-          : null;
+      const guacQuery = fetchAllForIds<GuacRow, string>(vmIds, (ids, from, to) =>
+        supabase
+          .from("sessions")
+          .select("vm_id, guac_username, started_at")
+          .in("vm_id", ids)
+          .not("guac_username", "is", null)
+          .order("started_at", { ascending: false })
+          .order("id", { ascending: true })
+          .range(from, to) as unknown as PromiseLike<PageResult<GuacRow>>,
+      );
+
+      const usageQuery = fetchAllForIds<UsageRow, string>(userIds, (ids, from, to) =>
+        supabase
+          .from("sessions")
+          .select("user_id, lab_template_id, started_at, ended_at")
+          .in("user_id", ids)
+          .order("id", { ascending: true })
+          .range(from, to) as unknown as PromiseLike<PageResult<UsageRow>>,
+      );
 
       const [profilesResult, { data: sessionRows }, usageResult] = await Promise.all([
         profilesQuery,
         guacQuery,
-        usageQuery ?? Promise.resolve({ data: [] as UsageRow[] }),
+        usageQuery,
       ]);
 
       const profileMap = new Map(
@@ -286,6 +335,18 @@ export default function VirtualMachines() {
         };
       });
 
+      // A failed usage chunk would under-count used minutes and OVERSTATE
+      // Available Mins — show unknown instead of a wrong number.
+      const usageFailed = Boolean(usageResult.error);
+      setUsageUnavailable(usageFailed);
+      if (usageFailed) {
+        console.error("Failed to load wallet sessions:", usageResult.error?.message);
+        toast({
+          title: "Available minutes unavailable",
+          description: "Session usage could not be loaded; minutes are shown as unknown.",
+          variant: "destructive",
+        });
+      }
       const usageRows: UsageRow[] = (usageResult.data ?? []) as UsageRow[];
 
       if (sessionRows && sessionRows.length > 0) {
@@ -317,7 +378,7 @@ export default function VirtualMachines() {
       }
 
       rows = rows.map((r) => {
-        if (!r.user_id || !r.lab_template_id) {
+        if (usageFailed || !r.user_id || !r.lab_template_id) {
           return { ...r, availableMinutes: null, wallet: null };
         }
         const duration = r.templateDuration;
@@ -347,28 +408,34 @@ export default function VirtualMachines() {
     }
 
     setVms(rows);
+    setStaleError(null);
+    setLastLoadedAt(new Date());
     setLoading(false);
   }, []);
 
-  /** P2a-0: call stop-vm and report the honest backend outcome (no optimistic status). */
-  const invokeStop = async (vmId: string): Promise<{ result: "stopped" | "failed" | "protected"; message: string }> => {
-    const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
-      body: { action: "stop-vm", vm_id: vmId },
-    });
-    if (!error && !data?.error) return { result: "stopped", message: "" };
-    const payload = error ? await readFunctionErrorPayload(error) : (data as { code?: string; error?: string; detail?: string });
-    if (payload?.code === "VM_PROTECTED") return { result: "protected", message: "Protected VM — stop blocked" };
-    const code = payload?.code ?? "VM_STOP_FAILED";
-    return { result: "failed", message: `${code}: ${payload?.detail ?? payload?.error ?? (error instanceof Error ? error.message : "unknown")}` };
-  };
+  // Review follow-up (SCRUM-107): full-fleet loads are now many requests, so
+  // serialise them. A request while one is in flight queues ONE follow-up run
+  // (latest state wins, no out-of-order setVms), and realtime INSERT bursts are
+  // debounced instead of each triggering a full reload.
+  const fetchVMs = useMemo(() => coalesceRuns(loadVMsOnce), [loadVMsOnce]);
+  // 2 s trailing debounce with a 10 s max wait: bursts collapse into one
+  // reload, and a steady INSERT stream still shows new rows every 10 s.
+  const insertReload = useMemo(
+    () => debounceWithMaxWait(() => void fetchVMs(), INSERT_RELOAD_DEBOUNCE_MS, INSERT_RELOAD_MAX_WAIT_MS),
+    [fetchVMs],
+  );
+  const scheduleReload = insertReload.schedule;
 
   const handleStopVM = async (vmId: string) => {
     setActionLoading(vmId);
     try {
-      const r = await invokeStop(vmId);
-      if (r.result === "stopped") toast({ title: "VM stopped" });
-      else if (r.result === "protected") toast({ title: "Protected VM — stop blocked", variant: "destructive" });
-      else toast({ title: "Failed to stop VM", description: r.message, variant: "destructive" });
+      const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
+        body: { action: "stop-vm", vm_id: vmId },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      toast({ title: "VM Stopped", description: `Machine ${vmId.slice(0, 8)}… is being deallocated.` });
+      setVms((prev) => prev.map((vm) => (vm.id === vmId ? { ...vm, status: "deallocated" } : vm)));
     } catch (err: unknown) {
       toast({
         title: "Failed to stop VM",
@@ -377,42 +444,53 @@ export default function VirtualMachines() {
       });
     } finally {
       setActionLoading(null);
-      void fetchVMs();
     }
   };
 
-  /**
-   * 15i Admin Start: persistent Stopped/Deallocated only. Uses the SAME remint
-   * path as learner Connect (provision-lab → startCloudVm on the EXISTING vm).
-   * Never creates or deletes a VM. Wallet (owner's minutes + date window) enforced.
-   */
+  /** Admin Start: resume the SAME Stopped/Deallocated allocation (never provision new). */
   const handleStartVM = async (vm: VMRow) => {
-    if (!vm.templateIsPersistent || !vm.lab_template_id) return;
     setActionLoading(vm.id);
     try {
-      const block = await fetchVmWalletBlock(vm.id);
-      if (block) throw new WalletBlockedError(block.code, block.message);
-      // 15i.2: provision-lab receives { lab_template_id, vm_id: vm.id }; "Starting"
-      // is shown only after the backend confirms the SAME vm_id.
-      await remintAndWaitRunning({
-        vmId: vm.id,
-        labTemplateId: vm.lab_template_id,
-        isPersistent: true,
-        onPhase: (phase) => {
-          if (phase !== "waiting-running") return;
-          toast({
-            title: "VM Starting",
-            description: `Machine ${vm.instanceName || vm.id.slice(0, 8)}… is powering on (same allocation).`,
-          });
-          setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "starting" } : row)));
-        },
+      if (vm.templateIsPersistent && vm.lab_template_id) {
+        // Admin Start is an override: shouldRunClientWalletPrecheck(true) is false,
+        // so the owner's wallet does not block this path.
+        if (shouldRunClientWalletPrecheck(true)) {
+          const block = await fetchVmWalletBlock(vm.id);
+          if (block) throw new WalletBlockedError(block.code, block.message);
+        }
+        await adminStartVm({
+          vmId: vm.id,
+          labTemplateId: vm.lab_template_id,
+          isPersistent: true,
+          onPhase: (phase) => {
+            if (phase !== "waiting-running") return;
+            toast({
+              title: "VM Starting",
+              description: `Machine ${vm.instanceName || vm.id.slice(0, 8)}… is powering on (same allocation).`,
+            });
+            setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "starting" } : row)));
+          },
+        });
+        setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "running" } : row)));
+        toast({ title: "VM Running", description: "Same machine is back on. Connect is available." });
+        return;
+      }
+      try {
+        await adminStartVm({ vmId: vm.id });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "";
+        if (/GHOST_INSTANCE|ghost|not-found|InvalidInstanceID/i.test(msg)) {
+          setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "failed" } : row)));
+        }
+        throw err;
+      }
+      toast({
+        title: "VM Starting",
+        description: `Machine ${vm.instanceName || vm.id.slice(0, 8)}… is powering on (same allocation).`,
       });
-      setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "running" } : row)));
-      toast({ title: "VM Running", description: "Same machine is back on. Connect is available." });
+      setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "starting" } : row)));
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
       if (err instanceof WalletBlockedError) {
-        setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: vm.status } : row)));
         toast({
           title: err.code === "LAB_WINDOW_ENDED" ? "Lab access period ended" : "No minutes left",
           description: err.message,
@@ -420,14 +498,15 @@ export default function VirtualMachines() {
         });
         return;
       }
-      if (/GHOST_INSTANCE|ghost|not-found|InvalidInstanceID/i.test(msg)) {
-        setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: "failed" } : row)));
-      } else {
-        setVms((prev) => prev.map((row) => (row.id === vm.id ? { ...row, status: vm.status } : row)));
+      if (err instanceof AlreadyStartingError) {
+        toast({ title: "Already starting", description: err.message });
+        return;
       }
+      const msg = err instanceof Error ? err.message : "Unknown error";
+      // P0b: always show detail/code/aws_state from unwrapped edge body.
       toast({
-        title: "Could not start VM",
-        description: msg.startsWith(REMINT_FAIL_CODE) || msg === REMINT_FAIL_CODE ? `${REMINT_CALM_COPY} (${msg})` : msg,
+        title: "Failed to start VM",
+        description: msg.startsWith(REMINT_FAIL_CODE) ? `${REMINT_CALM_COPY} (${msg})` : msg,
         variant: "destructive",
       });
     } finally {
@@ -465,26 +544,19 @@ export default function VirtualMachines() {
     setBulkLoading(true);
     const ids = Array.from(selectedIds);
     let stopped = 0;
-    let failed = 0;
-    let protectedCount = 0;
     for (const vmId of ids) {
       try {
-        const r = await invokeStop(vmId);
-        if (r.result === "stopped") stopped++;
-        else if (r.result === "protected") protectedCount++;
-        else failed++;
+        const { data, error } = await supabase.functions.invoke("cleanup-idle-labs", {
+          body: { action: "stop-vm", vm_id: vmId },
+        });
+        if (!error && !data?.error) stopped++;
       } catch {
-        failed++;
+        /* continue */
       }
     }
-    toast({
-      title: "Bulk Stop Complete",
-      description: `${stopped} stopped · ${failed} failed · ${protectedCount} protected`,
-      variant: failed > 0 ? "destructive" : undefined,
-    });
+    toast({ title: "Bulk Stop Complete", description: `${stopped} of ${ids.length} VMs deallocated.` });
     setSelectedIds(new Set());
     setBulkLoading(false);
-    void fetchVMs();
   };
 
   const handleBulkDelete = async () => {
@@ -552,7 +624,7 @@ export default function VirtualMachines() {
               ),
             );
           } else if (payload.eventType === "INSERT") {
-            fetchVMs();
+            scheduleReload();
           } else if (payload.eventType === "DELETE") {
             setVms((prev) => prev.filter((vm) => vm.id !== (payload.old as VMRow).id));
           }
@@ -562,8 +634,9 @@ export default function VirtualMachines() {
 
     return () => {
       supabase.removeChannel(channel);
+      insertReload.cancel();
     };
-  }, [fetchVMs]);
+  }, [fetchVMs, scheduleReload, insertReload]);
 
   // Admin Allocation does not use learner use-provisioning — poll check-vm-status
   // for rows still in provisioning/starting so cloud Running flips Hub to running.
@@ -612,6 +685,11 @@ export default function VirtualMachines() {
     }, POLL_MS);
     return () => window.clearInterval(timer);
   }, [provisioningIdsKey]);
+
+  const needsAdminCount = useMemo(
+    () => vms.filter((vm) => parseStopRetry(vm.ended_reason)?.kind === "needs_admin").length,
+    [vms],
+  );
 
   const filtered = vms.filter((vm) => {
     const q = search.toLowerCase();
@@ -667,6 +745,40 @@ export default function VirtualMachines() {
           </Button>
         </div>
 
+        {staleError && (
+          <Alert variant="destructive" data-testid="vms-stale-banner">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertTitle>Showing an older list — the latest refresh failed</AlertTitle>
+            <AlertDescription className="flex flex-wrap items-center gap-2">
+              <span>
+                {lastLoadedAt ? `Data as of ${formatClock(lastLoadedAt)} IST.` : "No list has loaded yet."} {staleError}
+              </span>
+              <Button variant="outline" size="sm" className="h-7" onClick={fetchVMs}>
+                Retry
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
+        {!staleError && usageUnavailable && (
+          <Alert data-testid="vms-usage-banner">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertTitle>Available minutes unavailable</AlertTitle>
+            <AlertDescription>Session usage could not be loaded, so Available Mins shows “—” instead of a wrong number.</AlertDescription>
+          </Alert>
+        )}
+        {needsAdminCount > 0 && (
+          <Alert variant="destructive" data-testid="vms-needs-admin-banner">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertTitle>
+              {needsAdminCount} machine{needsAdminCount === 1 ? "" : "s"} need{needsAdminCount === 1 ? "s" : ""} attention — automatic stop failed
+            </AlertTitle>
+            <AlertDescription>
+              Cleanup gave up after repeated cloud stop failures and stopped retrying. Check the instance in the cloud
+              console, then Stop or Delete it here (either clears the flag).
+            </AlertDescription>
+          </Alert>
+        )}
+
         <div className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-2.5 text-xs text-muted-foreground">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
           <div className="space-y-0.5">
@@ -682,11 +794,10 @@ export default function VirtualMachines() {
               PR #24). No edge change required.
             </p>
             <p>
-              Actions: <span className="font-medium text-foreground">Start / Stop / Connect</span> (delete is disabled — stop-only).
-              Start (persistent labs only) remints the same Stopped/Deallocated VM via{" "}
-              <code className="text-[10px]">provision-lab</code> — only while the date window is open and
-              minutes remain. Soft Stop only on Running/Idle (deallocate, never purge). Connect barge on
-              Running/Idle. Reset / Heartbeat are not supported.
+              Actions: <span className="font-medium text-foreground">Start / Stop / Connect / Delete</span>{" "}
+              via <code className="text-[10px]">cleanup-idle-labs</code>. Start resumes the same
+              Stopped/Deallocated allocation. Soft Stop only on Running/Idle (deallocate, never purge).
+              Connect barge on Running/Idle.
             </p>
           </div>
         </div>
@@ -740,7 +851,7 @@ export default function VirtualMachines() {
                 {bulkLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <StopCircle className="h-3.5 w-3.5" />}
                 Stop All
               </Button>
-              {DELETE_ENABLED && <AlertDialog
+              <AlertDialog
                 open={showBulkDeleteConfirm}
                 onOpenChange={(open) => {
                   setShowBulkDeleteConfirm(open);
@@ -786,7 +897,7 @@ export default function VirtualMachines() {
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
-              </AlertDialog>}
+              </AlertDialog>
               <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setSelectedIds(new Set())}>
                 <X className="h-3.5 w-3.5" />
               </Button>
@@ -886,6 +997,23 @@ export default function VirtualMachines() {
                       </td>
                       <td className="px-5 py-3">
                         <StatusBadge status={vm.status as VMStatus} />
+                        {(() => {
+                          const badge = stopRetryBadge(vm.ended_reason);
+                          if (!badge) return null;
+                          return (
+                            <div
+                              title={badge.title}
+                              className={cn(
+                                "mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium",
+                                badge.tone === "destructive"
+                                  ? "bg-destructive/10 text-destructive"
+                                  : "bg-warning/10 text-warning",
+                              )}
+                            >
+                              <AlertTriangle className="h-3 w-3" /> {badge.label}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-5 py-3 whitespace-nowrap">
                         {vm.availableMinutes == null ? (
@@ -941,13 +1069,13 @@ export default function VirtualMachines() {
                       </td>
                       <td className="px-5 py-3">
                         <div className="flex gap-1">
-                          {isResumableStatus(vm.status) && vm.templateIsPersistent === true && (
+                          {isResumableStatus(vm.status) && (
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <button
                                   className="p-1.5 rounded hover:bg-success/10 text-success transition-colors disabled:opacity-40"
                                   title="Start (resume same VM)"
-                                  disabled={actionLoading === vm.id || !vm.azure_vm_id || !vm.lab_template_id}
+                                  disabled={actionLoading === vm.id || !vm.azure_vm_id}
                                   onClick={() => handleStartVM(vm)}
                                 >
                                   {actionLoading === vm.id ? (
@@ -1004,7 +1132,7 @@ export default function VirtualMachines() {
                             </TooltipTrigger>
                             <TooltipContent>Soft Stop — deallocate only (Running/Idle)</TooltipContent>
                           </Tooltip>
-                          {DELETE_ENABLED && <AlertDialog
+                          <AlertDialog
                             open={deleteConfirmVmId === vm.id}
                             onOpenChange={(open) => {
                               if (open) {
@@ -1057,7 +1185,7 @@ export default function VirtualMachines() {
                                 </AlertDialogAction>
                               </AlertDialogFooter>
                             </AlertDialogContent>
-                          </AlertDialog>}
+                          </AlertDialog>
                         </div>
                       </td>
                     </tr>

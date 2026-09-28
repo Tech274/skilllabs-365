@@ -10,7 +10,8 @@
 import { ec2Action, describeAwsInstance, parseAwsPublicIpFromXml, resolveAwsRuntime, type AwsInstanceState } from "./cloud-providers/aws-runtime.ts";
 import { resolveRemintProvider } from "./cloud-providers/vm-resume.ts";
 import { reconcileProvisioningAgainstAzure, applyPromoteToRunning } from "./azure-reconcile.ts";
-import { makeAzureResolver, protectedVmIds, type AzureResolver } from "./vm-stop.ts";
+import { makeAzureResolver, type AzureResolver } from "./vm-stop.ts";
+import { isVmGuarded } from "./lab-expiry.ts";
 import { recordAudit } from "./admin-audit.ts";
 
 // deno-lint-ignore no-explicit-any -- untyped service client in the edge runtime
@@ -50,15 +51,67 @@ export interface ReconcileResult {
   would_be?: HubSnap;
 }
 
-export interface ReconcileOpts { source: string; dryRun?: boolean; azureFor?: AzureResolver }
+export interface ReconcileOpts {
+  source: string;
+  dryRun?: boolean;
+  azureFor?: AzureResolver;
+  /**
+   * Test seam. When set, live AWS Describe is not called. Production callers
+   * omit this.
+   */
+  awsDescribe?: (
+    accountId: string | null,
+    region: string | null,
+    ids: string[],
+  ) => Promise<Map<string, { state: AwsInstanceState | "unavailable"; privateIp: string | null; publicIp: string | null; error?: string }>>;
+}
 
 const START_HOLD_MS = 3 * 60_000;
 const STOP_PENDING_FRESH_MS = 15 * 60_000;
 const HUB_LIVE = new Set(["running", "idle", "starting", "provisioning"]);
 const PROMOTABLE = new Set(["provisioning", "starting"]);
 
+/**
+ * Writes (including provisioning/starting → running promotions) happen only
+ * when an operator opts in. Default, unset, and `VM_RECONCILE_DRY_RUN=true`
+ * are dry-run. Opt in with `VM_RECONCILE_MODE=apply` or
+ * `VM_RECONCILE_DRY_RUN=false`. An explicit `VM_RECONCILE_MODE=dry-run` wins
+ * over `VM_RECONCILE_DRY_RUN=false`.
+ */
+export function reconcileWritesEnabled(env?: { mode?: string | null; dryRun?: string | null }): boolean {
+  const mode = String(env?.mode ?? Deno.env.get("VM_RECONCILE_MODE") ?? "").trim().toLowerCase();
+  if (mode === "dry-run") return false;
+  if (mode === "apply") return true;
+  const dry = String(env?.dryRun ?? Deno.env.get("VM_RECONCILE_DRY_RUN") ?? "").trim().toLowerCase();
+  return dry === "false";
+}
+
+/** Body `dry_run: true` or caller `dryRun: true` forces a report. Otherwise follow the env opt-in. */
+export function effectiveReconcileDryRun(opts: { dryRun?: boolean; bodyDryRun?: boolean } = {}): boolean {
+  if (opts.dryRun === true || opts.bodyDryRun === true) return true;
+  return !reconcileWritesEnabled();
+}
+
 export function envDryRun(): boolean {
-  return (Deno.env.get("VM_RECONCILE_DRY_RUN") ?? "").trim().toLowerCase() === "true";
+  return !reconcileWritesEnabled();
+}
+
+/**
+ * Dry-run reports drift and performs NO writes, promotions included.
+ * `promote` is accepted so callers cannot special-case it back on.
+ */
+export function reconcilePersistence(args: {
+  dryRun: boolean;
+  drift: boolean;
+  protected: boolean;
+  code?: string;
+  promote?: boolean;
+}): "unchanged" | "protected" | "failed_row" | "dry_run" | "write" {
+  if (!args.drift) return "unchanged";
+  if (args.protected) return "protected";
+  if (args.code === "VM_FAILED_ROW_RUNNING") return "failed_row";
+  if (args.dryRun) return "dry_run";
+  return "write";
 }
 
 function sleep(ms: number) { return new Promise((r) => setTimeout(r, ms)); }
@@ -188,8 +241,8 @@ function inStartHold(vm: ReconcileVm, nowMs: number): boolean {
   return Number.isFinite(u) && nowMs - u < START_HOLD_MS;
 }
 
-/** Hub → stopped-ish transition for a cloud-confirmed stop. */
-function planStop(vm: ReconcileVm, cloud: string, target: "stopped" | "deallocated", nowMs: number, final: boolean): Plan {
+/** Hub → stopped-ish transition for a cloud-confirmed stop. `final` is false for Azure stopped. */
+export function planStop(vm: ReconcileVm, cloud: string, target: "stopped" | "deallocated", nowMs: number, final: boolean): Plan {
   if (vm.status === "starting" && inStartHold(vm, nowMs)) return { cloud_state: cloud, code: "START_IN_FLIGHT_HOLD" };
   if (!HUB_LIVE.has(vm.status)) return { cloud_state: cloud }; // already deallocated|stopped|failed → no status change
   const hubStop = stopPendingFresh(vm, nowMs);
@@ -233,7 +286,7 @@ function planAws(vm: ReconcileVm, d: AwsDesc, nowMs: number): Plan {
 }
 
 // deno-lint-ignore no-explicit-any
-function planAzure(vm: ReconcileVm, outcome: any, nowMs: number): Plan {
+export function planAzure(vm: ReconcileVm, outcome: any, nowMs: number): Plan {
   if (outcome.kind === "azure_unavailable") return { cloud_state: "unavailable", code: "VM_RECONCILE_CLOUD_UNAVAILABLE" };
   if (outcome.kind === "still_provisioning") return { cloud_state: "transitional" };
   if (outcome.kind === "promoted") {
@@ -247,7 +300,10 @@ function planAzure(vm: ReconcileVm, outcome: any, nowMs: number): Plan {
   }
   if (outcome.kind === "mapped") {
     const st = String(outcome.status);
-    if (st === "deallocated" || st === "stopped") return planStop(vm, st, st as "stopped" | "deallocated", nowMs, true);
+    // Same mapping as stop-confirm: only deallocated is final. stopped is still
+    // allocated, so a fresh Hub stop stays pending and is not written deallocated.
+    if (st === "deallocated") return planStop(vm, st, "deallocated", nowMs, true);
+    if (st === "stopped") return planStop(vm, st, "stopped", nowMs, false);
     if (st === "failed") {
       if (vm.status === "failed") return { cloud_state: st };
       return { cloud_state: st, status: "failed", endedReason: "external_terminate", externalKind: HUB_LIVE.has(vm.status) ? "vm.external_terminate" : undefined };
@@ -259,9 +315,10 @@ function planAzure(vm: ReconcileVm, outcome: any, nowMs: number): Plan {
 // ----------------------------------------------------------------- main
 
 export async function reconcileVms(admin: Admin, vms: ReconcileVm[], opts: ReconcileOpts): Promise<ReconcileResult[]> {
-  const dryRun = opts.dryRun === true || envDryRun();
+  // Caller `dryRun: true` forces a report. `dryRun: false` does NOT opt in by
+  // itself — writes still require VM_RECONCILE_MODE=apply or VM_RECONCILE_DRY_RUN=false.
+  const dryRun = effectiveReconcileDryRun({ dryRun: opts.dryRun === true ? true : undefined });
   const azureFor = opts.azureFor ?? makeAzureResolver(admin);
-  const protectedIds = protectedVmIds();
   const nowMs = Date.now();
   const rows = vms.filter((v) => v && v.id && v.azure_vm_id);
 
@@ -300,7 +357,10 @@ export async function reconcileVms(admin: Admin, vms: ReconcileVm[], opts: Recon
   }
   const awsDesc = new Map<string, AwsDesc>();
   for (const g of awsGroups.values()) {
-    const res = await describeAwsBatch(admin, g.acct, g.region, [...new Set(g.ids)]);
+    const ids = [...new Set(g.ids)];
+    const res = opts.awsDescribe
+      ? await opts.awsDescribe(g.acct, g.region, ids)
+      : await describeAwsBatch(admin, g.acct, g.region, ids);
     for (const [k, v] of res) awsDesc.set(`${g.acct ?? ""}|${g.region ?? ""}|${k}`, v);
   }
 
@@ -340,17 +400,24 @@ export async function reconcileVms(admin: Admin, vms: ReconcileVm[], opts: Recon
       results.push({ ...base, after: before, changed: false, ...(plan.code ? { code: plan.code } : {}) });
       continue;
     }
-    if (protectedIds.has(String(vm.id).toLowerCase())) {
+    const isPromotion = plan.promote === true && PROMOTABLE.has(vm.status);
+    const persistence = reconcilePersistence({
+      dryRun,
+      drift,
+      protected: isVmGuarded(vm),
+      code: plan.code,
+      promote: isPromotion,
+    });
+    if (persistence === "protected") {
       results.push({ ...base, after: before, changed: false, code: "VM_PROTECTED_READONLY", would_be: after });
       continue;
     }
-    if (plan.code === "VM_FAILED_ROW_RUNNING") {
+    if (persistence === "failed_row") {
       results.push({ ...base, after: before, changed: false, code: plan.code, would_be: after });
       continue;
     }
-    // H2: dry-run never freezes promotion (provisioning|starting → running).
-    const isPromotion = plan.promote === true && PROMOTABLE.has(vm.status);
-    if (dryRun && !isPromotion) {
+    // Dry-run: NO writes at all, including promotions.
+    if (persistence === "dry_run") {
       results.push({ ...base, after: before, changed: false, code: plan.code ?? "VM_RECONCILE_DRY_RUN", would_be: after });
       continue;
     }

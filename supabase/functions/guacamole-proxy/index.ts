@@ -1,7 +1,7 @@
 import { corsHeadersFor } from "../_shared/auth.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { correlationHeaders, correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
-import { claimIdempotency, completeIdempotency, idempotencyKeyFrom, releaseIdempotency } from "../_shared/idempotency.ts";
+import { claimIdempotency, completeIdempotency, idempotencyKeyFrom, releaseCompletedIdempotency, releaseIdempotency } from "../_shared/idempotency.ts";
 import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
 import {
   describeAwsInstance,
@@ -17,6 +17,12 @@ import {
   type GuacLabAddress,
 } from "../_shared/guac-hosts.ts";
 import { applyRdpGuacSecurityDefaults } from "../_shared/guac-rdp-params.ts";
+import {
+  canReplayCreateSession,
+  liveSessionReuseVerdict,
+  type ConnectionParamsLookup,
+} from "../_shared/guac-session-reuse.ts";
+import { pickHealthSession } from "../_shared/guac-health-session.ts";
 
 const SOURCE = "guacamole-proxy";
 
@@ -224,6 +230,29 @@ async function deleteGuacConnection(guacBaseUrl: string, token: string, dataSour
   if (!res.ok && res.status !== 404) console.error(`Failed to delete connection ${connectionId}: ${await res.text()}`);
 }
 
+/** Read a Guacamole connection's parameters (hostname/port) for remint reuse checks. */
+async function fetchGuacConnectionParams(
+  guacBaseUrl: string, token: string, dataSource: string, connectionId: string,
+): Promise<ConnectionParamsLookup> {
+  try {
+    const res = await fetch(
+      `${guacBaseUrl}/api/session/data/${dataSource}/connections/${encodeURIComponent(connectionId)}/parameters?token=${token}`,
+    );
+    if (res.status === 404) {
+      await res.text().catch(() => "");
+      return { kind: "missing" };
+    }
+    if (!res.ok) {
+      await res.text().catch(() => "");
+      return { kind: "unknown" };
+    }
+    const params = await res.json();
+    return params && typeof params === "object" ? { kind: "ok", params } : { kind: "unknown" };
+  } catch {
+    return { kind: "unknown" };
+  }
+}
+
 async function createScopedGuacUser(
   guacBaseUrl: string, adminToken: string, dataSource: string,
   username: string, password: string, connectionId: string
@@ -355,8 +384,9 @@ Deno.serve(async (req) => {
      * session's connection (activeConnections). Edge TCP to :3389 is never used
      * here: the gateway security group makes that probe false-fail.
      *
-     * Body: { action, session_id? , vm_id? } — session_id preferred; vm_id falls
-     * back to this user's most recent active session for that lab.
+     * Body: { action, session_id? , vm_id? } — session_id is the target session.
+     * vm_id falls back only to this user's latest ACTIVE session. Admins do not
+     * receive another user's latest. Health NEVER deletes.
      */
     if (action === "connection-health") {
       const { session_id, vm_id: healthVmId } = body;
@@ -365,28 +395,27 @@ Deno.serve(async (req) => {
       const healthReply = (payload: Record<string, unknown>) =>
         new Response(JSON.stringify(payload), { status: 200, headers: traceHeaders });
 
-      // 15j.3 resolve order: (a) sessions.id = session_id; (b) on miss, latest row
-      // for vm_id carrying a guac_connection_id — prefer this user; admins
-      // (Super Admin barge-in) accept any latest for the vm. Health NEVER deletes.
       const SESS_COLS = "id, user_id, status, guac_connection_id, vm_id";
-      let sess: { id: string; user_id: string; status: string; guac_connection_id: string | null; vm_id: string | null } | null = null;
-      let resolvedVia = "none";
+      let byId: { id: string; user_id: string; status: string; guac_connection_id: string | null; vm_id: string | null } | null = null;
       if (session_id) {
         const { data } = await supabase.from("sessions").select(SESS_COLS).eq("id", session_id).maybeSingle();
-        if (data) { sess = data; resolvedVia = "session_id"; }
+        if (data) byId = data;
       }
-      if (!sess && healthVmId) {
+      let ownActive: typeof byId = null;
+      // Admins accept only the target session. The vm_id fallback is the caller's own active row.
+      if (!byId && healthVmId && !(await isAdmin())) {
         const { data: own } = await supabase.from("sessions").select(SESS_COLS)
-          .eq("vm_id", healthVmId).eq("user_id", user.id).not("guac_connection_id", "is", null)
-          .order("started_at", { ascending: false }).limit(1);
-        if (own?.[0]) { sess = own[0]; resolvedVia = "vm_id_own"; }
-        else if (await isAdmin()) {
-          const { data: anyRows } = await supabase.from("sessions").select(SESS_COLS)
-            .eq("vm_id", healthVmId).not("guac_connection_id", "is", null)
-            .order("started_at", { ascending: false }).limit(1);
-          if (anyRows?.[0]) { sess = anyRows[0]; resolvedVia = "vm_id_admin"; }
-        }
+          .eq("vm_id", healthVmId)
+          .eq("user_id", user.id)
+          .eq("status", "active")
+          .not("guac_connection_id", "is", null)
+          .order("started_at", { ascending: false })
+          .limit(1);
+        ownActive = own?.[0] ?? null;
       }
+      const picked = pickHealthSession({ byId, ownActive });
+      const sess = picked.session;
+      const resolvedVia = picked.via;
       if (!sess) {
         console.log(JSON.stringify({ scope: "connection-health", probe: "session_miss", had_session_id: !!session_id, had_vm_id: !!healthVmId }));
         return healthReply({ ready: false, reason: "Lab session not resolved yet", probe: "session_pending" });
@@ -556,14 +585,64 @@ Deno.serve(async (req) => {
         correlationId,
       });
       pendingClaim = { key: sessionKey, action: "guac-create-session" };
+      let claimOutcome = claim.outcome;
       if (claim.outcome === "replay") {
-        pendingClaim = null;
-        await timeline.skipped(SOURCE, "guacamole-connect", "Duplicate connect request replayed", { key: sessionKey });
-        return new Response(JSON.stringify({ ...claim.response, idempotent_replay: true }), {
-          status: 200, headers: traceHeaders,
+        // SCRUM-21: a replay may only hand back a session that is still active.
+        // Without an Idempotency-Key the key defaults to guac-session:<vm_id>,
+        // so after Leave → Start every Connect replayed the pre-Leave (ended)
+        // session and connection-health could never report ready:true.
+        const { data: activeRows } = await supabase
+          .from("sessions")
+          .select("id")
+          .eq("vm_id", vm_id)
+          .eq("user_id", user.id)
+          .eq("status", "active");
+        const activeIds = (activeRows ?? []).map((r: { id: string }) => String(r.id));
+        if (canReplayCreateSession(claim.response, activeIds)) {
+          pendingClaim = null;
+          await timeline.skipped(SOURCE, "guacamole-connect", "Duplicate connect request replayed", { key: sessionKey });
+          return new Response(JSON.stringify({ ...claim.response, idempotent_replay: true }), {
+            status: 200, headers: traceHeaders,
+          });
+        }
+        // Stored result points at an ended session: drop ONLY that completed row
+        // (never a concurrent request's in-progress re-claim) and mint a fresh one.
+        await releaseCompletedIdempotency(supabase, {
+          key: sessionKey,
+          userId: user.id,
+          action: "guac-create-session",
+          correlationId: claim.correlationId,
         });
+        const reclaim = await claimIdempotency(supabase, {
+          key: sessionKey,
+          userId: user.id,
+          action: "guac-create-session",
+          correlationId,
+        });
+        claimOutcome = reclaim.outcome;
+        if (reclaim.outcome === "new") {
+          console.log(JSON.stringify({
+            scope: "guac-create-session",
+            event: "stale_replay_discarded",
+            vm_id,
+            stale_session_id: typeof claim.response?.session_id === "string" ? claim.response.session_id : null,
+          }));
+          await timeline.skipped(
+            SOURCE,
+            "guacamole-connect",
+            "Previous connect result pointed at an ended session — minting a fresh one",
+            { key: sessionKey },
+          );
+        } else if (reclaim.outcome === "replay") {
+          // A concurrent request completed between release and re-claim; its
+          // response is brand new, so hand it back.
+          pendingClaim = null;
+          return new Response(JSON.stringify({ ...reclaim.response, idempotent_replay: true }), {
+            status: 200, headers: traceHeaders,
+          });
+        }
       }
-      if (claim.outcome === "in_progress") {
+      if (claimOutcome === "in_progress") {
         pendingClaim = null;
         await timeline.skipped(SOURCE, "guacamole-connect", "Duplicate connect request ignored — one is already running", { key: sessionKey });
         return new Response(
@@ -584,12 +663,32 @@ Deno.serve(async (req) => {
         .maybeSingle();
 
       if (liveSession?.guac_connection_id && liveSession.guac_username) {
+        // SCRUM-21: only reuse while the gateway connection still dials the lab's
+        // CURRENT address. After Stop→Start the public IP can change; reusing the
+        // old connection leaves a tunnel that never opens (ready:true never comes).
+        const paramsLookup = await fetchGuacConnectionParams(
+          guacBaseUrl, adminToken, dataSource, liveSession.guac_connection_id,
+        );
+        const verdict = liveSessionReuseVerdict(paramsLookup, labAddr.hostname);
         const rotated = randomSuffix(32);
-        const pwRes = await fetch(`${guacBaseUrl}/api/session/data/${dataSource}/users/${encodeURIComponent(liveSession.guac_username)}/password?token=${adminToken}`, {
-          method: "PUT", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ newPassword: rotated, oldPassword: "" }),
-        });
-        if (pwRes.ok) {
+        const pwRes = verdict.reuse
+          ? await fetch(`${guacBaseUrl}/api/session/data/${dataSource}/users/${encodeURIComponent(liveSession.guac_username)}/password?token=${adminToken}`, {
+            method: "PUT", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ newPassword: rotated, oldPassword: "" }),
+          })
+          : null;
+        if (!verdict.reuse) {
+          console.log(JSON.stringify({
+            scope: "guac-create-session",
+            event: "live_session_not_reused",
+            reason: verdict.reason,
+            vm_id,
+            session_id: liveSession.id,
+            dial_hostname: labAddr.hostname,
+            connection_hostname: paramsLookup.kind === "ok" ? paramsLookup.params.hostname ?? null : null,
+          }));
+        }
+        if (pwRes?.ok) {
           const scoped = await getGuacToken(guacAdminUrl!, liveSession.guac_username, rotated);
           const reusedClientId = btoa(`${liveSession.guac_connection_id}\0c\0${dataSource}`);
           const reused = {
@@ -622,18 +721,21 @@ Deno.serve(async (req) => {
           pendingClaim = null;
           return new Response(JSON.stringify(reused), { status: 200, headers: traceHeaders });
         }
-        // Reuse failed (stale Guac user, etc.) — tear down before minting a replacement.
-        const failTxt = await pwRes.text().catch(() => "");
-        console.warn(`live session reuse password-rotate failed [${pwRes.status}]: ${failTxt.slice(0, 200)}`);
+        // Reuse failed (stale Guac user, stale dial address, etc.) — tear down before minting a replacement.
+        const supersedeReason = verdict.reuse ? "reuse_failed_superseded" : `remint_${verdict.reason}`;
+        if (pwRes) {
+          const failTxt = await pwRes.text().catch(() => "");
+          console.warn(`live session reuse password-rotate failed [${pwRes.status}]: ${failTxt.slice(0, 200)}`);
+        }
         await deleteScopedGuacUser(guacBaseUrl, adminToken, dataSource, liveSession.guac_username);
         await deleteGuacConnection(guacBaseUrl, adminToken, dataSource, liveSession.guac_connection_id);
         await supabase.from("sessions").update({
           ended_at: new Date().toISOString(),
           status: "completed",
-          disconnect_reason: "reuse_failed_superseded",
+          disconnect_reason: supersedeReason,
         }).eq("id", liveSession.id);
         await logSessionEvent(supabase, liveSession.id, "session_end", {
-          reason: "reuse_failed_superseded", correlation_id: correlationId, http_status: pwRes.status,
+          reason: supersedeReason, correlation_id: correlationId, http_status: pwRes?.status ?? null,
         });
       }
 
@@ -776,7 +878,7 @@ Deno.serve(async (req) => {
         correlation_id: correlationId,
       };
       timeline.attach({ sessionId: session.id });
-      await timeline.success(SOURCE, "guacamole-connect", "Secure link created", { protocol: protocol.toUpperCase() });
+      await timeline.success(SOURCE, "guacamole-connect", "Remote desktop connection ready", { protocol: protocol.toUpperCase() });
       await completeIdempotency(supabase, { key: sessionKey, userId: user.id, action: "guac-create-session", response: created });
       pendingClaim = null;
 

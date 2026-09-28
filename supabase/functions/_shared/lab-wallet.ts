@@ -1,8 +1,8 @@
 /**
  * Lab wallet (edge): allocated − used = remaining.
- * Minutes come from real session usage only. Soft-stop / Leave never deletes the VM.
- * Persistent labs are prepaid too: the IST window says WHEN the lab may run,
- * the wallet says HOW MUCH. There is no infinite allocation.
+ * Minutes come from real session usage only (template.duration prepaid pool —
+ * including persistent labs). Soft-stop / Leave never deletes the VM.
+ * Persistent also gates on end_date EOD IST (windowEnded).
  */
 
 export type WalletSessionRow = {
@@ -71,16 +71,39 @@ export function buildWalletSnapshot(args: {
 export const LAB_MINUTES_EXHAUSTED = "LAB_MINUTES_EXHAUSTED";
 export const LAB_WINDOW_ENDED = "LAB_WINDOW_ENDED";
 
-export const LAB_MINUTES_EXHAUSTED_TOAST = "No minute quota available. Please contact admin.";
-export const LAB_WINDOW_ENDED_TOAST =
-  "This lab's access period has ended (end date passed). It can no longer be started — please contact admin for an extension.";
-
 export function walletBlockMessage(snapshot: WalletSnapshot): { code: string; error: string } | null {
   if (snapshot.windowEnded) {
-    return { code: LAB_WINDOW_ENDED, error: LAB_WINDOW_ENDED_TOAST };
+    return {
+      code: LAB_WINDOW_ENDED,
+      error:
+        "This lab’s date window has ended. Start is blocked. Your lab machine is held (not deleted) — contact Ops if you need an extension.",
+    };
   }
   if (snapshot.exhausted) {
-    return { code: LAB_MINUTES_EXHAUSTED, error: LAB_MINUTES_EXHAUSTED_TOAST };
+    return {
+      code: LAB_MINUTES_EXHAUSTED,
+      error:
+        `Lab minutes used up (${snapshot.allocatedMinutes} allocated, ${snapshot.usedMinutes} used, 0 remaining). Start is blocked until more minutes are granted. Your lab machine is held (not deleted).`,
+    };
   }
   return null;
+}
+
+/**
+ * Admin Start of an existing persistent VM skips the owner's wallet gate.
+ * Learner remint does not. Fresh admin Launch is a separate skip (no override audit).
+ */
+export function adminPersistentRemintSkipsOwnerWallet(
+  isAdmin: boolean,
+  isPersistent: boolean,
+  hasExistingVm: boolean,
+): boolean {
+  return isAdmin && isPersistent && hasExistingVm;
+}
+
+/** #54: a persistent Start must clear a stale expires_at so the next cron tick cannot undo it. */
+export function persistentStartClearsExpiresAt(
+  isPersistent: boolean,
+): { expires_at: null } | Record<string, never> {
+  return isPersistent ? { expires_at: null } : {};
 }

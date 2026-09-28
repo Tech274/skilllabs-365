@@ -1,39 +1,100 @@
-// Orphan/expiry watchdog — STOP-ONLY (P2a-0).
+// Orphan/expiry watchdog.
 //
-// Scans for labs past expires_at (or stuck provisioning) and soft-stops them
-// through _shared/vm-stop.ts (stopVmHonest). Never terminates or deletes.
-// Protected VMs (env VM_PROTECTED_IDS) and persistent labs inside their wallet
-// window are exempt; exemption is checked before any claim/session/notify/cloud call.
-// Idempotent: every action is guarded by a deterministic idempotency key.
+// Scans for labs and sessions that are past their expires_at (or hopelessly
+// stuck) and triggers an idempotent soft cleanup for each one.
+// Soft-expiry policy (Atlas GO): deallocate + DB deallocated + notify —
+// NEVER silently hard-delete Azure VMs on lab window expiry.
+// Hard delete only when ALLOW_AUTO_TERMINATE=true (off by default) or via
+// admin delete-vm / cancel-provisioning / purge-failed in cleanup-idle-labs.
+// Safe to run every minute: every action is guarded by a deterministic
+// idempotency key so repeated runs never double-act or double-log.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { corsHeadersFor, requireAdmin, jsonResponse, errorResponse } from "../_shared/auth.ts";
 import { correlationIdFrom, ProvisioningTimeline } from "../_shared/provisioning-audit.ts";
 import { claimIdempotency, completeIdempotency, releaseIdempotency } from "../_shared/idempotency.ts";
-import { resolveAwsRuntime, describeAwsInstance } from "../_shared/cloud-providers/aws-runtime.ts";
+import { resolveAzureRuntime } from "../_shared/cloud-providers/azure-runtime.ts";
+import {
+  resolveAwsRuntime,
+  describeAwsInstance,
+  terminateAwsInstance,
+} from "../_shared/cloud-providers/aws-runtime.ts";
 import {
   reconcileProvisioningAgainstAzure,
   applyPromoteToRunning,
 } from "../_shared/azure-reconcile.ts";
+import { isVmGuarded } from "../_shared/lab-expiry.ts";
 import {
   auditSweep,
-  extractVmName,
+  describeCloudState,
   isSweepExempt,
-  makeAzureResolver,
   markStopPending,
-  newDryRunReport,
   newStopPollBudget,
-  parseOnlyVmIds,
-  protectedVmIds,
-  providerOf,
   stopAuditResult,
   stopVmHonest,
 } from "../_shared/vm-stop.ts";
-import { reconcileVms, VM_RECONCILE_COLS, type ReconcileVm } from "../_shared/vm-reconcile.ts";
+import { reconcileVms, reconcileWritesEnabled, type ReconcileVm } from "../_shared/vm-reconcile.ts";
 
 const SOURCE = "labs-watchdog";
 const WATCHDOG_USER = "00000000-0000-0000-0000-000000000000";
 const STUCK_PROVISIONING_MINUTES = 20;
 const MAX_PER_RUN = 50;
+
+/** When true, expiry/stuck paths may hard-delete Azure VMs. Default: off. */
+function allowAutoTerminate(): boolean {
+  const v = (Deno.env.get("ALLOW_AUTO_TERMINATE") || "").trim().toLowerCase();
+  return v === "1" || v === "true" || v === "yes";
+}
+
+async function getAzureToken(tenantId: string, clientId: string, clientSecret: string): Promise<string> {
+  const res = await fetch(`https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: clientId,
+      client_secret: clientSecret,
+      scope: "https://management.azure.com/.default",
+    }),
+  });
+  if (!res.ok) throw new Error(`Azure auth failed: ${await res.text()}`);
+  return (await res.json()).access_token;
+}
+
+async function deleteAzureVM(
+  token: string,
+  subscriptionId: string,
+  resourceGroup: string,
+  vmName: string,
+): Promise<boolean> {
+  // NIC + OS disk deleteOption=Delete. Lab PIP is deleteOption=Delete on the NIC ipConfiguration.
+  const res = await fetch(
+    `https://management.azure.com/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.Compute/virtualMachines/${vmName}?api-version=2024-03-01&forceDeletion=true`,
+    { method: "DELETE", headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!res.ok && res.status !== 202 && res.status !== 204) {
+    console.error(`watchdog: delete VM ${vmName} failed: ${await res.text()}`);
+    return false;
+  }
+  return true;
+}
+
+function extractVmName(azureVmId: string): string {
+  return azureVmId.includes("/") ? azureVmId.split("/").pop()! : azureVmId;
+}
+
+async function markVmEnded(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  vmId: string,
+  patch: { status: string; ended_by: string; ended_reason: string; ended_at: string },
+) {
+  await supabase.from("virtual_machines").update({
+    status: patch.status,
+    ended_by: patch.ended_by,
+    ended_reason: patch.ended_reason,
+    ended_at: patch.ended_at,
+  }).eq("id", vmId);
+}
 
 async function notifyLearnerAndAdmins(
   // deno-lint-ignore no-explicit-any
@@ -65,6 +126,20 @@ interface WatchdogVm {
   provider_account_id: string | null;
   region?: string | null;
   created_at?: string | null;
+}
+
+async function providerOf(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  accountId?: string | null,
+): Promise<"azure" | "aws" | string> {
+  if (!accountId) return "azure";
+  const { data } = await supabase
+    .from("cloud_provider_accounts")
+    .select("provider")
+    .eq("id", accountId)
+    .maybeSingle();
+  return (data?.provider as string) || "azure";
 }
 
 Deno.serve(async (req) => {
@@ -101,49 +176,24 @@ Deno.serve(async (req) => {
   const warnHorizon = new Date(now.getTime() + 15 * 60_000).toISOString();
   const actions: string[] = [];
   const skipped: string[] = [];
-  let onlyVmIds: string[] | null = null;
-  try {
-    onlyVmIds = parseOnlyVmIds(body.only_vm_ids);
-  } catch (e) {
-    return errorResponse(e instanceof Error ? e.message : "invalid only_vm_ids", 400);
-  }
-  // deno-lint-ignore no-explicit-any
-  const scope = (q: any, col = "id") => (onlyVmIds ? q.in(col, onlyVmIds) : q);
-  const protectedIds = protectedVmIds({ log: true });
-  const isProtected = (id: string | null | undefined) => !!id && protectedIds.has(String(id).toLowerCase());
-  const report = newDryRunReport();
-  const azureFor = makeAzureResolver(supabase);
-  const nowMs = now.getTime();
-  // G2: ONE shared stop-poll budget per invocation (90s total, 30s per VM).
+  const hardDeleteAllowed = allowAutoTerminate();
   const stopBudget = newStopPollBudget();
-
-  // deno-lint-ignore no-explicit-any
-  const skipAudit = async (vm: any, reason: string) => {
-    report.would_skip.push({ vm_id: vm.id, reason });
-    skipped.push(`vm ${String(vm.id).slice(0, 8)}: ${reason}`);
-    await auditSweep(supabase, {
-      actorType: "watchdog", source: SOURCE, vm, action: "vm.stop_skipped", result: "skipped",
-      reason, priorStatus: vm.status, correlationId, dryRun,
-    });
-  };
+  const reconcileApply = reconcileWritesEnabled();
 
   try {
     // 0. Pre-expiry warning (T-15m) — cheap, before soft-expiry cleanup.
     if (!dryRun) {
-      const { data: soonExpiring } = await scope(
-        supabase
-          .from("virtual_machines")
-          .select("id, user_id, azure_vm_id, expires_at")
-          .in("status", ["provisioning", "starting", "running"])
-          .not("expires_at", "is", null)
-          .gt("expires_at", nowIso)
-          .lte("expires_at", warnHorizon)
-          .is("expiry_warned_at", null)
-          .limit(MAX_PER_RUN),
-      );
+      const { data: soonExpiring } = await supabase
+        .from("virtual_machines")
+        .select("id, user_id, azure_vm_id, expires_at")
+        .in("status", ["provisioning", "starting", "running"])
+        .not("expires_at", "is", null)
+        .gt("expires_at", nowIso)
+        .lte("expires_at", warnHorizon)
+        .is("expiry_warned_at", null)
+        .limit(MAX_PER_RUN);
 
       for (const vm of soonExpiring ?? []) {
-        if (isProtected(vm.id)) continue;
         const label = vm.azure_vm_id ? extractVmName(vm.azure_vm_id) : vm.id.slice(0, 8);
         await notifyLearnerAndAdmins(supabase, {
           userId: vm.user_id,
@@ -156,61 +206,163 @@ Deno.serve(async (req) => {
       }
     }
 
-    // 0b. P2a: reconcile provisioning|starting rows against provider truth via the
-    // shared reconcileVms (promote via applyPromoteToRunning, cancel rows never
-    // promoted, protected rows read-only, idempotent). Fleet sweep = vm-reconcile.
-    // Watchdog dry_run keeps its P2a-0 zero-write contract, so 0b is skipped.
+    // 0b. Reconcile DB status=provisioning|starting → running when cloud instance is Running.
+    // Azure: PowerState/running. AWS: EC2 instance-state running.
+    // Prevents Lex-soak / learner holds / Start-from-deallocated from staying
+    // "provisioning"/"starting" forever when the client never polls check-vm-status
+    // (or promote was RLS-blocked / check-vm-status ignored starting).
     if (!dryRun) {
-      const { data: provisioningVms } = await scope(
-        supabase
-          .from("virtual_machines")
-          .select(VM_RECONCILE_COLS)
-          .in("status", ["provisioning", "starting"])
-          .not("azure_vm_id", "is", null)
-          .limit(MAX_PER_RUN),
-      );
-      try {
-        const recon = await reconcileVms(supabase, (provisioningVms ?? []) as ReconcileVm[], {
-          source: SOURCE, azureFor,
-        });
-        for (const r of recon) {
-          if (r.changed) actions.push(`vm ${r.vm_id.slice(0, 8)}: reconciled ${r.before.status}→${r.after.status} (${r.cloud_state})`);
-          else if (r.code) skipped.push(`vm ${r.vm_id.slice(0, 8)}: ${r.code}`);
+      const { data: provisioningVms } = await supabase
+        .from("virtual_machines")
+        .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id, private_ip, region, created_at")
+        .in("status", ["provisioning", "starting"])
+        .not("azure_vm_id", "is", null)
+        .limit(MAX_PER_RUN);
+
+      const azureCacheEarly = new Map<string, Promise<{ token: string; subscriptionId: string; resourceGroup: string }>>();
+      const azureForEarly = (accountId?: string | null) => {
+        const key = accountId ?? "__default__";
+        let entry = azureCacheEarly.get(key);
+        if (!entry) {
+          entry = (async () => {
+            const rt = await resolveAzureRuntime(supabase, accountId ?? null);
+            return {
+              token: await getAzureToken(rt.tenantId, rt.clientId, rt.clientSecret),
+              subscriptionId: rt.subscriptionId,
+              resourceGroup: rt.resourceGroup,
+            };
+          })();
+          azureCacheEarly.set(key, entry);
         }
-      } catch (e) {
-        console.error("watchdog reconcile failed:", e);
-        skipped.push("reconcile-error");
+        return entry;
+      };
+
+      if (reconcileApply) {
+        try {
+          const rows = (provisioningVms ?? []).filter((vm) => !isVmGuarded(vm));
+          const recon = await reconcileVms(supabase, rows as ReconcileVm[], { source: SOURCE, dryRun: false });
+          for (const r of recon) {
+            if (r.changed) actions.push(`vm ${r.vm_id.slice(0, 8)}: reconciled ${r.before.status}→${r.after.status} (${r.cloud_state})`);
+            else if (r.code) skipped.push(`vm ${r.vm_id.slice(0, 8)}: ${r.code}`);
+          }
+        } catch (e) {
+          console.error("watchdog reconcile apply failed:", e);
+          skipped.push("reconcile-error");
+        }
+      }
+
+      for (const vm of reconcileApply ? [] : (provisioningVms ?? [])) {
+        try {
+          if (isVmGuarded(vm)) {
+            skipped.push(`vm ${vm.id.slice(0, 8)}: protected`);
+            continue;
+          }
+          const provider = await providerOf(supabase, vm.provider_account_id);
+          if (provider === "aws") {
+            const aws = await resolveAwsRuntime(supabase, vm.provider_account_id);
+            if (vm.region) aws.defaultRegion = String(vm.region);
+            const desc = await describeAwsInstance(aws, vm.azure_vm_id);
+            if (desc.state === "running") {
+              await applyPromoteToRunning(supabase, vm.id, desc.privateIp, desc.publicIp);
+              actions.push(`vm ${vm.id.slice(0, 8)}: reconciled aws ${vm.status}→running`);
+            } else if (
+              desc.state === "terminated" ||
+              desc.state === "shutting-down" ||
+              desc.state === "not-found"
+            ) {
+              await supabase.from("virtual_machines").update({
+                status: "failed",
+                ended_reason: desc.state === "not-found"
+                  ? "ghost_instance_not_found"
+                  : "watchdog_aws_terminated",
+                ended_at: new Date().toISOString(),
+              }).eq("id", vm.id);
+              actions.push(`vm ${vm.id.slice(0, 8)}: reconciled aws ${vm.status}→failed (${desc.state})`);
+            } else if (desc.state === "stopped" || desc.state === "stopping") {
+              // Do not regress Start-from-deallocated "starting" while StartInstances is pending.
+              if (vm.status === "starting") {
+                actions.push(`vm ${vm.id.slice(0, 8)}: aws still stopped during starting — hold`);
+              } else {
+                await supabase.from("virtual_machines").update({ status: "stopped" }).eq("id", vm.id);
+                actions.push(`vm ${vm.id.slice(0, 8)}: reconciled aws ${vm.status}→stopped`);
+              }
+            }
+            continue;
+          }
+
+          const az = await azureForEarly(vm.provider_account_id);
+          const outcome = await reconcileProvisioningAgainstAzure(az, {
+            azureVmId: vm.azure_vm_id,
+            currentPrivateIp: vm.private_ip ?? null,
+          });
+          if (outcome.kind === "promoted") {
+            await applyPromoteToRunning(supabase, vm.id, outcome.private_ip, outcome.public_ip);
+            actions.push(`vm ${vm.id.slice(0, 8)}: reconciled ${vm.status}→running`);
+          } else if (outcome.kind === "mapped" && (outcome.status === "failed" || outcome.status === "deallocated" || outcome.status === "stopped")) {
+            // Mirror check-vm-status: sync terminal Azure states into Hub,
+            // but hold Start-from-deallocated while Azure still reports stopped/deallocated.
+            if (
+              vm.status === "starting" &&
+              (outcome.status === "stopped" || outcome.status === "deallocated")
+            ) {
+              actions.push(`vm ${vm.id.slice(0, 8)}: azure ${outcome.status} during starting — hold`);
+            } else {
+              await supabase.from("virtual_machines").update({ status: outcome.status }).eq("id", vm.id);
+              actions.push(`vm ${vm.id.slice(0, 8)}: reconciled ${vm.status}→${outcome.status}`);
+            }
+          }
+        } catch (e) {
+          console.error(`watchdog reconcile ${vm.id}:`, e);
+          skipped.push(`vm ${vm.id.slice(0, 8)}: reconcile-error`);
+        }
+      }
+
+      // P2a report-only pass. Dry-run writes nothing (promotions included).
+      // The loop above keeps main's live promotion writes when apply is off.
+      if (!reconcileApply) {
+        try {
+          const recon = await reconcileVms(supabase, (provisioningVms ?? []) as ReconcileVm[], {
+            source: SOURCE,
+            dryRun: true,
+          });
+          for (const r of recon) {
+            if (r.code && r.code !== "VM_RECONCILE_DRY_RUN") {
+              skipped.push(`vm ${r.vm_id.slice(0, 8)}: ${r.code}`);
+            }
+          }
+        } catch (e) {
+          console.error("watchdog reconcile report failed:", e);
+        }
       }
     }
 
     // 1. Labs past expires_at, plus labs wedged in provisioning far too long.
-    const cols = "id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id, region, created_at";
-    const { data: expiredVms, error: expErr } = await scope(
-      supabase
-        .from("virtual_machines")
-        .select(cols)
-        .in("status", ["provisioning", "starting", "running", "deallocated"])
-        .not("expires_at", "is", null)
-        .lt("expires_at", nowIso)
-        .limit(MAX_PER_RUN),
-    );
-    if (expErr) report.would_fail_select.push({ path: "expired_vms", error: expErr.message });
+    const { data: expiredVms } = await supabase
+      .from("virtual_machines")
+      .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id, region, created_at")
+      .in("status", ["provisioning", "starting", "running", "deallocated"])
+      .not("expires_at", "is", null)
+      .lt("expires_at", nowIso)
+      .limit(MAX_PER_RUN);
 
-    const { data: stuckVms, error: stuckErr } = await scope(
-      supabase
-        .from("virtual_machines")
-        .select(cols)
-        .eq("status", "provisioning")
-        .lt("created_at", stuckCutoff)
-        .limit(MAX_PER_RUN),
-    );
-    if (stuckErr) report.would_fail_select.push({ path: "stuck_vms", error: stuckErr.message });
+    const { data: stuckVms } = await supabase
+      .from("virtual_machines")
+      .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id, region, created_at")
+      .eq("status", "provisioning")
+      .lt("created_at", stuckCutoff)
+      .limit(MAX_PER_RUN);
 
+    // Tag reason per target
     const reasons = new Map<string, string>();
     const targets = new Map<string, WatchdogVm>();
     for (const vm of (expiredVms ?? []) as WatchdogVm[]) {
+      // Skip already-deallocated that only need DB metadata if already ended for expiry —
+      // still process if status is deallocated but expires_at passed without ended_reason
+      // (idempotency key handles repeats). Prefer soft path for running/provisioning/starting.
       if (vm.status === "deallocated") {
-        skipped.push(`vm ${vm.id.slice(0, 8)}: already deallocated (soft-hold)`);
+        // Already soft-held; do not re-act unless hard-delete gate is on (v2 soft-hold purge).
+        // TODO(v2): soft-hold purge days later under ALLOW_AUTO_TERMINATE / admin.
+        skipped.push(`vm ${vm.id.slice(0, 8)}: already deallocated (soft-hold; purge parked v2)`);
         continue;
       }
       targets.set(vm.id, vm);
@@ -223,44 +375,107 @@ Deno.serve(async (req) => {
       }
     }
 
-    // 2. (H6) Removed: the old loop selected sessions.expires_at, which does not
-    // exist (public.sessions has no expiry column), so it never ran. The real
-    // expiry column is public.virtual_machines.expires_at, already swept by
-    // section 1 above; active sessions of those VMs are closed after the stop.
+    // 2. Active sessions whose VM already died or whose expiry passed.
+    const { data: expiredSessions } = await supabase
+      .from("sessions")
+      .select("id, vm_id, user_id, expires_at")
+      .eq("status", "active")
+      .not("expires_at", "is", null)
+      .lt("expires_at", nowIso)
+      .limit(MAX_PER_RUN);
+
+    if (dryRun) {
+      return jsonResponse({
+        dry_run: true,
+        correlation_id: correlationId,
+        allow_auto_terminate: hardDeleteAllowed,
+        expired_vms: [...targets.keys()],
+        expired_sessions: (expiredSessions ?? []).map((s) => s.id),
+        policy: "soft_expiry_deallocate",
+      });
+    }
+
+    // Close expired sessions first so the UI stops showing them as live.
+    // A guarded VM keeps its session row: no write and it is not added as a target.
+    for (const s of expiredSessions ?? []) {
+      if (s.vm_id) {
+        const { data: guardVm } = await supabase
+          .from("virtual_machines")
+          .select("id, azure_vm_id")
+          .eq("id", s.vm_id)
+          .maybeSingle();
+        const candidate = guardVm ?? { id: s.vm_id, azure_vm_id: null };
+        if (isVmGuarded(candidate)) {
+          skipped.push(`session ${String(s.id).slice(0, 8)}: protected — session left open`);
+          continue;
+        }
+      }
+      await supabase
+        .from("sessions")
+        .update({ status: "completed", ended_at: nowIso })
+        .eq("id", s.id)
+        .eq("status", "active");
+      actions.push(`session ${s.id.slice(0, 8)}: closed (expired)`);
+      if (s.vm_id && !targets.has(s.vm_id)) {
+        const { data: vm } = await supabase
+          .from("virtual_machines")
+          .select("id, user_id, lab_template_id, azure_vm_id, status, expires_at, provider_account_id, region, created_at")
+          .eq("id", s.vm_id)
+          .not("status", "in", "(terminated,failed,deallocated)")
+          .maybeSingle();
+        if (vm) {
+          targets.set(vm.id, vm as WatchdogVm);
+          reasons.set(vm.id, "lab_window_expired");
+        }
+      }
+    }
+
+    // Azure credentials always come from the Resource Providers registry, keyed
+    // by the account that provisioned each VM.
+    const azureCache = new Map<string, Promise<{ token: string; subscriptionId: string; resourceGroup: string }>>();
+    const azureFor = (accountId?: string | null) => {
+      const key = accountId ?? "__default__";
+      let entry = azureCache.get(key);
+      if (!entry) {
+        entry = (async () => {
+          const rt = await resolveAzureRuntime(supabase, accountId ?? null);
+          return {
+            token: await getAzureToken(rt.tenantId, rt.clientId, rt.clientSecret),
+            subscriptionId: rt.subscriptionId,
+            resourceGroup: rt.resourceGroup,
+          };
+        })();
+        azureCache.set(key, entry);
+      }
+      return entry;
+    };
 
     for (const vm of targets.values()) {
+      // Deterministic key: one cleanup per VM per expiry window, ever.
       const endedReason = reasons.get(vm.id) || "lab_window_expired";
-
-      // Exemption FIRST — before idempotency claim, session end, notify and cloud call.
-      const ex = await isSweepExempt(supabase, vm, nowMs);
-      if (ex.reason === "protected") {
-        await skipAudit(vm, "protected");
+      // Protected / held (either list, prefix + cloud id + Azure name) and
+      // persistent-in-window labs are skipped before any claim or cloud call.
+      if (isVmGuarded(vm)) {
+        skipped.push(`vm ${vm.id.slice(0, 8)}: protected`);
         continue;
       }
-      if (ex.reason === "persistent_in_window" && endedReason === "lab_window_expired") {
-        await skipAudit(vm, "persistent_in_window");
+      const exempt = await isSweepExempt(supabase, vm, now.getTime());
+      if (exempt.reason === "protected") {
+        skipped.push(`vm ${vm.id.slice(0, 8)}: protected`);
         continue;
       }
-      if (dryRun) {
-        // G7: stuck rows — Describe first (read-only) so would_stop matches the real run.
-        if (endedReason === "stuck_provisioning" && vm.azure_vm_id) {
-          try {
-            const st = await describeCloudState(supabase, azureFor, vm);
-            if (st === "running") { report.would_skip.push({ vm_id: vm.id, reason: "cloud_running_would_promote" }); continue; }
-            if (["terminated", "shutting-down", "not-found", "failed"].includes(st)) {
-              report.would_skip.push({ vm_id: vm.id, reason: `cloud_${st}_would_mark_failed` }); continue;
-            }
-          } catch (e) {
-            report.would_skip.push({ vm_id: vm.id, reason: `describe_failed: ${e instanceof Error ? e.message : e}` }); continue;
-          }
-        }
-        report.would_stop.push({ vm_id: vm.id, reason: endedReason });
+      if (exempt.reason === "persistent_in_window" && endedReason === "lab_window_expired") {
+        skipped.push(`vm ${vm.id.slice(0, 8)}: persistent_in_window`);
         continue;
       }
-
       const key = `watchdog:${vm.id}:${vm.expires_at ?? "stuck"}:soft`;
       const userId = vm.user_id ?? WATCHDOG_USER;
-      const claim = await claimIdempotency(supabase, { key, userId, action: "watchdog-cleanup", correlationId });
+      const claim = await claimIdempotency(supabase, {
+        key,
+        userId,
+        action: "watchdog-cleanup",
+        correlationId,
+      });
       if (claim.outcome !== "new") {
         skipped.push(`vm ${vm.id.slice(0, 8)}: ${claim.outcome}`);
         continue;
@@ -274,65 +489,18 @@ Deno.serve(async (req) => {
       });
 
       try {
-        await timeline.start(SOURCE, "watchdog-cleanup", "Expired/stuck lab detected — soft stopping", {
+        await timeline.start(SOURCE, "watchdog-cleanup", "Expired/stuck lab detected — soft releasing resources", {
           previous_status: vm.status,
           expires_at: vm.expires_at,
           ended_reason: endedReason,
+          allow_auto_terminate: hardDeleteAllowed,
         });
 
-        // stuck_provisioning: cloud-check FIRST. Running → promote, never stop.
-        if (endedReason === "stuck_provisioning" && vm.azure_vm_id) {
-          try {
-            const provider = await providerOf(supabase, vm.provider_account_id, vm.azure_vm_id);
-            let promoted: { private_ip: string | null } | null = null;
-            if (provider === "aws") {
-              const aws = await resolveAwsRuntime(supabase, vm.provider_account_id);
-              if (vm.region) aws.defaultRegion = String(vm.region);
-              const desc = await describeAwsInstance(aws, vm.azure_vm_id);
-              if (desc.state === "running") {
-                await applyPromoteToRunning(supabase, vm.id, desc.privateIp, desc.publicIp);
-                promoted = { private_ip: desc.privateIp };
-              }
-            } else {
-              const az = await azureFor(vm.provider_account_id);
-              const outcome = await reconcileProvisioningAgainstAzure(az, { azureVmId: vm.azure_vm_id, currentPrivateIp: null });
-              if (outcome.kind === "promoted") {
-                await applyPromoteToRunning(supabase, vm.id, outcome.private_ip, outcome.public_ip);
-                promoted = { private_ip: outcome.private_ip };
-              }
-            }
-            if (promoted) {
-              await timeline.success(SOURCE, "watchdog-reconcile", "Stuck provisioning was actually running — promoted", promoted);
-              const response = {
-                success: true, vm_id: vm.id, cloud_stopped: false, status: "running",
-                ended_reason: "reconciled_running", correlation_id: correlationId, private_ip: promoted.private_ip,
-              };
-              await completeIdempotency(supabase, { key, userId, action: "watchdog-cleanup", response });
-              actions.push(`vm ${vm.id.slice(0, 8)}: stuck→running (instance running; no stop)`);
-              continue;
-            }
-          } catch (e) {
-            await timeline.failed(SOURCE, "cloud-reconcile", e instanceof Error ? e.message : "Cloud reconcile failed");
-          }
-        }
-
-        const res = await stopVmHonest(supabase, azureFor, vm, {
-          finalStatus: "deallocated",
-          reason: endedReason,
-          endedBy: SOURCE,
-        }, stopBudget);
-        await auditSweep(supabase, {
-          actorType: "watchdog", source: SOURCE, vm, action: "vm.stop",
-          result: stopAuditResult(res), reason: endedReason,
-          priorStatus: vm.status, cloudState: res.cloudState, error: res.error ?? null, correlationId,
-        });
-        if (res.pending) await markStopPending(supabase, vm.id, { reason: endedReason, by: SOURCE });
-
-        if (!res.ok) {
-          // Honest: status untouched; release the claim so the next run retries.
+        // A protected VM must not lose its session on the way to a refused stop
+        // or auto-terminate. Re-check after the claim in case the outer skip moved.
+        if (isVmGuarded(vm)) {
           await releaseIdempotency(supabase, { key, userId, action: "watchdog-cleanup" });
-          await timeline.failed(SOURCE, "watchdog-cleanup", `Stop not confirmed (${res.cloudState ?? "unknown"}): ${res.error ?? ""}`);
-          actions.push(`vm ${vm.id.slice(0, 8)}: stop FAILED — status left as ${vm.status}`);
+          skipped.push(`vm ${vm.id.slice(0, 8)}: protected`);
           continue;
         }
 
@@ -342,29 +510,218 @@ Deno.serve(async (req) => {
           .eq("vm_id", vm.id)
           .eq("status", "active");
 
+        let azureDeallocated = false;
+        let azureDeleted = false;
+        let nextStatus = hardDeleteAllowed ? "terminated" : "deallocated";
+        let promotedRunning = false;
+        let privateIp: string | null = null;
+
+        // CRITICAL (Lex soak): stuck_provisioning must cloud-check FIRST.
+        // If instance is Running → promote DB to running (+ IP); NEVER deallocate/stop.
+        // Only fail/soft-release when still creating / failed / not found.
+        const cloudProvider = await providerOf(supabase, vm.provider_account_id);
+        if (endedReason === "stuck_provisioning" && vm.azure_vm_id) {
+          try {
+            if (cloudProvider === "aws") {
+              const aws = await resolveAwsRuntime(supabase, vm.provider_account_id);
+              if (vm.region) aws.defaultRegion = String(vm.region);
+              const desc = await describeAwsInstance(aws, vm.azure_vm_id);
+              if (desc.state === "running") {
+                await applyPromoteToRunning(supabase, vm.id, desc.privateIp, desc.publicIp);
+                promotedRunning = true;
+                privateIp = desc.privateIp;
+                nextStatus = "running";
+                await timeline.success(SOURCE, "watchdog-reconcile", "Stuck provisioning was actually AWS running — promoted to running", {
+                  private_ip: privateIp,
+                });
+                const response = {
+                  success: true,
+                  vm_id: vm.id,
+                  azure_deallocated: false,
+                  azure_deleted: false,
+                  status: "running",
+                  ended_reason: "reconciled_running",
+                  correlation_id: correlationId,
+                  private_ip: privateIp,
+                };
+                await completeIdempotency(supabase, { key, userId, action: "watchdog-cleanup", response });
+                actions.push(`vm ${vm.id.slice(0, 8)}: stuck→running (aws instance running; no stop)`);
+                continue;
+              }
+              await timeline.start(SOURCE, "watchdog-cleanup", `Stuck provisioning AWS state=${desc.state} — releasing`, {
+                aws_state: desc.state,
+              });
+            } else {
+              const az = await azureFor(vm.provider_account_id);
+              const outcome = await reconcileProvisioningAgainstAzure(az, {
+                azureVmId: vm.azure_vm_id,
+                currentPrivateIp: null,
+              });
+              if (outcome.kind === "promoted") {
+                await applyPromoteToRunning(supabase, vm.id, outcome.private_ip, outcome.public_ip);
+                promotedRunning = true;
+                privateIp = outcome.private_ip;
+                nextStatus = "running";
+                await timeline.success(SOURCE, "watchdog-reconcile", "Stuck provisioning was actually Azure Running — promoted to running", {
+                  private_ip: privateIp,
+                });
+                const response = {
+                  success: true,
+                  vm_id: vm.id,
+                  azure_deallocated: false,
+                  azure_deleted: false,
+                  status: "running",
+                  ended_reason: "reconciled_running",
+                  correlation_id: correlationId,
+                  private_ip: privateIp,
+                };
+                await completeIdempotency(supabase, { key, userId, action: "watchdog-cleanup", response });
+                actions.push(`vm ${vm.id.slice(0, 8)}: stuck→running (azure PowerState/running; no dealloc)`);
+                continue;
+              }
+              // mapped failed/stopped/deallocated or still_provisioning / unavailable → fall through to soft/hard release
+              if (outcome.kind === "mapped") {
+                await timeline.start(SOURCE, "watchdog-cleanup", `Stuck provisioning Azure mapped to ${outcome.status} — releasing`, {
+                  azure_mapped: outcome.status,
+                });
+              }
+            }
+          } catch (e) {
+            await timeline.failed(
+              SOURCE,
+              cloudProvider === "aws" ? "aws-reconcile" : "azure-reconcile",
+              e instanceof Error ? e.message : "Cloud reconcile failed; proceeding to soft release",
+            );
+          }
+        }
+
+        let stopConfirmed = !vm.azure_vm_id;
+        if (!promotedRunning && vm.azure_vm_id && !hardDeleteAllowed) {
+          // Stop-confirm: write deallocated only when the cloud reports a FINAL
+          // state. Transitional / budget exhaustion is pending, not success.
+          try {
+            const observed = await describeCloudState(supabase, azureFor, vm);
+            await timeline.start(SOURCE, "watchdog-cleanup", `Cloud state before stop: ${observed}`, {
+              cloud_state: observed,
+            });
+          } catch (e) {
+            console.error("watchdog describeCloudState:", e instanceof Error ? e.message : e);
+          }
+          const res = await stopVmHonest(supabase, azureFor, vm, {
+            finalStatus: "deallocated",
+            reason: endedReason,
+            endedBy: SOURCE,
+          }, stopBudget);
+          if (res.code === "VM_PROTECTED") {
+            await releaseIdempotency(supabase, { key, userId, action: "watchdog-cleanup" });
+            actions.push(`vm ${vm.id.slice(0, 8)}: protected — stop refused`);
+            continue;
+          }
+          await auditSweep(supabase, {
+            actorType: "watchdog",
+            source: SOURCE,
+            vm,
+            action: "vm.stop",
+            result: stopAuditResult(res),
+            reason: endedReason,
+            priorStatus: vm.status,
+            cloudState: res.cloudState,
+            error: res.error ?? null,
+            correlationId,
+          });
+          if (res.pending) await markStopPending(supabase, vm.id, { reason: endedReason, by: SOURCE });
+          if (!res.ok) {
+            await releaseIdempotency(supabase, { key, userId, action: "watchdog-cleanup" });
+            await timeline.failed(
+              SOURCE,
+              "watchdog-cleanup",
+              `Stop not confirmed (${res.cloudState ?? "unknown"}): ${res.error ?? ""}`,
+            );
+            actions.push(`vm ${vm.id.slice(0, 8)}: stop pending/failed — status left as ${vm.status}`);
+            continue;
+          }
+          stopConfirmed = true;
+          azureDeallocated = true;
+          nextStatus = "deallocated";
+        } else if (!promotedRunning && vm.azure_vm_id && hardDeleteAllowed) {
+          // ALLOW_AUTO_TERMINATE stays default off. Ordering below is unchanged
+          // for an unguarded VM. A guarded VM never reaches the delete.
+          if (isVmGuarded(vm)) {
+            await releaseIdempotency(supabase, { key, userId, action: "watchdog-cleanup" });
+            actions.push(`vm ${vm.id.slice(0, 8)}: protected — auto-terminate skipped`);
+            continue;
+          }
+          // stopConfirmed becomes true only after terminate/delete succeeds.
+          // A thrown or false delete leaves the Hub row in place.
+          try {
+            if (cloudProvider === "aws") {
+              const aws = await resolveAwsRuntime(supabase, vm.provider_account_id);
+              if (vm.region) aws.defaultRegion = String(vm.region);
+              await terminateAwsInstance(aws, vm.azure_vm_id);
+              azureDeleted = true;
+              stopConfirmed = true;
+            } else {
+              const az = await azureFor(vm.provider_account_id);
+              const vmName = extractVmName(vm.azure_vm_id);
+              azureDeleted = await deleteAzureVM(az.token, az.subscriptionId, az.resourceGroup, vmName);
+              if (azureDeleted) stopConfirmed = true;
+            }
+          } catch (e) {
+            await timeline.failed(
+              SOURCE,
+              cloudProvider === "aws" ? "aws-terminate" : "azure-delete",
+              e instanceof Error ? e.message : "Cloud action failed",
+            );
+          }
+        }
+
+        if (!stopConfirmed && vm.azure_vm_id) {
+          continue;
+        }
+
+        // Soft path writes deallocated only after a confirmed stop (or when
+        // there is no cloud id). Hard path (ALLOW_AUTO_TERMINATE, default off)
+        // records terminated only after terminate/delete returns success.
+        await markVmEnded(supabase, vm.id, {
+          status: nextStatus,
+          ended_by: SOURCE,
+          ended_reason: endedReason,
+          ended_at: nowIso,
+        });
+
         const label = vm.azure_vm_id ? extractVmName(vm.azure_vm_id) : vm.id.slice(0, 8);
         await notifyLearnerAndAdmins(supabase, {
           userId: vm.user_id,
           type: endedReason === "stuck_provisioning" ? "lab_stuck" : "lab_expired",
-          title: "Lab window expired — VM deallocated",
-          message: `Lab VM ${label} was soft-stopped (deallocated). Reason: ${endedReason}. Resources are held, not deleted.`,
+          title: hardDeleteAllowed
+            ? "Lab terminated by watchdog"
+            : "Lab window expired — VM deallocated",
+          message: hardDeleteAllowed
+            ? `Lab VM ${label} was hard-terminated (ALLOW_AUTO_TERMINATE). Reason: ${endedReason}.`
+            : `Lab VM ${label} was soft-stopped (deallocated). Reason: ${endedReason}. Resources are held, not deleted.`,
         });
 
         const response = {
           success: true,
           vm_id: vm.id,
-          cloud_stopped: true,
-          cloud_state: res.cloudState,
-          status: "deallocated",
+          azure_deallocated: azureDeallocated,
+          azure_deleted: azureDeleted,
+          status: nextStatus,
           ended_reason: endedReason,
           correlation_id: correlationId,
         };
         await completeIdempotency(supabase, { key, userId, action: "watchdog-cleanup", response });
-        await timeline.success(SOURCE, "watchdog-cleanup", "Expired lab soft-deallocated by watchdog", {
-          cloud_state: res.cloudState,
-          status: "deallocated",
+        await timeline.success(SOURCE, "watchdog-cleanup", hardDeleteAllowed
+          ? "Expired lab terminated by watchdog (ALLOW_AUTO_TERMINATE)"
+          : "Expired lab soft-deallocated by watchdog", {
+          azure_deallocated: azureDeallocated,
+          azure_deleted: azureDeleted,
+          status: nextStatus,
         });
-        actions.push(`vm ${vm.id.slice(0, 8)}: deallocated (cloud ${res.cloudState})`);
+        actions.push(
+          `vm ${vm.id.slice(0, 8)}: ${nextStatus}` +
+            (azureDeleted ? " (azure deleted)" : azureDeallocated ? " (azure deallocated)" : " (db only)"),
+        );
       } catch (e) {
         await releaseIdempotency(supabase, { key, userId, action: "watchdog-cleanup" });
         await timeline.failed(SOURCE, "watchdog-cleanup", e instanceof Error ? e.message : "Watchdog cleanup failed");
@@ -372,18 +729,8 @@ Deno.serve(async (req) => {
       }
     }
 
-    if (dryRun) {
-      return jsonResponse({
-        dry_run: true,
-        correlation_id: correlationId,
-        protected_ids_count: protectedIds.size,
-        only_vm_ids: onlyVmIds,
-        policy: "stop_only",
-        ...report,
-      });
-    }
-    // Expire stale public-cloud access sessions too. G4: scoped runs skip this.
-    const { data: expiredAccess } = onlyVmIds ? { data: [] } : await supabase
+    // Expire stale public-cloud access sessions too.
+    const { data: expiredAccess } = await supabase
       .from("access_sessions")
       .select("id")
       .in("status", ["created", "active"])
@@ -406,8 +753,8 @@ Deno.serve(async (req) => {
       actions,
       skipped,
       checked_at: nowIso,
-      protected_ids_count: protectedIds.size,
-      policy: "stop_only",
+      allow_auto_terminate: hardDeleteAllowed,
+      policy: "soft_expiry_deallocate",
     });
   } catch (e) {
     console.error("labs-watchdog failed:", e);

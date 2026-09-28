@@ -5,8 +5,8 @@
  * never by merely being assigned a grant. A grant unlocks the lab; the wallet
  * tracks the minutes.
  *
- * Persistent labs are prepaid too — they keep the same allocated minutes and
- * additionally carry an IST access window (start/end date, Asia/Kolkata).
+ * Persistent labs use the same prepaid duration pool PLUS a start/end date
+ * access window (Asia/Kolkata) — not unlimited minutes and not a 24/7 always-on VM.
  * Soft-expiry fires at end_date EOD IST, or when remaining minutes hit zero —
  * always deallocate + notify, never a silent terminate.
  */
@@ -99,33 +99,40 @@ export function formatMinutes(minutes: number): string {
   return m ? `${h}h ${m}m` : `${h}h`;
 }
 
-/** Start is blocked when minutes are exhausted or the date window has ended. */
+/** Start/Launch is blocked when minutes are exhausted or the persistent window ended. */
 export function isStartBlocked(wallet: LabWallet): boolean {
   return wallet.exhausted || wallet.windowEnded;
 }
 
-/** Learner-visible equation, e.g. "1200 − 40 = 1160". */
+/** Human equation e.g. "1200 − 40 = 1160". */
 export function walletEquation(wallet: LabWallet): string {
   return `${wallet.allocatedMinutes} − ${wallet.usedMinutes} = ${wallet.remainingMinutes}`;
 }
 
 export function startBlockedMessage(wallet: LabWallet): string {
-  if (wallet.windowEnded) return LAB_WINDOW_ENDED_TOAST;
-  if (wallet.exhausted) return LAB_MINUTES_EXHAUSTED_TOAST;
+  if (wallet.windowEnded) {
+    return "This lab’s date window has ended. Start is blocked. Your machine is held (not deleted) — contact Ops for an extension.";
+  }
+  if (wallet.exhausted) {
+    return `Lab minutes used up (${walletEquation(wallet)}). Start is blocked until more minutes are granted. Your machine is held (not deleted).`;
+  }
   return "";
 }
 
-/** 15i SoT exact copy (mirrors supabase/functions/_shared/lab-wallet.ts). */
-export const LAB_MINUTES_EXHAUSTED_TOAST = "No minute quota available. Please contact admin.";
-export const LAB_WINDOW_ENDED_TOAST =
-  "This lab's access period has ended (end date passed). It can no longer be started — please contact admin for an extension.";
+/**
+ * Admin Start is an override. The client wallet pre-check must not block it.
+ * Learners (adminOverride false) still get the pre-check; the server enforces too.
+ */
+export function shouldRunClientWalletPrecheck(adminOverride: boolean): boolean {
+  return !adminOverride;
+}
 
 export type VmWalletBlock = { code: "LAB_MINUTES_EXHAUSTED" | "LAB_WINDOW_ENDED"; message: string };
 
 /**
- * 15i: wallet gate for a specific VM, computed against the VM OWNER's usage
- * (so Admin Start / barge-in sees the learner's minutes). Returns null when
- * remint/connect is allowed. Date window is checked before minutes.
+ * Wallet gate for a specific VM, computed against the VM owner's usage
+ * (Admin Start / barge-in sees the learner's minutes). Null when remint is allowed.
+ * Date window is checked before minutes. Copy matches startBlockedMessage.
  */
 export async function fetchVmWalletBlock(vmId: string): Promise<VmWalletBlock | null> {
   const { supabase } = await import("@/integrations/supabase/client");
@@ -144,7 +151,7 @@ export async function fetchVmWalletBlock(vmId: string): Promise<VmWalletBlock | 
     .eq("lab_template_id", vm.lab_template_id)
     .limit(500);
   const wallet = buildLabWallet({ ...tpl, id: vm.lab_template_id }, (sessions ?? []) as WalletSession[]);
-  if (wallet.windowEnded) return { code: "LAB_WINDOW_ENDED", message: LAB_WINDOW_ENDED_TOAST };
-  if (wallet.exhausted) return { code: "LAB_MINUTES_EXHAUSTED", message: LAB_MINUTES_EXHAUSTED_TOAST };
+  if (wallet.windowEnded) return { code: "LAB_WINDOW_ENDED", message: startBlockedMessage(wallet) };
+  if (wallet.exhausted) return { code: "LAB_MINUTES_EXHAUSTED", message: startBlockedMessage(wallet) };
   return null;
 }
