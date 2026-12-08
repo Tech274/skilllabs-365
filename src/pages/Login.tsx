@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,9 +9,11 @@ import { useAuth } from "@/hooks/use-auth";
 import { toast } from "sonner";
 import { Monitor, Lock, Mail } from "lucide-react";
 import { readStoredHandoff } from "@/lib/skilltrack-handoff";
+import { roleHome, safeNext } from "@/lib/auth-redirect";
 
 const Login = () => {
   const { session, loading, role } = useAuth();
+  const [searchParams] = useSearchParams();
   const handoff = readStoredHandoff();
   const [email, setEmail] = useState(handoff?.email ?? "");
   const [password, setPassword] = useState("");
@@ -24,18 +26,24 @@ const Login = () => {
 
   if (loading) return null;
   if (session) {
-    const dest = role === "admin" || role === "super_admin" ? "/" : role === "instructor" ? "/instructor" : "/student";
+    // Honour ?next= (set by the route guards and by OAuthConsent) once signed in.
+    const dest = safeNext(searchParams.get("next")) ?? roleHome(role);
     return <Navigate to={dest} replace />;
   }
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) {
-      toast.error(error.message);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) {
+        toast.error(error.message);
+      }
+    } catch {
+      toast.error("Could not reach the server. Check your connection and try again.");
+    } finally {
+      setSubmitting(false);
     }
-    setSubmitting(false);
   };
 
   const continueAs = handoff?.email?.trim();
@@ -72,7 +80,12 @@ const Login = () => {
               </div>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="password">Password</Label>
+                <Link to="/forgot-password" className="text-sm text-primary hover:underline">
+                  Forgot password?
+                </Link>
+              </div>
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 <Input
