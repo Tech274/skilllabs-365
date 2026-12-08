@@ -61,3 +61,20 @@ export function loginPathFor(pathname: string, search = ""): string {
   if (pathname === "/" || !safeNext(target)) return "/login";
   return `/login?next=${encodeURIComponent(target)}`;
 }
+
+export const RESET_PASSWORD_PATH = "/reset-password";
+export const MIN_PASSWORD_LENGTH = 6;
+
+/**
+ * Supabase reports a bad or expired email link as `error_description` in the
+ * URL fragment (or the query string). Returns a user-facing sentence, or null.
+ */
+export function readAuthLinkError(hash: string, search: string): string | null {
+  const params = new URLSearchParams(hash.replace(/^#/, ""));
+  const query = new URLSearchParams(search);
+  const code = params.get("error_code") ?? query.get("error_code");
+  const description = params.get("error_description") ?? query.get("error_description");
+  if (!code && !description) return null;
+  if (code === "otp_expired") return "This reset link has expired or was already used.";
+  return description ? description.replace(/\+/g, " ") : "This reset link is invalid.";
+}

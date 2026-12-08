@@ -55,3 +55,19 @@ describe("loginPathFor", () => {
     expect(loginPathFor("/login")).toBe("/login");
   });
 });
+
+import { readAuthLinkError } from "@/lib/auth-redirect";
+
+describe("readAuthLinkError", () => {
+  it("returns null for a normal recovery link", () => {
+    expect(readAuthLinkError("#access_token=x&type=recovery", "")).toBeNull();
+    expect(readAuthLinkError("", "")).toBeNull();
+  });
+  it("maps an expired link", () => {
+    expect(readAuthLinkError("#error=access_denied&error_code=otp_expired", "")).toMatch(/expired/);
+  });
+  it("falls back to the description from the fragment or query", () => {
+    expect(readAuthLinkError("#error_description=Bad+thing+happened", "")).toBe("Bad thing happened");
+    expect(readAuthLinkError("", "?error_description=Nope")).toBe("Nope");
+  });
+});

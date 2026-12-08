@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/use-auth";
+import { safeNext } from "@/lib/auth-redirect";
 import {
   captureHandoffFromLocation,
   logHandoffEvent,
@@ -29,7 +30,13 @@ export function SkillTrackHandoffCapture() {
 
     // Strip query from URL after capture so refreshes stay clean (storage keeps context).
     if (location.search && stored.handoff) {
-      navigate({ pathname: location.pathname, search: "" }, { replace: true });
+      // Keep a valid ?next= (set by the route guards / OAuth consent) and any URL fragment
+      // (Supabase auth links carry their tokens there); drop only the handoff params.
+      const next = safeNext(new URLSearchParams(location.search).get("next"));
+      const search = next ? `?next=${encodeURIComponent(next)}` : "";
+      if (location.search !== search) {
+        navigate({ pathname: location.pathname, search, hash: location.hash }, { replace: true });
+      }
     }
 
     if (!session && stored.handoff === "skilltrack" && location.pathname === "/") {
@@ -41,7 +48,7 @@ export function SkillTrackHandoffCapture() {
       const dest = role === "admin" ? "/" : role === "instructor" ? "/instructor" : "/student";
       if (dest !== "/") navigate(dest, { replace: true });
     }
-  }, [location.search, location.pathname, session, loading, role, navigate]);
+  }, [location.search, location.pathname, location.hash, session, loading, role, navigate]);
 
   return null;
 }
