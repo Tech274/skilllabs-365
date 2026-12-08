@@ -1,7 +1,6 @@
 import { useAuth } from "@/hooks/use-auth";
-import { Navigate } from "react-router-dom";
-
-type AppRole = "admin" | "instructor" | "student" | "super_admin" | "content_admin";
+import { Navigate, useLocation } from "react-router-dom";
+import { loginPathFor, roleHome, type AppRole } from "@/lib/auth-redirect";
 
 interface RoleProtectedRouteProps {
   children: React.ReactNode;
@@ -10,6 +9,7 @@ interface RoleProtectedRouteProps {
 
 const RoleProtectedRoute = ({ children, allowedRoles }: RoleProtectedRouteProps) => {
   const { session, loading, role } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -20,7 +20,7 @@ const RoleProtectedRoute = ({ children, allowedRoles }: RoleProtectedRouteProps)
   }
 
   if (!session) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to={loginPathFor(location.pathname, location.search)} replace />;
   }
 
   const effectiveAllowed =
@@ -29,12 +29,11 @@ const RoleProtectedRoute = ({ children, allowedRoles }: RoleProtectedRouteProps)
       : allowedRoles;
 
   if (role && !effectiveAllowed.includes(role)) {
-    const redirectPath =
-      role === "admin" || role === "super_admin"
-        ? "/"
-        : role === "instructor"
-          ? "/instructor"
-          : "/student";
+    const redirectPath = roleHome(role);
+    // Roles without a dedicated dashboard (content_admin, org_*) land on /student,
+    // which only lists "student". Redirecting to the page we are already on loops
+    // forever, so render it instead.
+    if (redirectPath === location.pathname) return <>{children}</>;
     return <Navigate to={redirectPath} replace />;
   }
 

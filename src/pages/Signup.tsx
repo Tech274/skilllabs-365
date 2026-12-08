@@ -9,6 +9,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { toast } from "sonner";
 import { Monitor, Lock, Mail, User } from "lucide-react";
 import { readStoredHandoff } from "@/lib/skilltrack-handoff";
+import { roleHome } from "@/lib/auth-redirect";
 
 const Signup = () => {
   const { session, loading, role } = useAuth();
@@ -25,27 +26,37 @@ const Signup = () => {
 
   if (loading) return null;
   if (session) {
-    const dest = role === "admin" || role === "super_admin" ? "/" : role === "instructor" ? "/instructor" : "/student";
-    return <Navigate to={dest} replace />;
+    return <Navigate to={roleHome(role)} replace />;
   }
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: { display_name: displayName },
-        emailRedirectTo: window.location.origin,
-      },
-    });
-    if (error) {
-      toast.error(error.message);
-    } else {
-      toast.success("Check your email to confirm your account.");
+    try {
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: { display_name: displayName },
+          emailRedirectTo: window.location.origin,
+        },
+      });
+      if (error) {
+        toast.error(error.message);
+      } else if (data.session) {
+        // Email confirmation is off: the user is already signed in and is redirected above.
+        toast.success("Account created.");
+      } else if (data.user && data.user.identities?.length === 0) {
+        // Supabase hides "already registered" behind an empty identities list.
+        toast.error("An account with this email already exists. Please sign in instead.");
+      } else {
+        toast.success("Check your email to confirm your account.");
+      }
+    } catch {
+      toast.error("Could not reach the server. Check your connection and try again.");
+    } finally {
+      setSubmitting(false);
     }
-    setSubmitting(false);
   };
 
   const continueAs = handoff?.email?.trim();
