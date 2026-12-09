@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import ReactMarkdown from "react-markdown";
+import { supabase } from "@/integrations/supabase/client";
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -66,11 +67,21 @@ export function AiChatPanel({ context }: AiChatPanelProps) {
     };
 
     try {
+      // The chat function authenticates the signed-in user, so send their
+      // session token — the publishable key is rejected as unauthorized.
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (!accessToken) {
+        upsertAssistant("Please sign in again to use the assistant.");
+        setIsStreaming(false);
+        return;
+      }
       const resp = await fetch(CHAT_URL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+          apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify({
           messages: updatedMessages,
@@ -84,7 +95,7 @@ export function AiChatPanel({ context }: AiChatPanelProps) {
         try {
           const parsed = JSON.parse(errBody);
           if (parsed.error) errorMsg = parsed.error;
-        } catch {}
+        } catch { /* non-fatal: ignore malformed stream chunk */ }
         upsertAssistant(errorMsg);
         setIsStreaming(false);
         return;
@@ -139,7 +150,7 @@ export function AiChatPanel({ context }: AiChatPanelProps) {
             const parsed = JSON.parse(jsonStr);
             const content = parsed.choices?.[0]?.delta?.content as string | undefined;
             if (content) upsertAssistant(content);
-          } catch {}
+          } catch { /* non-fatal: ignore malformed stream chunk */ }
         }
       }
     } catch (err) {

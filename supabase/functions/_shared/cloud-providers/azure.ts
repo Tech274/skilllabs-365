@@ -63,13 +63,27 @@ function resolveScope(cfg: Record<string, unknown>, defaults: Record<string, unk
   return `/subscriptions/${sub}`;
 }
 
+/** Azure rejects GUIDs pasted without hyphens; restore the canonical 8-4-4-4-12 shape. */
+export function normalizeRoleGuid(value: string): string {
+  const v = value.trim();
+  const bare = v.replace(/-/g, "");
+  if (/^[0-9a-f]{32}$/i.test(bare)) {
+    return `${bare.slice(0, 8)}-${bare.slice(8, 12)}-${bare.slice(12, 16)}-${bare.slice(16, 20)}-${bare.slice(20)}`.toLowerCase();
+  }
+  return v;
+}
+
 function resolveRoleDefinitionId(cfg: Record<string, unknown>, defaults: Record<string, unknown> | null, scope: string): string {
-  const raw = (cfg.role_definition_id as string | undefined)
+  const raw = ((cfg.role_definition_id as string | undefined)
     || (defaults?.role_definition_id as string | undefined)
-    || "acdd72a7-3385-48ef-bd42-f606fba81ae7"; // Reader (built-in)
-  if (raw.startsWith("/")) return raw;
+    || "acdd72a7-3385-48ef-bd42-f606fba81ae7").trim(); // Reader (built-in)
+  if (raw.startsWith("/")) {
+    const parts = raw.split("/");
+    parts[parts.length - 1] = normalizeRoleGuid(parts[parts.length - 1]);
+    return parts.join("/");
+  }
   // Scope-qualified built-in role
-  return `${scope.split("/resourceGroups/")[0]}/providers/Microsoft.Authorization/roleDefinitions/${raw}`;
+  return `${scope.split("/resourceGroups/")[0]}/providers/Microsoft.Authorization/roleDefinitions/${normalizeRoleGuid(raw)}`;
 }
 
 export async function createSession(ctx: CreateCtx): Promise<Result> {
@@ -127,7 +141,16 @@ export async function createSession(ctx: CreateCtx): Promise<Result> {
     body: JSON.stringify(body),
   });
   const text = await resp.text();
-  if (!resp.ok) throw new Error(`Azure role assignment failed (${resp.status}): ${text.slice(0, 500)}`);
+  if (!resp.ok) {
+    if (/RoleDefinitionDoesNotExist/i.test(text)) {
+      throw new Error(
+        `The Azure role set on this template does not exist in subscription scope ${scope}. ` +
+        `An administrator must correct the role definition ID (Admin → Access Catalogue → template → Azure binding), ` +
+        `or leave it blank to use the built-in Reader role.`,
+      );
+    }
+    throw new Error(`Azure role assignment failed (${resp.status}): ${text.slice(0, 500)}`);
+  }
   const json = JSON.parse(text);
 
   const assignmentId: string = json?.id || assignmentPath.split("?")[0];

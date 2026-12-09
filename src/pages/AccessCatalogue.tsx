@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Plus, Search, Cloud, BookOpen, Users as UsersIcon, Clock, CreditCard, Filter } from "lucide-react";
+import { Plus, Search, Cloud, BookOpen, Users as UsersIcon, Clock, CreditCard, Filter, Zap } from "lucide-react";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -15,9 +15,10 @@ import { Switch } from "@/components/ui/switch";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import {
-  PROVIDER_META, TEMPLATE_STATUS_STYLE, formatDuration, formatCredit,
+  ACTIVE_CLOUD_PROVIDERS, PROVIDER_META, TEMPLATE_STATUS_STYLE, formatDuration, formatCredit, bindingFieldsFor,
   type AccessTemplate, type CloudProvider,
 } from "@/lib/cloud-access";
+
 
 interface TemplateWithCounts extends AccessTemplate {
   batch_count?: number;
@@ -33,9 +34,13 @@ const emptyDraft = {
   credit_limit: 50,
   session_duration_minutes: 60,
   region: "us-east-1",
+  max_sessions: null as number | null,
   self_enroll: false,
   refresh_allowed: true,
+  provider_config: {} as Record<string, string>,
+
 };
+
 
 export default function AccessCatalogue() {
   const navigate = useNavigate();
@@ -47,6 +52,8 @@ export default function AccessCatalogue() {
   const [createOpen, setCreateOpen] = useState(false);
   const [draft, setDraft] = useState(emptyDraft);
   const [saving, setSaving] = useState(false);
+  // Which templates have a step-by-step guide, and whether learners can see it.
+  const [guideStatus, setGuideStatus] = useState<Record<string, string>>({});
 
   const fetchTemplates = async () => {
     setLoading(true);
@@ -65,10 +72,15 @@ export default function AccessCatalogue() {
     let bCounts: Record<string, number> = {};
     let wbCounts: Record<string, number> = {};
     if (ids.length) {
-      const [{ data: bRows }, { data: wbRows }] = await Promise.all([
+      const [{ data: bRows }, { data: wbRows }, { data: gRows }] = await Promise.all([
         supabase.from("template_batches").select("template_id").in("template_id", ids),
         supabase.from("template_workspace_batches").select("template_id").in("template_id", ids),
+        supabase.from("lab_guides").select("access_template_id, status").in("access_template_id", ids),
       ]);
+      setGuideStatus((gRows || []).reduce<Record<string, string>>((acc, r) => {
+        if (r.access_template_id) acc[r.access_template_id] = r.status;
+        return acc;
+      }, {}));
       bCounts = (bRows || []).reduce<Record<string, number>>((acc, r) => {
         if (r.template_id) acc[r.template_id] = (acc[r.template_id] || 0) + 1;
         return acc;
@@ -91,6 +103,7 @@ export default function AccessCatalogue() {
   useEffect(() => { fetchTemplates(); }, []);
 
   const filtered = templates.filter((t) => {
+    if (!ACTIVE_CLOUD_PROVIDERS.some((provider) => provider === t.provider)) return false;
     if (providerFilter !== "all" && t.provider !== providerFilter) return false;
     if (statusFilter !== "all" && t.status !== statusFilter) return false;
     if (search && !t.name.toLowerCase().includes(search.toLowerCase())) return false;
@@ -104,11 +117,15 @@ export default function AccessCatalogue() {
     }
     setSaving(true);
     const { data: { user } } = await supabase.auth.getUser();
+    const provider_config = Object.fromEntries(
+      Object.entries(draft.provider_config).filter(([, v]) => v && v.trim()),
+    );
     const { data, error } = await supabase
       .from("access_templates")
-      .insert({ ...draft, created_by: user?.id })
+      .insert({ ...draft, provider_config, created_by: user?.id })
       .select()
       .single();
+
     setSaving(false);
     if (error) {
       toast({ title: "Failed to create", description: error.message, variant: "destructive" });
@@ -151,7 +168,6 @@ export default function AccessCatalogue() {
               <SelectItem value="all">All Providers</SelectItem>
               <SelectItem value="aws">AWS</SelectItem>
               <SelectItem value="azure">Azure</SelectItem>
-              <SelectItem value="gcp">GCP</SelectItem>
             </SelectContent>
           </Select>
           <Select value={statusFilter} onValueChange={setStatusFilter}>
@@ -176,7 +192,7 @@ export default function AccessCatalogue() {
             icon={Cloud}
             title={templates.length === 0 ? "No templates yet" : "No templates match your filters"}
             description={templates.length === 0
-              ? "Create your first cloud access template to publish session-based access to AWS, Azure, or GCP consoles."
+              ? "Create your first cloud access template to publish session-based access to AWS or Azure consoles."
               : "Try adjusting search or filter to see more templates."}
             hint={templates.length === 0 ? 'Click "New Template" to start.' : undefined}
           />
@@ -198,9 +214,21 @@ export default function AccessCatalogue() {
                       <span className={`text-xs font-mono font-semibold uppercase tracking-wider ${meta.color}`}>
                         {meta.label}
                       </span>
-                      <Badge variant="outline" className={TEMPLATE_STATUS_STYLE[t.status] || ""}>
-                        {t.status}
-                      </Badge>
+                      <div className="flex items-center gap-1.5">
+                        {guideStatus[t.id] && (
+                          <Badge
+                            variant="outline"
+                            className={guideStatus[t.id] === "published"
+                              ? "text-success border-success/40 bg-success/10"
+                              : "text-warning border-warning/40 bg-warning/10"}
+                          >
+                            {guideStatus[t.id] === "published" ? "Guide" : "Guide draft"}
+                          </Badge>
+                        )}
+                        <Badge variant="outline" className={TEMPLATE_STATUS_STYLE[t.status] || ""}>
+                          {t.status}
+                        </Badge>
+                      </div>
                     </div>
                     <h3 className="mt-2 text-base font-semibold text-foreground line-clamp-1">{t.name}</h3>
                     <p className="text-xs text-muted-foreground line-clamp-2 mt-1 min-h-[2rem]">
@@ -224,7 +252,16 @@ export default function AccessCatalogue() {
                       <CreditCard className="h-3.5 w-3.5" />
                       <span>{formatCredit(t.credit_limit)} credit</span>
                     </div>
+                    <div className="col-span-2 flex items-center gap-1.5 text-muted-foreground">
+                      <Zap className="h-3.5 w-3.5" />
+                      <span>
+                        {t.max_sessions
+                          ? `${t.sessions_used ?? 0}/${t.max_sessions} sessions used`
+                          : `${t.sessions_used ?? 0} sessions used · unlimited`}
+                      </span>
+                    </div>
                   </div>
+
                   <div className="px-4 pb-4">
                     <Button variant="ghost" size="sm" className="w-full text-primary group-hover:bg-primary/10">
                       View Template →
@@ -237,7 +274,7 @@ export default function AccessCatalogue() {
         )}
 
         <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-          <DialogContent className="max-w-lg">
+          <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>New Access Template</DialogTitle>
             </DialogHeader>
@@ -253,12 +290,14 @@ export default function AccessCatalogue() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <Label>Provider</Label>
-                  <Select value={draft.provider} onValueChange={(v) => setDraft({ ...draft, provider: v as CloudProvider })}>
+                  <Select
+                    value={draft.provider}
+                    onValueChange={(v) => setDraft({ ...draft, provider: v as CloudProvider, provider_config: {} })}
+                  >
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="aws">AWS</SelectItem>
                       <SelectItem value="azure">Azure</SelectItem>
-                      <SelectItem value="gcp">GCP (coming soon)</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -278,7 +317,48 @@ export default function AccessCatalogue() {
                   <Label>Credit limit</Label>
                   <Input type="number" min={0} step="0.01" value={draft.credit_limit} onChange={(e) => setDraft({ ...draft, credit_limit: Number(e.target.value) })} />
                 </div>
+                <div>
+                  <Label>Total sessions</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    placeholder="Unlimited"
+                    value={draft.max_sessions ?? ""}
+                    onChange={(e) =>
+                      setDraft({ ...draft, max_sessions: e.target.value === "" ? null : Number(e.target.value) })}
+                  />
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    Blank = unlimited. The template is archived automatically once every session is used.
+                  </p>
+                </div>
               </div>
+
+
+              <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-3">
+                <div>
+                  <Label className="text-xs uppercase tracking-wider text-muted-foreground">
+                    {PROVIDER_META[draft.provider].label} access binding
+                  </Label>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    What the platform hands out when a learner starts a session. Leave blank to inherit the
+                    resource provider account defaults.
+                  </p>
+                </div>
+                {bindingFieldsFor(draft.provider).map((f) => (
+                  <div key={f.key}>
+                    <Label className="text-xs">{f.label}</Label>
+                    <Input
+                      value={draft.provider_config[f.key] ?? ""}
+                      placeholder={f.placeholder}
+                      onChange={(e) =>
+                        setDraft({ ...draft, provider_config: { ...draft.provider_config, [f.key]: e.target.value } })
+                      }
+                    />
+                    {f.hint && <p className="text-[11px] text-muted-foreground mt-1">{f.hint}</p>}
+                  </div>
+                ))}
+              </div>
+
               <div className="flex items-center justify-between pt-1">
                 <Label className="text-xs">Allow self-enrollment</Label>
                 <Switch checked={draft.self_enroll} onCheckedChange={(v) => setDraft({ ...draft, self_enroll: v })} />

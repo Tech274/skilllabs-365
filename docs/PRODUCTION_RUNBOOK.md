@@ -88,7 +88,7 @@ npm run functions:test    # deno test supabase/functions/
 | `provision-lab` | student/instructor | JWT + Azure preflight + budget cap |
 | `check-vm-status` | owner / admin | `requireUser` + `requireOwnerOrAdmin` |
 | `guacamole-proxy` | owner / admin | JWT + VM ownership; scoped Guacamole token |
-| `cleanup-idle-labs` | cron (`x-cron-secret` for the scheduled run and `expiry-preview`; service role still works), admin, **student `cancel-provisioning` / `learner-leave` / `start-vm`** | `x-cron-secret` only for `auto-cleanup` and read-only `expiry-preview`; otherwise `requireAdmin`, or `requireUser` + `requireOwnerOrAdmin` for the student actions |
+| `cleanup-idle-labs` | cron (service role), admin, **student `cancel-provisioning` only** | `requireAdmin`, or `requireUser` + `requireOwnerOrAdmin` for cancel |
 | `cloud-access-session` | student | JWT + `user_can_access_template` |
 | `cloud-provider-config`, `cloud-provider-health`, `azure-quota`, `daily-report`, `ai-health` | admin | `requireAdmin` |
 | `ai-assistant`, `ai-chat` | signed-in user | `requireUser` + quota + circuit breaker |
@@ -118,14 +118,12 @@ npm run functions:test    # deno test supabase/functions/
   → end active sessions, **deallocate** (never delete), notify learner + admins.
   Azure OS-level `stopped` still bills compute, so it is deallocated too. The
   run response carries `soft_expiry: { mode, mode_configured, mode_warning, scanned, due, deallocated, stop_failed, held_skipped, dry_run_due, template_unknown_skipped }`.
-  * `SOFT_EXPIRY_MODE` secret: explicit `legacy` (enforce only what the old
+  * `SOFT_EXPIRY_MODE` secret: unset/empty = `legacy` (enforce only what the old
     sweep enforced; OS-stopped VMs and idle-past-expires_at are logged as
     `soft_expiry_dry_run_due`), `enforce` (full SCRUM-28 scope), `dry-run`
-    (report only), `off` (skip). **Unset, empty, or any other value (e.g.
-    `dry_run`, `disabled`) fails safe to `dry-run`**, logs
-    `soft_expiry_mode_invalid` and shows up as `soft_expiry.mode_warning`.
-    `legacy` is no longer the default. Flip to `enforce` or `legacy` only after
-    reviewing `expiry-preview`.
+    (report only), `off` (skip). **Any other value (e.g. `dry_run`, `disabled`)
+    fails safe to `dry-run`**, logs `soft_expiry_mode_invalid` and shows up as
+    `soft_expiry.mode_warning`. Flip to `enforce` only after reviewing `expiry-preview`.
   * **`SOFT_EXPIRY_MODE` only gates the soft-expiry sweep.** The idle pass, the
     orphan pass (incl. Cancel retries) and the stuck-provisioning pass run in
     every mode, including `off` (product decision). Note: `legacy` pages up to
@@ -185,31 +183,7 @@ Job 1 is inactive. Jobs 4 and 9 are active. Job 9's function defaults to
 dry-run and writes nothing (promotions included) unless
 `VM_RECONCILE_MODE=apply` or `VM_RECONCILE_DRY_RUN=false`. The documented body
 also sends `dry_run: true`. Jobs 4 and 9 authenticate with `x-cron-secret`
-(Vault name `cron_shared_secret`) and `Authorization: Bearer <anon-key>`.
-The bearer is the anon key, not the service-role key.
-
-`cleanup-idle-labs`, `labs-watchdog`, and `vm-reconcile` share
-`cronSecretMatches` (`supabase/functions/_shared/cron-auth.ts`). The compare is
-constant-time, does not trim the header or the secret, and fails when
-`CRON_SHARED_SECRET` is unset or empty (an empty `x-cron-secret` is also a
-failure). `cleanup-idle-labs` accepts that header for the scheduled cleanup
-(`{}`, which is `auto-cleanup`; `scheduled-cleanup` is the same pass) and for
-`expiry-preview` (read-only: no writes, no cloud calls). A valid cron secret
-does not authorize `stop-vm`, `delete-vm`, `cancel-provisioning`, `start-vm`
-(including the admin wallet override), `purge-failed`, `clear-guacamole`, or
-any other action: those return 403 and are not run as the scheduled cleanup.
-Service-role and admin callers that do not present a matching cron secret are
-unchanged. `CLEANUP_HELD_VM_IDS` is unchanged: held VMs, including the built-in
-`bba27e8f` prefix and any extra id in that secret, are skipped
-(`soft_expiry.held_skipped`). A VM listed only in `VM_PROTECTED_IDS` is skipped
-the same way. Soft-expiry `dry-run` does not stop or delete. Unset, empty, or
-unrecognised `SOFT_EXPIRY_MODE` fails safe to `dry-run`. The
-`soft_expiry_mode_invalid` log is emitted once per cold start; every run still
-reports `mode_warning`. Explicit `legacy`, `enforce`, `dry-run`, and `off`
-still mean what they meant before.
-
-Job 1 should send `x-cron-secret` from Vault `cron_shared_secret`, the same
-header jobs 4 and 9 send.
+(Vault name `cron_shared_secret`) and `Authorization`.
 
 Documentation only — do not execute while jobid 1 exists:
 
@@ -219,13 +193,9 @@ select cron.schedule(
   '*/5 * * * *',
   $$select net.http_post(
       url := 'https://<project-ref>.supabase.co/functions/v1/cleanup-idle-labs',
-      headers := jsonb_build_object(
-        'Content-Type', 'application/json',
-        'Authorization', 'Bearer <anon-key>',
-        'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_shared_secret')
-      ),
+      headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer ' || current_setting('app.service_role_key')),
       body := '{}'::jsonb
-  ) as request_id;$$
+  );$$
 );
 ```
 
@@ -241,7 +211,7 @@ select cron.schedule(
       url := 'https://<project-ref>.supabase.co/functions/v1/labs-watchdog',
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
-        'Authorization', 'Bearer <anon-key>',
+        'Authorization', 'Bearer ' || current_setting('app.service_role_key'),
         'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_shared_secret')
       ),
       body := '{}'::jsonb
@@ -259,7 +229,7 @@ select cron.schedule(
       url := 'https://<project-ref>.supabase.co/functions/v1/vm-reconcile',
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
-        'Authorization', 'Bearer <anon-key>',
+        'Authorization', 'Bearer ' || current_setting('app.service_role_key'),
         'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_shared_secret')
       ),
       body := '{"scope":"fleet","dry_run":true}'::jsonb

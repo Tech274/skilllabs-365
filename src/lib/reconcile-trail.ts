@@ -37,6 +37,7 @@ export interface TrailSummary {
 
 const FAILING = new Set(["failed", "retrying", "deferred"]);
 
+/** Groups trail rows per lab/provider, newest activity first. */
 export function summarizeTrail(rows: ReconcileTrailRow[]): TrailSummary[] {
   const map = new Map<string, TrailSummary>();
   for (const r of rows) {
@@ -64,6 +65,7 @@ export function summarizeTrail(rows: ReconcileTrailRow[]): TrailSummary[] {
   return [...map.values()].sort((a, b) => b.lastAt.localeCompare(a.lastAt));
 }
 
+/** Minutes a lab has been overdue for reconcile (0 when not overdue). */
 export function overdueMinutes(expiresAt: string | null, now = Date.now()): number {
   if (!expiresAt) return 0;
   const diff = now - new Date(expiresAt).getTime();

@@ -4,7 +4,10 @@
 // Guacamole connect, cancellation, cleanup) is written to
 // public.provisioning_events with a correlation id so the UI can stream a live
 // timeline and support can correlate a user report with function logs.
-import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+// Structural client type: edge functions pin different supabase-js versions,
+// and the class only ever uses `.from()`, so avoid a version-locked nominal type.
+// deno-lint-ignore no-explicit-any
+type SupabaseLike = { from: (table: string) => any };
 
 export type StepStatus = "running" | "success" | "failed" | "skipped";
 
@@ -14,6 +17,12 @@ export interface TimelineContext {
   vmId?: string | null;
   sessionId?: string | null;
   labTemplateId?: string | null;
+  /**
+   * Human-readable identity of the launch (lab name, owner, region, ...).
+   * Merged into every event detail and every log line so a failed launch can be
+   * traced without joining tables.
+   */
+  labels?: Record<string, unknown>;
 }
 
 /** Correlation id: caller-provided (`x-correlation-id`) or freshly minted. */
@@ -51,7 +60,7 @@ export class ProvisioningTimeline {
   private ctx: TimelineContext;
   private stepStart = new Map<string, number>();
 
-  constructor(private supabase: SupabaseClient, ctx: TimelineContext) {
+  constructor(private supabase: SupabaseLike, ctx: TimelineContext) {
     this.ctx = { ...ctx };
   }
 
@@ -61,7 +70,16 @@ export class ProvisioningTimeline {
 
   /** Attach ids discovered mid-flight (vm row, session row, template). */
   attach(patch: Partial<TimelineContext>): void {
-    this.ctx = { ...this.ctx, ...patch };
+    this.ctx = {
+      ...this.ctx,
+      ...patch,
+      labels: { ...(this.ctx.labels ?? {}), ...(patch.labels ?? {}) },
+    };
+  }
+
+  /** Current launch labels (lab name, owner, region, ...) for error messages. */
+  get labels(): Record<string, unknown> {
+    return { ...(this.ctx.labels ?? {}) };
   }
 
   private async write(
@@ -72,6 +90,11 @@ export class ProvisioningTimeline {
     detail?: unknown,
     durationMs?: number,
   ): Promise<void> {
+    const labels = this.ctx.labels ?? {};
+    console.log(
+      `[${source}][${step}][${status}] ${message ?? ""} ` +
+      JSON.stringify({ correlation_id: this.ctx.correlationId, vm_id: this.ctx.vmId ?? null, ...labels }),
+    );
     try {
       await this.supabase.from("provisioning_events").insert({
         correlation_id: this.ctx.correlationId,
@@ -83,7 +106,7 @@ export class ProvisioningTimeline {
         step,
         status,
         message: message ?? null,
-        detail: sanitizeDetail(detail),
+        detail: sanitizeDetail({ ...(this.ctx.labels ?? {}), ...((detail && typeof detail === "object") ? detail as Record<string, unknown> : {}) }),
         duration_ms: durationMs ?? null,
       });
     } catch (e) {

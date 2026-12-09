@@ -302,7 +302,7 @@ export function shouldKeepComputeUsage(key: string, skuFamilyKey?: string): bool
 /** Build per-family rows (limit / usage / remaining / family-only labsFit). */
 export function buildFamilyQuotaRows(
   metrics: QuotaMetric[],
-  skuVcpus = ASSUMED_LAB_SKU.vcpus,
+  skuVcpus: number = ASSUMED_LAB_SKU.vcpus,
 ): FamilyQuotaRow[] {
   const vcpus = Math.max(1, skuVcpus);
   const rows: FamilyQuotaRow[] = [];

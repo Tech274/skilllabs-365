@@ -1,8 +1,32 @@
 User-agent: Googlebot
 Allow: /
+Disallow: /admin/
+Disallow: /vms
+Disallow: /regions
+Disallow: /costs
+Disallow: /health
+Disallow: /security
+Disallow: /labs
+Disallow: /audit-log
+Disallow: /users
+Disallow: /settings
+Disallow: /reports
+Disallow: /.lovable/
 
 User-agent: Bingbot
 Allow: /
+Disallow: /admin/
+Disallow: /vms
+Disallow: /regions
+Disallow: /costs
+Disallow: /health
+Disallow: /security
+Disallow: /labs
+Disallow: /audit-log
+Disallow: /users
+Disallow: /settings
+Disallow: /reports
+Disallow: /.lovable/
 
 User-agent: Twitterbot
 Allow: /
@@ -12,3 +36,17 @@ Allow: /
 
 User-agent: *
 Allow: /
+Disallow: /admin/
+Disallow: /vms
+Disallow: /regions
+Disallow: /costs
+Disallow: /health
+Disallow: /security
+Disallow: /labs
+Disallow: /audit-log
+Disallow: /users
+Disallow: /settings
+Disallow: /reports
+Disallow: /.lovable/
+
+Sitemap: https://skillhub365.co.in/sitemap.xml

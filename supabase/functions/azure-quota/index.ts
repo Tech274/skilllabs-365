@@ -32,25 +32,30 @@ Deno.serve(async (req) => {
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
-    // Auth check
-    const authHeader = req.headers.get("authorization");
-    if (!authHeader?.startsWith("Bearer ")) {
+    // Auth check — validate the caller's JWT with the anon client so that
+    // asymmetric (signing-key) tokens verify correctly.
+    const authHeader = req.headers.get("authorization") ?? req.headers.get("Authorization");
+    const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (!token) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
         status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-    const token = authHeader.replace("Bearer ", "");
-    const { data: { user }, error: userError } = await supabase.auth.getUser(token);
-    if (userError || !user) {
+    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+
+    const { data: userData } = await supabase.auth.getUser(token);
+    const userId: string | null = userData?.user?.id ?? null;
+    if (!userId) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
         status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
     // Check admin role
-    const { data: hasAdmin } = await supabase.rpc("has_role", { _user_id: user.id, _role: "admin" });
+    const { data: hasAdmin } = await supabase.rpc("has_role", { _user_id: userId, _role: "admin" });
     if (!hasAdmin) {
       return new Response(JSON.stringify({ error: "Admin access required" }), {
         status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -64,6 +69,7 @@ Deno.serve(async (req) => {
     // Fetch compute usage for East US (primary region)
     const regions = ["eastus", "centralindia"];
     const quotaData: Record<string, any> = {};
+    const availableFamilies: Record<string, any> = {};
 
     for (const region of regions) {
       const res = await fetch(
@@ -75,26 +81,33 @@ Deno.serve(async (req) => {
         const data = await res.json();
         const usages = data.value || [];
 
-        // Extract key VM family quotas
-        const families = ["standardBSFamily", "standardDSv2Family", "standardDSv3Family", "cores"];
+        // Key families kept for the dashboard cards, plus every family that has
+        // an approved (non-zero) limit so admins can pick a usable VM size.
+        const families = ["standardBSFamily", "standardBasv2Family", "standardDSv2Family", "standardDSv3Family", "cores"];
         const regionQuota: any[] = [];
+        const available: any[] = [];
 
         for (const usage of usages) {
           const name = usage.name?.value || "";
-          if (families.includes(name) || name === "cores") {
-            regionQuota.push({
-              name: usage.name?.localizedValue || name,
-              currentUsage: usage.currentValue || 0,
-              limit: usage.limit || 0,
-              unit: usage.unit || "Count",
-            });
-          }
+          const row = {
+            family: name,
+            name: usage.name?.localizedValue || name,
+            currentUsage: usage.currentValue || 0,
+            limit: usage.limit || 0,
+            unit: usage.unit || "Count",
+          };
+          if (families.includes(name)) regionQuota.push(row);
+          if ((usage.limit || 0) > 0 && /Family$/i.test(name)) available.push(row);
         }
 
+        available.sort((a, b) => (b.limit - b.currentUsage) - (a.limit - a.currentUsage));
         quotaData[region] = regionQuota;
+        availableFamilies[region] = available.slice(0, 15);
       } else {
         quotaData[region] = [];
+        availableFamilies[region] = [];
       }
+
     }
 
     // Also get DB VM counts by status
@@ -110,7 +123,7 @@ Deno.serve(async (req) => {
     }
 
     return new Response(
-      JSON.stringify({ quotas: quotaData, vm_status_counts: statusCounts }),
+      JSON.stringify({ quotas: quotaData, available_families: availableFamilies, vm_status_counts: statusCounts }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (error: unknown) {

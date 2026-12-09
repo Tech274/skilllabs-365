@@ -1,0 +1,238 @@
+{
+  "version": 1,
+  "sdk_version": "0.26.2",
+  "path": "/functions/v1/mcp",
+  "auth": {
+    "type": "oauth",
+    "issuer": "https://ubitkkcukilxzybodwcc.supabase.co/auth/v1",
+    "accepted_audiences": [
+      "authenticated"
+    ]
+  },
+  "mcp": {
+    "server": {
+      "name": "skilltrack-365-labs",
+      "version": "0.1.0",
+      "title": "SkillHub Labs"
+    },
+    "tools": [
+      {
+        "name": "whoami",
+        "title": "Who am I",
+        "description": "Return the signed-in SkillHub Labs user: display name, email and platform roles (admin, instructor, student).",
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {}
+        },
+        "outputSchema": null
+      },
+      {
+        "name": "list_lab_templates",
+        "title": "List lab templates",
+        "description": "List the lab templates the signed-in user can launch, including cloud provider, region, OS image, VM size and the allowed duration in minutes.",
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "search": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Case-insensitive match on the template name."
+            },
+            "provider": {
+              "type": "string",
+              "enum": [
+                "azure",
+                "aws",
+                "gcp"
+              ],
+              "description": "Only return templates for this cloud provider."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25,
+              "description": "Maximum number of templates to return."
+            }
+          },
+          "additionalProperties": false,
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "outputSchema": null
+      },
+      {
+        "name": "list_labs",
+        "title": "List lab VMs",
+        "description": "List the lab virtual machines visible to the signed-in user, with provider, region, status, IPs, cost rate and expiry. Filter by status to see only running labs.",
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "provisioning",
+                "starting",
+                "running",
+                "deallocated",
+                "terminated",
+                "failed"
+              ],
+              "description": "Only return labs in this lifecycle status."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25,
+              "description": "Maximum number of labs to return."
+            }
+          },
+          "additionalProperties": false,
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "outputSchema": null
+      },
+      {
+        "name": "get_lab_timeline",
+        "title": "Get lab provisioning timeline",
+        "description": "Return the step-by-step provisioning timeline for one lab VM (queued, network, VM create, gateway, errors), newest last. Use it to explain why a lab failed to launch.",
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "vm_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "The lab VM id, as returned by list_labs."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50,
+              "description": "Maximum number of timeline events."
+            }
+          },
+          "required": [
+            "vm_id"
+          ],
+          "additionalProperties": false,
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "outputSchema": null
+      },
+      {
+        "name": "list_sessions",
+        "title": "List lab sessions",
+        "description": "List remote-desktop lab sessions visible to the signed-in user, with status, region, connection quality, idle minutes, reconnects and disconnect reason.",
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "active_only": {
+              "type": "boolean",
+              "default": false,
+              "description": "Only return sessions that are still active."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "description": "Maximum number of sessions to return."
+            }
+          },
+          "additionalProperties": false,
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "outputSchema": null
+      },
+      {
+        "name": "get_lab_cost",
+        "title": "Get lab cost snapshot",
+        "description": "Return the accrued cost for one lab VM (hourly rate, billable hours, running total) plus its resource tags, so spend can be attributed per lab.",
+        "annotations": {
+          "readOnlyHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "vm_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "The lab VM id, as returned by list_labs."
+            }
+          },
+          "required": [
+            "vm_id"
+          ],
+          "additionalProperties": false,
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "outputSchema": null
+      },
+      {
+        "name": "stop_lab",
+        "title": "Stop or delete a lab VM",
+        "description": "Stop (deallocate) or permanently delete a lab virtual machine the signed-in user owns. Deleting terminates the cloud resources and cannot be undone.",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": true
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "vm_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "The lab VM id, as returned by list_labs."
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "stop",
+                "delete"
+              ],
+              "default": "stop",
+              "description": "'stop' deallocates the VM so it stops billing compute; 'delete' terminates it permanently."
+            }
+          },
+          "required": [
+            "vm_id"
+          ],
+          "additionalProperties": false,
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "outputSchema": null
+      }
+    ]
+  }
+}

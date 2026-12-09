@@ -23,6 +23,10 @@ const TONE: Record<string, string> = {
   expired: "border-destructive/30 text-destructive",
 };
 
+/**
+ * Learner-facing audit trail of credential issue / copy / open events.
+ * Scoped to the signed-in user by row level security.
+ */
 export function WorkspaceCredentialActivity({ workspaceId, limit = 20 }: {
   workspaceId?: string;
   limit?: number;

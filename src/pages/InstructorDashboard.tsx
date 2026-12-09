@@ -1,8 +1,9 @@
 import { DashboardLayout } from "@/components/DashboardLayout";
+import { errorMessage } from "@/lib/edge-error";
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
-import { Monitor, Terminal, Users, Clock, Play, Loader2, BarChart3, TrendingUp, AlertCircle } from "lucide-react";
-import { useNavigate, Link } from "react-router-dom";
+import { Monitor, Terminal, Users, Clock, Play, Loader2, BarChart3, TrendingUp, AlertCircle, ClipboardList } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { readFunctionError } from "@/lib/function-error";
 import { useAuth } from "@/hooks/use-auth";
@@ -57,6 +58,19 @@ export default function InstructorDashboard() {
 
   // Store labIds at component level for realtime filtering
   const [labIds, setLabIds] = useState<string[]>([]);
+  const [pendingRequests, setPendingRequests] = useState(0);
+
+  // Pending access requests this instructor can act on (VM labs only).
+  useEffect(() => {
+    (async () => {
+      const { count } = await supabase
+        .from("access_requests")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "pending")
+        .eq("resource_type", "vm_lab");
+      setPendingRequests(count ?? 0);
+    })();
+  }, [labIds]);
 
   const buildStudentProgress = async (sessionData: SessionRow[]) => {
     const studentMap = new Map<string, StudentProgress>();
@@ -144,13 +158,17 @@ export default function InstructorDashboard() {
       if (error || data?.error) throw new Error(await readFunctionError(error, data));
       toast({ title: "VM Ready", description: "Redirecting to your lab session..." });
       navigate(`/labs/session/${lab.id}?vm_id=${data.vm_id}`);
-    } catch (err: any) {
+    } catch (err) {
       // Failed attempt: next click should be a fresh provisioning operation.
       resetIdempotency(`provision:${lab.id}`);
-      toast({ title: "Launch Failed", description: err.message || "Failed to provision VM.", variant: "destructive" });
+      toast({ title: "Launch Failed", description: errorMessage(err) || "Failed to provision VM.", variant: "destructive" });
     } finally {
       setLaunchingId(null);
     }
+  };
+
+  const scrollToSection = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   // Chart data
@@ -203,43 +221,42 @@ export default function InstructorDashboard() {
           </div>
         </div>
 
-        {/* KPI Cards — clickable drill-downs (SCRUM-35) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* KPI Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
           {[
-            { label: "Assigned Labs", value: labs.length, icon: Monitor, to: "#assigned-labs" },
-            { label: "Active Sessions", value: activeSessions, icon: Users, to: "/sessions?status=active" },
-            { label: "Completed", value: completedSessions, icon: TrendingUp, to: "/sessions?status=completed" },
-            { label: "Students", value: students.length, icon: BarChart3, to: "#student-progress" },
-          ].map((kpi, i) => (
-            <motion.div key={kpi.label} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
-              <Link
-                to={kpi.to}
-                className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label={`${kpi.label}: ${kpi.value}`}
-                onClick={(e) => {
-                  if (!kpi.to.startsWith("#")) return;
-                  const el = document.getElementById(kpi.to.slice(1));
-                  if (el) {
-                    e.preventDefault();
-                    el.scrollIntoView({ behavior: "smooth", block: "start" });
-                  }
-                }}
-              >
-                <Card className="cursor-pointer transition-colors hover:border-primary/30 hover:bg-muted/20">
-                  <CardContent className="p-4 flex items-center gap-3">
-                    <div className="rounded-lg bg-primary/10 p-2">
-                      <kpi.icon className="h-4 w-4 text-primary" />
-                    </div>
-                    <div>
-                      <p className="text-2xl font-bold text-foreground">{kpi.value}</p>
-                      <p className="text-xs text-muted-foreground">{kpi.label}</p>
-                    </div>
-                  </CardContent>
-                </Card>
-              </Link>
-            </motion.div>
-          ))}
+            { label: "Assigned Labs", value: labs.length, icon: Monitor, action: () => scrollToSection("instructor-labs"), hint: "View your labs" },
+            { label: "Active Sessions", value: activeSessions, icon: Users, to: "/sessions", hint: "Open sessions" },
+            { label: "Completed", value: completedSessions, icon: TrendingUp, to: "/sessions", hint: "Open sessions" },
+            { label: "Students", value: students.length, icon: BarChart3, action: () => scrollToSection("instructor-students"), hint: "View student progress" },
+            { label: "Pending Requests", value: pendingRequests, icon: ClipboardList, to: "/admin/access-requests", hint: "Review access requests" },
+          ].map((kpi, i) => {
+            const inner = (
+              <Card className="h-full transition-all hover:border-primary/50 hover:bg-muted/20">
+                <CardContent className="p-4 flex items-center gap-3">
+                  <div className="rounded-lg bg-primary/10 p-2">
+                    <kpi.icon className="h-4 w-4 text-primary" />
+                  </div>
+                  <div className="text-left">
+                    <p className="text-2xl font-bold text-foreground">{kpi.value}</p>
+                    <p className="text-xs text-muted-foreground">{kpi.label}</p>
+                    <p className="text-[11px] font-medium text-primary mt-0.5">{kpi.hint} →</p>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+            const classes = "block w-full rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+            return (
+              <motion.div key={kpi.label} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
+                {kpi.to ? (
+                  <Link to={kpi.to} className={classes} aria-label={`${kpi.label}: ${kpi.value}. ${kpi.hint}`}>{inner}</Link>
+                ) : (
+                  <button type="button" onClick={kpi.action} className={classes} aria-label={`${kpi.label}: ${kpi.value}. ${kpi.hint}`}>{inner}</button>
+                )}
+              </motion.div>
+            );
+          })}
         </div>
+
 
         {/* AI Student Insights */}
         {students.length > 0 && (
@@ -349,7 +366,7 @@ export default function InstructorDashboard() {
         </div>
 
         {/* Assigned Labs */}
-        <div id="assigned-labs">
+        <div id="instructor-labs" className="scroll-mt-20">
           <h2 className="text-lg font-semibold text-foreground mb-3">Your Labs</h2>
           {labs.length === 0 ? (
             <Card>
@@ -412,7 +429,7 @@ export default function InstructorDashboard() {
         </div>
 
         {/* Student Progress Table */}
-        <div id="student-progress">
+        <div id="instructor-students" className="scroll-mt-20">
           <h2 className="text-lg font-semibold text-foreground mb-3">Student Progress</h2>
           {students.length === 0 ? (
             <Card>

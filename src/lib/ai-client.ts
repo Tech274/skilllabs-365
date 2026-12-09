@@ -25,7 +25,7 @@ function isTransient(message: string): boolean {
  * Invoke an AI edge function with exponential backoff on transient failures.
  * Throws an Error carrying a user-friendly message when all attempts fail.
  */
-export async function invokeAiFunction<T = any>(
+export async function invokeAiFunction<T = unknown>(
   functionName: string,
   body: unknown,
   opts: { maxAttempts?: number } = {},
@@ -39,7 +39,7 @@ export async function invokeAiFunction<T = any>(
       if (error) throw new Error(error.message || "AI request failed");
       if (data?.error) throw new Error(data.error);
       return data as T;
-    } catch (err: any) {
+    } catch (err) {
       lastMessage = err?.message || AI_FALLBACK_MESSAGE;
       const retryable = isTransient(lastMessage);
       if (!retryable || attempt === maxAttempts) break;

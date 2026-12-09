@@ -1,14 +1,17 @@
 import { LucideIcon } from "lucide-react";
 import { motion } from "framer-motion";
+import type { ReactNode } from "react";
 
 interface EmptyStateProps {
   icon: LucideIcon;
   title: string;
   description: string;
   hint?: string;
+  /** Optional call-to-action rendered under the description. */
+  action?: ReactNode;
 }
 
-export function EmptyState({ icon: Icon, title, description, hint }: EmptyStateProps) {
+export function EmptyState({ icon: Icon, title, description, hint, action }: EmptyStateProps) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }}
@@ -23,6 +26,7 @@ export function EmptyState({ icon: Icon, title, description, hint }: EmptyStateP
       {hint && (
         <p className="text-xs text-muted-foreground/70 mt-3 max-w-sm italic">{hint}</p>
       )}
+      {action && <div className="mt-5">{action}</div>}
     </motion.div>
   );
 }

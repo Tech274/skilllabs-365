@@ -1,0 +1,1 @@
+REVOKE EXECUTE ON FUNCTION public.log_student_lab_assignment_audit() FROM PUBLIC, anon, authenticated;
