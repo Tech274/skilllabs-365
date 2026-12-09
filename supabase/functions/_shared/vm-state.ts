@@ -48,12 +48,115 @@ export function azureStatusToVmStatus(
   return null;
 }
 
-/** Translate raw Azure / provisioning errors into user-friendly messages. */
-export function mapAzureError(raw: string): string {
+/**
+ * Failure phases used so every provisioning error reports where it happened
+ * instead of falling back to "unknown".
+ */
+export type AzureFailurePhase =
+  | "quota"
+  | "capacity"
+  | "subnet"
+  | "virtual-network"
+  | "resource-group"
+  | "gateway"
+  | "authentication"
+  | "authorization"
+  | "subscription"
+  | "image"
+  | "credentials"
+  | "configuration"
+  | "network"
+  | "compute";
+
+const PHASE_LABELS: Record<AzureFailurePhase, string> = {
+  quota: "Quota",
+  capacity: "Capacity",
+  subnet: "Subnet",
+  "virtual-network": "Virtual network",
+  "resource-group": "Resource group",
+  gateway: "Gateway",
+  authentication: "Authentication",
+  authorization: "Authorization",
+  subscription: "Subscription",
+  image: "OS image",
+  credentials: "Credentials",
+  configuration: "Configuration",
+  network: "Networking",
+  compute: "Compute",
+};
+
+/** Classify a raw Azure/provisioning error into a failure phase. Never returns "unknown". */
+export function azureFailurePhase(raw: string): AzureFailurePhase {
   const m = raw || "";
+  if (/quota|Cores quota|QuotaExceeded|LimitExceeded|exceeding approved/i.test(m)) return "quota";
+  if (/SkuNotAvailable|NotAvailableForSubscription|AllocationFailed|ZonalAllocationFailed|OverconstrainedAllocationRequest|Capacity Restrictions/i.test(m)) return "capacity";
+  if (/subnet|SubnetIsFull|PrivateIPAddressIsAlreadyUsed|SubnetNotFound|InvalidSubnet/i.test(m)) return "subnet";
+  if (/virtual ?network|vnet|VirtualNetworkNotFound|AddressSpace|CIDR/i.test(m)) return "virtual-network";
+  if (/ResourceGroupNotFound|resource group|InvalidResourceLocation/i.test(m)) return "resource-group";
+  if (/guacamole|gateway|remote desktop connection|RDP endpoint|connection token/i.test(m)) return "gateway";
+  if (/AADSTS|invalid_client|Azure auth failed|token request failed|unauthorized_client/i.test(m)) return "authentication";
+  if (/AuthorizationFailed|Forbidden|insufficient privileges|RoleAssignment/i.test(m)) return "authorization";
+  if (/Subscription(NotFound|DoesNotHaveServer)|DisabledSubscription|MissingSubscriptionRegistration|SubscriptionNotRegistered/i.test(m)) return "subscription";
+  if (/image|PlatformImage|MarketplacePurchaseEligibility|ImageNotFound|osProfile.*image/i.test(m)) return "image";
+  if (/password|admin username|adminPassword|Key Vault|secret/i.test(m)) return "credentials";
+  if (/network interface|NIC|publicIP|NSG|NetworkSecurityGroup|NetworkingInternalOperationError/i.test(m)) return "network";
+  if (/InvalidParameter|InvalidTemplateDeployment|BadRequest|missing|not configured/i.test(m)) return "configuration";
+  return "compute";
+}
+
+/** Human label for a failure phase, e.g. "Subnet". */
+export function azureFailurePhaseLabel(phase: AzureFailurePhase): string {
+  return PHASE_LABELS[phase];
+}
+
+/** Translate raw Azure / provisioning errors into user-friendly messages, prefixed with the failure phase. */
+export function mapAzureError(raw: string): string {
+  return `[${azureFailurePhaseLabel(azureFailurePhase(raw))}] ${mapAzureErrorMessage(raw)}`;
+}
+
+/**
+ * Pull the concrete quota facts out of an Azure quota error so the user sees
+ * the exact family, current limit, usage and required cores.
+ */
+export function parseAzureQuotaDetails(raw: string): {
+  family?: string;
+  location?: string;
+  limit?: number;
+  usage?: number;
+  required?: number;
+} {
+  const m = raw || "";
+  const family = m.match(/exceeding approved\s+([A-Za-z0-9_]+)\s+Cores quota/i)?.[1]
+    ?? m.match(/"resourceName"\s*:\s*"([A-Za-z0-9_]+)"/i)?.[1];
+  const location = m.match(/Location:\s*([A-Za-z0-9]+)/i)?.[1];
+  const limit = m.match(/Current Limit:\s*(\d+)/i)?.[1];
+  const usage = m.match(/Current Usage:\s*(\d+)/i)?.[1];
+  const required = m.match(/Additional Required:\s*(\d+)/i)?.[1]
+    ?? m.match(/\(Minimum\) New Limit Required:\s*(\d+)/i)?.[1];
+  return {
+    family,
+    location,
+    limit: limit ? Number(limit) : undefined,
+    usage: usage ? Number(usage) : undefined,
+    required: required ? Number(required) : undefined,
+  };
+}
+
+function mapAzureErrorMessage(raw: string): string {
+  const m = raw || "";
+
   if (/exceeding approved.*Cores quota|QuotaExceeded|OperationNotAllowed.*quota/i.test(m)) {
-    return "Azure VM quota exceeded. All available compute cores are in use. Please stop or delete unused VMs, or ask an administrator to increase the quota.";
+    const q = parseAzureQuotaDetails(m);
+    const parts: string[] = [];
+    if (q.family) parts.push(`quota "${q.family}"`);
+    if (q.location) parts.push(`region ${q.location}`);
+    if (q.limit !== undefined) parts.push(`current limit ${q.limit} cores`);
+    if (q.usage !== undefined) parts.push(`current usage ${q.usage} cores`);
+    if (q.required !== undefined) parts.push(`this VM needs ${q.required} more cores`);
+    const detail = parts.length ? ` (${parts.join(", ")})` : "";
+    return `Azure VM quota exceeded${detail}. Stop or delete unused VMs, pick a VM size from a family that has quota, or ask an administrator to request a quota increase for${q.family ? ` ${q.family}` : " this family"}${q.location ? ` in ${q.location}` : ""}.`;
   }
+
   if (/SkuNotAvailable|NotAvailableForSubscription/i.test(m)) {
     return "The selected VM size is not available in this region for your subscription. Try a different region or VM size.";
   }
@@ -85,5 +188,25 @@ export function mapAzureError(raw: string): string {
   if (/OperationNotAllowed/i.test(m)) {
     return "This operation is not currently allowed by Azure. Please try again later or contact your administrator.";
   }
-  return "Lab provisioning failed. Please try again, or contact your administrator if the issue persists.";
+
+  // Phase-specific fallbacks so a failure is never reported as "unknown".
+  switch (azureFailurePhase(m)) {
+    case "subnet":
+      return "The lab subnet could not be resolved or used. An administrator should verify the Subnet ID on the linked resource provider (Admin → Resource Providers).";
+    case "virtual-network":
+      return "The lab virtual network could not be resolved or created. An administrator should verify the VNet name and CIDR in Settings → Networking.";
+    case "resource-group":
+      return "The Azure resource group could not be resolved or created in this region. An administrator should verify the resource group and region.";
+    case "gateway":
+      return "The remote desktop gateway could not prepare this session. An administrator should verify the gateway URL and credentials in Settings → Gateway.";
+    case "credentials":
+      return "Azure rejected the VM credentials. An administrator should verify the VM admin username/password or Key Vault secret.";
+    case "image":
+      return "The requested OS image is unavailable for this subscription or region. An administrator should pick a different image.";
+    case "network":
+      return "The lab network interface could not be created. Please retry, or contact your administrator if it persists.";
+    default:
+      return "Lab provisioning failed while creating the virtual machine. Please try again, or contact your administrator if the issue persists.";
+  }
 }
+

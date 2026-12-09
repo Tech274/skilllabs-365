@@ -33,6 +33,57 @@ verify_jwt = false
 [functions.capacity-cost-alerts]
 verify_jwt = false
 
+[functions.aws-lab-preflight]
+verify_jwt = false
+
+[functions.mcp]
+verify_jwt = false
+
+[functions.cloud-access-revoke]
+verify_jwt = false
+
+[functions.reconcile-replay]
+verify_jwt = false
+
+[functions.template-readiness]
+verify_jwt = false
+
+[functions.admin-users]
+verify_jwt = false
+
+[functions.aws-network]
+verify_jwt = false
+
+[functions.aws-observability]
+verify_jwt = false
+
+[functions.check-vm-status]
+verify_jwt = false
+
+[functions.cloud-access-session]
+verify_jwt = false
+
+[functions.cloud-provider-accounts]
+verify_jwt = false
+
+[functions.provisioning-export]
+verify_jwt = false
+
+[functions.provisioning-retry]
+verify_jwt = false
+
+[functions.readiness-admin]
+verify_jwt = false
+
+[functions.access-requests]
+verify_jwt = false
+
+[functions.vm-template-readiness]
+verify_jwt = false
+
+[functions.workspace-alias]
+verify_jwt = false
+
 [functions.cloud-quotas]
 verify_jwt = false
 

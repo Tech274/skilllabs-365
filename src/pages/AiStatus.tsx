@@ -74,7 +74,7 @@ export default function AiStatus() {
       const { data, error } = await supabase.functions.invoke("ai-health", { body: {} });
       if (error) throw error;
       setHealth(data as HealthPayload);
-    } catch (err: any) {
+    } catch (err) {
       toast({
         title: "Health check failed",
         description: err?.message || "Could not reach the AI health endpoint.",

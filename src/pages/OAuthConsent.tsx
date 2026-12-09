@@ -14,6 +14,7 @@ type AuthorizationDetails = {
   redirect_to?: string | null;
 };
 
+// `supabase.auth.oauth` is still beta and missing from the generated types.
 type OAuthApi = {
   getAuthorizationDetails: (id: string) => Promise<{ data: AuthorizationDetails | null; error: { message: string } | null }>;
   approveAuthorization: (id: string) => Promise<{ data: AuthorizationDetails | null; error: { message: string } | null }>;

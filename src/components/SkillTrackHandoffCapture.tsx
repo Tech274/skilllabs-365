@@ -1,7 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/use-auth";
-import { safeNext } from "@/lib/auth-redirect";
 import {
   captureHandoffFromLocation,
   logHandoffEvent,
@@ -18,24 +17,32 @@ export function SkillTrackHandoffCapture() {
   const location = useLocation();
   const navigate = useNavigate();
   const { session, loading, role } = useAuth();
+  const loggedRef = useRef<string | null>(null);
 
   useEffect(() => {
     const captured = captureHandoffFromLocation(location.search);
     const stored = captured || readStoredHandoff();
     if (!stored) return;
 
-    void logHandoffEvent(supabase, { ...stored, user_id: session?.user?.id ?? null });
+    // Log once per captured payload + auth state so a lead is one row, not one per render.
+    const fingerprint = `${stored.capturedAt}|${session?.user?.id ?? "anon"}`;
+    if (loggedRef.current !== fingerprint) {
+      loggedRef.current = fingerprint;
+      void logHandoffEvent(supabase, { ...stored, user_id: session?.user?.id ?? null });
+    }
 
     if (loading) return;
 
-    // Strip query from URL after capture so refreshes stay clean (storage keeps context).
+    // Strip only the handoff keys after capture — other query params (e.g. the
+    // lab session's vm_id) must survive, or the lab cannot connect.
     if (location.search && stored.handoff) {
-      // Keep a valid ?next= (set by the route guards / OAuth consent) and any URL fragment
-      // (Supabase auth links carry their tokens there); drop only the handoff params.
-      const next = safeNext(new URLSearchParams(location.search).get("next"));
-      const search = next ? `?next=${encodeURIComponent(next)}` : "";
-      if (location.search !== search) {
-        navigate({ pathname: location.pathname, search, hash: location.hash }, { replace: true });
+      const params = new URLSearchParams(location.search);
+      const handoffKeys = ["handoff", "email", "phone", "sku", "cert", "lead", "invoice"];
+      const hadHandoffKey = handoffKeys.some((k) => params.has(k));
+      if (hadHandoffKey) {
+        for (const k of handoffKeys) params.delete(k);
+        const rest = params.toString();
+        navigate({ pathname: location.pathname, search: rest ? `?${rest}` : "" }, { replace: true });
       }
     }
 
@@ -48,7 +55,7 @@ export function SkillTrackHandoffCapture() {
       const dest = role === "admin" ? "/" : role === "instructor" ? "/instructor" : "/student";
       if (dest !== "/") navigate(dest, { replace: true });
     }
-  }, [location.search, location.pathname, location.hash, session, loading, role, navigate]);
+  }, [location.search, location.pathname, session, loading, role, navigate]);
 
   return null;
 }

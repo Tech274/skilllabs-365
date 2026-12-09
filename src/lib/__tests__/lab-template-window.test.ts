@@ -9,6 +9,20 @@ import {
   validateTemplateWindow,
 } from "@/lib/lab-template-window";
 
+describe("validatePrepaidMinutes", () => {
+  it("rejects zero, negatives and non-numbers", () => {
+    expect(validatePrepaidMinutes(0)).toMatch(/greater than 0/i);
+    expect(validatePrepaidMinutes(-5)).toMatch(/greater than 0/i);
+    expect(validatePrepaidMinutes(Number.NaN)).toMatch(/prepaid total minutes/i);
+    expect(validatePrepaidMinutes("")).toMatch(/greater than 0/i);
+  });
+
+  it("accepts positive minutes for persistent and non-persistent labs alike", () => {
+    expect(validatePrepaidMinutes(120)).toBeNull();
+    expect(validatePrepaidMinutes(1200)).toBeNull();
+  });
+});
+
 describe("IST window conversion", () => {
   it("maps a calendar date to IST start/end instants", () => {
     expect(istDateToStartIso("2026-10-01")).toBe("2026-09-30T18:30:00.000Z");
@@ -21,16 +35,6 @@ describe("IST window conversion", () => {
 
   it("derives an inclusive end date from duration days", () => {
     expect(endDateFromDuration("2026-10-01", 30)).toBe("2026-10-30");
-  });
-});
-
-
-describe("validatePrepaidMinutes", () => {
-  it("requires duration > 0 for prepaid pool (persistent included)", () => {
-    expect(validatePrepaidMinutes(0)).toMatch(/greater than 0/i);
-    expect(validatePrepaidMinutes(-5)).toMatch(/greater than 0/i);
-    expect(validatePrepaidMinutes(Number.NaN)).toMatch(/greater than 0/i);
-    expect(validatePrepaidMinutes(200)).toBeNull();
   });
 });
 

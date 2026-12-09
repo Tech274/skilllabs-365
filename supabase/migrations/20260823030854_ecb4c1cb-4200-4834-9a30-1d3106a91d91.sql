@@ -1,0 +1,1 @@
+REVOKE EXECUTE ON FUNCTION public.guard_access_session_owner_update() FROM PUBLIC, anon, authenticated;

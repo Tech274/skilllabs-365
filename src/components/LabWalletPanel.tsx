@@ -55,9 +55,7 @@ export function LabWalletPanel({ wallet, className }: { wallet: LabWallet; class
         </p>
       )}
 
-      <p className="text-[10px] font-mono text-muted-foreground text-center">
-        {walletEquation(wallet)} min
-      </p>
+      <p className="font-mono text-[10px] text-muted-foreground">{walletEquation(wallet)} min</p>
 
       {(wallet.exhausted || wallet.windowEnded) && (
         <p className="flex items-center gap-1.5 text-[11px] text-destructive">

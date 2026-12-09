@@ -3,6 +3,7 @@ import type { Tables } from "@/integrations/supabase/types";
 
 export type HandoffEvent = Tables<"skilltrack_handoff_events">;
 
+/** One row per learner (deduplicated by email, newest first) with rolled-up context. */
 export interface HandoffLead {
   key: string;
   email: string | null;
@@ -51,9 +52,17 @@ export function groupLeads(events: HandoffEvent[]): HandoffLead[] {
     let lead = map.get(key);
     if (!lead) {
       lead = {
-        key, email: e.email, phone: e.phone, user_id: e.user_id,
-        skus: [], certs: [], leads: [], invoices: [],
-        firstSeen: at, lastSeen: at, events: 0,
+        key,
+        email: e.email,
+        phone: e.phone,
+        user_id: e.user_id,
+        skus: [],
+        certs: [],
+        leads: [],
+        invoices: [],
+        firstSeen: at,
+        lastSeen: at,
+        events: 0,
       };
       map.set(key, lead);
     }
@@ -84,6 +93,7 @@ export function summarize(events: HandoffEvent[], leads: HandoffLead[]): Handoff
   };
 }
 
+/** Invoice-centric rows: one line per invoice reference. */
 export function invoiceRows(events: HandoffEvent[]) {
   const map = new Map<string, { invoice: string; email: string | null; phone: string | null; skus: string[]; certs: string[]; lastSeen: string }>();
   for (const e of events) {
@@ -104,6 +114,7 @@ export function invoiceRows(events: HandoffEvent[]) {
   return [...map.values()].sort((a, b) => (a.lastSeen < b.lastSeen ? 1 : -1));
 }
 
+/** Certification-centric rows: one line per cert with learner counts. */
 export function certificationRows(events: HandoffEvent[]) {
   const map = new Map<string, { cert: string; learners: string[]; skus: string[]; invoices: string[]; lastSeen: string }>();
   for (const e of events) {

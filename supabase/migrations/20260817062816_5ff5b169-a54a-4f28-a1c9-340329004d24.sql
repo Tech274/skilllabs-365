@@ -1,0 +1,1 @@
+UPDATE public.platform_settings SET value = jsonb_build_object('public_base_url','', 'force_https', false), updated_at = now() WHERE key = 'guacamole_gateway';

@@ -3,6 +3,10 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { rankRecentWorkspaces } from "@/lib/workspace-launches";
 
+/**
+ * Learner workspace affinity: pinned favorites plus a most-used ranking derived
+ * from that learner's own launch events.
+ */
 export function useWorkspaceAffinity() {
   const { user } = useAuth();
   const [favorites, setFavorites] = useState<Set<string>>(new Set());

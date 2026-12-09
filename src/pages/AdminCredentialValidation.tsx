@@ -91,13 +91,13 @@ export default function AdminCredentialValidation() {
     });
   };
 
-  const activeAccounts = accounts.filter((a) => a.provider === "aws" || a.provider === "azure");
-  const visible = activeAccounts.filter((a) => provider === "all" || a.provider === provider);
-  const providers = [...new Set(activeAccounts.map((a) => a.provider))];
-
   const validateAll = async () => {
     for (const a of visible) await validate(a);
   };
+
+  const activeAccounts = accounts.filter((a) => a.provider === "aws" || a.provider === "azure");
+  const visible = activeAccounts.filter((a) => provider === "all" || a.provider === provider);
+  const providers = [...new Set(activeAccounts.map((a) => a.provider))];
 
   return (
     <DashboardLayout>

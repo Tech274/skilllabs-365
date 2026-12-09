@@ -44,7 +44,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
                 <div className={`h-1.5 w-1.5 rounded-full ${activeCount && activeCount > 0 ? "bg-success" : "bg-muted-foreground"}`} />
                 <span>{activeCount !== null ? `${activeCount} active session${activeCount !== 1 ? "s" : ""}` : "—"}</span>
               </div>
-              <Button variant="ghost" size="icon" onClick={toggle} className="h-8 w-8">
+              <Button variant="ghost" size="icon" onClick={toggle} className="h-8 w-8" aria-label={theme === 'dark' ? "Switch to light theme" : "Switch to dark theme"} title={theme === 'dark' ? "Switch to light theme" : "Switch to dark theme"}>
                 {theme === 'dark' ? <Sun className="h-4 w-4 text-muted-foreground" /> : <Moon className="h-4 w-4 text-muted-foreground" />}
               </Button>
               <NotificationsDropdown />

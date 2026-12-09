@@ -35,7 +35,7 @@ export function AiInsightCard({
       const result = await invokeAiFunction<{ insight: string }>("ai-assistant", { type, data });
       setInsight(result.insight);
       setExpanded(true);
-    } catch (err: any) {
+    } catch (err) {
       setError(err?.message || AI_FALLBACK_MESSAGE);
     } finally {
       setLoading(false);

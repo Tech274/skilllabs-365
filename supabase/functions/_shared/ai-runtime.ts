@@ -48,11 +48,11 @@ export type AiLogEntry = {
 
 const REDACTIONS: Array<[RegExp, string]> = [
   // Bearer tokens / API keys / JWTs
-  [/\bBearer\s+[A-Za-z0-9._\-]+/gi, "Bearer [redacted]"],
-  [/\beyJ[A-Za-z0-9._\-]{10,}/g, "[redacted-jwt]"],
+  [/\bBearer\s+[A-Za-z0-9._-]+/gi, "Bearer [redacted]"],
+  [/\beyJ[A-Za-z0-9._-]{10,}/g, "[redacted-jwt]"],
   [/\b(sk|pk|rk|api)[-_][A-Za-z0-9]{8,}/gi, "[redacted-key]"],
   // Emails
-  [/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g, "[redacted-email]"],
+  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[redacted-email]"],
   // Phone numbers
   [/\+?\d[\d\s\-().]{8,}\d/g, "[redacted-phone]"],
   // IPv4
